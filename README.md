@@ -7,6 +7,16 @@
 
 > **[English](#english) | [Türkçe](#türkçe)**
 
+<p align="center">
+  <img src="docs/demo.gif" alt="AirNotch Live Demo" width="720" />
+</p>
+
+### Screenshots / Ekran Görüntüleri
+
+| System Monitor / Sistem İzleyici | Multi-Engine Console / Hızlı Konsol | 2-Column Settings / 2 Sütunlu Ayarlar |
+| :---: | :---: | :---: |
+| ![System Monitor](docs/screenshot_sysmon.png) | ![Console](docs/screenshot_console.png) | ![Settings](docs/screenshot_settings.png) |
+
 ---
 
 <a id="english"></a>
