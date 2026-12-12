@@ -5,6 +5,7 @@
 **Ultra-lightweight (~1.3 MB) native Windows 10/11 desktop notch & floating island utility built from scratch in Rust + Win32 + Direct2D.**
 
 [![Latest Release](https://img.shields.io/github/v/release/Airbench/AirNotch?label=Download&color=22C55E&style=for-the-badge)](https://github.com/Airbench/AirNotch/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/Airbench/AirNotch/ci.yml?branch=main&label=CI&style=for-the-badge)](https://github.com/Airbench/AirNotch/actions/workflows/ci.yml)
 ![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?style=for-the-badge)
 ![Language](https://img.shields.io/badge/Rust-Win32%20%2B%20Direct2D-DEA584?style=for-the-badge)
 ![Binary](https://img.shields.io/badge/Size-~1.3%20MB%20Zero%20Deps-6366F1?style=for-the-badge)
@@ -46,6 +47,7 @@
 - **2-Column In-Notch Settings & Gradient Studio:** 6 built-in themes (`Frosted`, `OLED`, `Clear`, `Nord`, `Obsidian`, `Cyber`), 2-color custom gradient builder, screen eyedropper, attached notch vs. floating pill geometry, and clickable multi-monitor map.
 - **Streamer & Gaming Modes:** `WDA_EXCLUDEFROMCAPTURE` makes AirNotch 100% invisible on screen shares/recordings; Gaming Mode enables full-screen auto-hide or click-through (`HTTRANSPARENT`).
 - **Bilingual UI (English & Turkish):** Auto-detects Windows UI language on startup (`Auto`) with instant zero-restart switching (`Auto / EN / TR`) from Settings.
+- **Global Hotkey & Silent Update Checker:** Toggle the notch from anywhere (`Alt + Space`, `Alt + Shift + N`, or `Ctrl + Shift + D`) and receive silent notifications in Settings & the system tray when a new GitHub release is available.
 - **Animated Idle Eyes:** Optional playful eyes that track your cursor when idle.
 
 ### File Shelf & 1-Click Drop Actions
@@ -78,10 +80,20 @@ flowchart LR
     Console --> D2D
 ```
 
-### Download & SmartScreen Note
+### Download & Install
+
+#### Option 1 — Install via Scoop (1-Command)
+```powershell
+scoop bucket add airnotch https://github.com/Airbench/AirNotch
+scoop install airnotch
+```
+
+#### Option 2 — Direct `.exe` Download (GitHub Releases)
 Pre-built binaries are automatically compiled from this source code via GitHub Actions on every release:
 1. Go to the **[Releases](https://github.com/Airbench/AirNotch/releases)** page and download `airnotch-windows-x64.exe` (verify with `SHA256SUMS.txt` if desired).
 2. Because this is an independent open-source binary without a commercial code-signing certificate yet, Windows SmartScreen may show *"Windows protected your PC"*. Click **More info → Run anyway**, or build directly from source below.
+
+*(WinGet package manifests are also included under [`packaging/winget/Airbench.AirNotch`](packaging/winget/Airbench.AirNotch).)*
 
 ### Build from Source
 
@@ -125,6 +137,7 @@ cargo build --release
 - **Donanım Gizlilik Noktaları & Akıllı HUD:** Kamera (yeşil) ve mikrofon (turuncu) kullanımını sıfır izinle canlı algılar; sürüklenebilir ses HUD'u (%80+ uyarı parlaması) ve kilit tuşları (`Caps / Num / Scroll Lock`) HUD'u içerir.
 - **6 Sayfalık 2 Sütunlu Ayarlar & Gradyan Stüdyosu:** `Genel`, `Görünüm` (6 tema + 2 renkli özel gradyan oluşturucu + ekran damlalığı), `Ekran` (tıklanabilir çoklu monitör haritası + yapışık çentik / yüzen ada + ölçek), `Gizlilik`, `Göz & Medya` (fareyi takip eden canlı gözler) ve `Sekmeler`.
 - **Çift Dilli Arayüz (İngilizce & Türkçe):** Windows sistem dilini otomatik algılar (`Oto`) ve Ayarlar sol altından yeniden başlatma olmadan tek tıkla `EN / TR` geçişi sunar.
+- **Global Kısayol & Sessiz Güncelleme Kontrolü:** Her ekrandan klavye kısayoluyla çentiği aç/kapat (`Alt + Space`, `Alt + Shift + N` veya `Ctrl + Shift + D`) ve yeni GitHub sürümü çıktığında sistem tepsisinden tek tıkla haberdar ol.
 - **Yayıncı & Oyun Modu:** Ekran paylaşımı ve OBS kayıtlarında %100 görünmezlik (`WDA_EXCLUDEFROMCAPTURE`) ve tam ekran oyunlarda tıklama geçirgenliği (`click-through`).
 
 ### Dosya Rafı & Tek Tıkla Sürükle-Bırak İşlemleri (File Shelf & Drop Actions)
@@ -157,9 +170,18 @@ flowchart LR
     Console --> D2D
 ```
 
-### İndirme ve Windows SmartScreen Notu
+### İndirme ve Kurulum
+
+#### Seçenek 1 — Scoop ile Tek Komutta Kurulum
+```powershell
+scoop bucket add airnotch https://github.com/Airbench/AirNotch
+scoop install airnotch
+```
+
+#### Seçenek 2 — Doğrudan `.exe` İndirme (GitHub Releases)
 - Hazır derlenmiş `.exe` dosyası her sürümde GitHub Actions tarafından doğrudan bu kaynak koddan derlenerek **[Releases](https://github.com/Airbench/AirNotch/releases)** sayfasında paylaşılır (`SHA256SUMS.txt` doğrulamasıyla birlikte).
 - Ticari kod imzalama sertifikası henüz bulunmadığından ilk açılışta Windows SmartScreen uyarısı çıkabilir; **Ek bilgi → Yine de çalıştır** seçeneğini kullanabilir veya doğrudan yukarıdaki `cargo build --release` komutuyla kendin derleyebilirsin.
+- *(WinGet paket manifestleri de [`packaging/winget/Airbench.AirNotch`](packaging/winget/Airbench.AirNotch) klasöründe hazırdır.)*
 
 ---
 

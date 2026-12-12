@@ -57,7 +57,7 @@ pub struct AppConfig {
     pub last_tab: u8,
     /// Preferred music player: "auto", "spotify", "apple", "ytmusic", "vlc", "windows"
     pub music_player: String,
-    /// Global toggle hotkey: "alt_space", "ctrl_shift_d", "off"
+    /// Global toggle hotkey: "alt_space", "alt_shift_n", "ctrl_shift_d", "off"
     pub hotkey_mode: String,
     /// UI language: "auto" (follows Windows UI language), "en", or "tr"
     pub language: String,
@@ -215,7 +215,8 @@ pub fn default_console_snippets() -> Vec<ConsoleSnippet> {
 impl AppConfig {
     pub fn cycle_hotkey_mode(&mut self) {
         self.hotkey_mode = match self.hotkey_mode.as_str() {
-            "alt_space" => "ctrl_shift_d",
+            "alt_space" => "alt_shift_n",
+            "alt_shift_n" => "ctrl_shift_d",
             "ctrl_shift_d" => "off",
             _ => "alt_space",
         }
@@ -263,6 +264,7 @@ impl AppConfig {
 
     pub fn hotkey_display_name(&self) -> &'static str {
         match self.hotkey_mode.as_str() {
+            "alt_shift_n" => "Alt + Shift + N",
             "ctrl_shift_d" => "Ctrl + Shift + D",
             "off" => crate::i18n::t("Kapalı", "Off"),
             _ => "Alt + Space",

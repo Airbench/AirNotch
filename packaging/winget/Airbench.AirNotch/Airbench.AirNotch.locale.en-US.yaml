@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+
+PackageIdentifier: Airbench.AirNotch
+PackageVersion: 1.1.1
+PackageLocale: en-US
+Publisher: Airbench
+PublisherUrl: https://github.com/Airbench
+PublisherSupportUrl: https://github.com/Airbench/AirNotch/issues
+PackageName: AirNotch
+PackageUrl: https://github.com/Airbench/AirNotch
+License: MIT
+LicenseUrl: https://github.com/Airbench/AirNotch/blob/main/LICENSE
+ShortDescription: Ultra-lightweight (~1.3 MB) native Windows 10/11 desktop notch & floating island utility built in Rust + Win32 + Direct2D.
+Moniker: airnotch
+Tags:
+  - dynamic-island
+  - notch
+  - productivity
+  - rust
+  - utility
+  - windows
+ReleaseNotesUrl: https://github.com/Airbench/AirNotch/releases/tag/v1.1.1
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

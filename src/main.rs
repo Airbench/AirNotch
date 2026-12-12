@@ -17,6 +17,7 @@ mod renderer;
 mod shelf;
 mod sysmon;
 mod tray;
+mod updater;
 mod volume;
 mod weather;
 
@@ -44,9 +45,10 @@ use std::cell::RefCell;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 use tray::{
-    TrayIcon, CMD_CLEAR_LOG, CMD_EXIT, CMD_OPEN_LIVE_LOG, CMD_OPEN_LOG_DIR, CMD_TOGGLE_AUTOSTART,
-    CMD_TOGGLE_FULLSCREEN_HIDE, WM_APP_TRAY,
+    TrayIcon, CMD_CLEAR_LOG, CMD_EXIT, CMD_OPEN_LIVE_LOG, CMD_OPEN_LOG_DIR, CMD_OPEN_RELEASES,
+    CMD_TOGGLE_AUTOSTART, CMD_TOGGLE_FULLSCREEN_HIDE, WM_APP_TRAY,
 };
+use updater::{UpdateChecker, WM_APP_UPDATE_AVAILABLE};
 use windows::core::w;
 use windows::Win32::Foundation::{
     GetLastError, BOOL, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
@@ -104,6 +106,7 @@ struct AppState {
     hud: SystemHud,
     clipboard: ClipboardHistory,
     tray: TrayIcon,
+    updater: UpdateChecker,
     active_tab: IslandTab,
     prev_tab: IslandTab,
     hovered: bool,
@@ -222,6 +225,7 @@ fn main() -> windows::core::Result<()> {
         let tray = TrayIcon::new(hwnd);
         TASKBAR_CREATED_MSG.store(tray.taskbar_created_msg, Ordering::Relaxed);
 
+        let updater = UpdateChecker::start(hwnd);
         let initial_hotkey = config.hotkey_mode.clone();
         let saved_tab = id_to_tab(config.last_tab);
         let initial_tab = if is_tab_enabled(&config, saved_tab) {
@@ -242,6 +246,7 @@ fn main() -> windows::core::Result<()> {
                 hud,
                 clipboard,
                 tray,
+                updater,
                 active_tab: initial_tab,
                 prev_tab: initial_tab,
                 hovered: false,
@@ -2196,6 +2201,25 @@ unsafe extern "system" fn wnd_proc(
             });
             LRESULT(0)
         }
+        WM_APP_UPDATE_AVAILABLE => {
+            APP_STATE.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(s) = guard.as_mut() {
+                        if let Some(info) = s.updater.latest_available() {
+                            let msg = if i18n::is_en() {
+                                format!("Update available: {}", info.version)
+                            } else {
+                                format!("Yeni sürüm mevcut: {}", info.version)
+                            };
+                            s.renderer.settings_feedback =
+                                Some((msg, Instant::now() + Duration::from_secs(8)));
+                        }
+                        wake_animation(s);
+                    }
+                }
+            });
+            LRESULT(0)
+        }
         WM_APP_SYSMON_UPDATE => {
             APP_STATE.with(|cell| {
                 if let Ok(mut guard) = cell.try_borrow_mut() {
@@ -2296,14 +2320,23 @@ unsafe extern "system" fn wnd_proc(
             if event == WM_RBUTTONUP {
                 let menu_flags = APP_STATE.with(|cell| {
                     cell.try_borrow().ok().and_then(|guard| {
-                        guard
-                            .as_ref()
-                            .map(|s| (s.config.auto_hide_fullscreen, s.config.start_with_windows))
+                        guard.as_ref().map(|s| {
+                            (
+                                s.config.auto_hide_fullscreen,
+                                s.config.start_with_windows,
+                                s.updater.latest_available().map(|u| u.version),
+                            )
+                        })
                     })
                 });
-                if let Some((auto_hide_fs, autostart)) = menu_flags {
+                if let Some((auto_hide_fs, autostart, available_update)) = menu_flags {
                     // Called strictly outside APP_STATE borrow because TrackPopupMenu runs a nested message loop
-                    TrayIcon::show_context_menu_for(hwnd, auto_hide_fs, autostart);
+                    TrayIcon::show_context_menu_for(
+                        hwnd,
+                        auto_hide_fs,
+                        autostart,
+                        available_update.as_deref(),
+                    );
                 }
             }
             LRESULT(0)
@@ -2334,6 +2367,10 @@ unsafe extern "system" fn wnd_proc(
                             CMD_OPEN_LIVE_LOG => logger::open_live_log_window(),
                             CMD_OPEN_LOG_DIR => logger::open_log_folder(),
                             CMD_CLEAR_LOG => logger::clear_log(),
+                            CMD_OPEN_RELEASES => {
+                                let url = s.updater.latest_available().map(|u| u.url);
+                                updater::open_releases_page(url.as_deref());
+                            }
                             CMD_EXIT => {
                                 logger::info("lifecycle", "Kullanıcı sistem tepsisinden çıkış istedi.");
                                 TrayIcon::request_exit(hwnd);
@@ -2555,6 +2592,20 @@ fn register_toggle_hotkey(hwnd: HWND, mode: &str) {
                         "hotkey",
                         "Alt + Space başka bir uygulama tarafından kullanılıyor (örn. PowerToys). Ayarlar > Sistem'den Ctrl + Shift + D seçebilirsiniz.",
                     );
+                }
+            }
+            "alt_shift_n" => {
+                if RegisterHotKey(
+                    hwnd,
+                    HOTKEY_TOGGLE,
+                    MOD_ALT | MOD_SHIFT | MOD_NOREPEAT,
+                    0x4E, // 'N'
+                )
+                .is_ok()
+                {
+                    logger::info("hotkey", "Global kısayol kaydedildi: Alt + Shift + N");
+                } else {
+                    logger::warn("hotkey", "Alt + Shift + N kaydedilemedi.");
                 }
             }
             "ctrl_shift_d" => {

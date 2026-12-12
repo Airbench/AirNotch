@@ -16,6 +16,7 @@ pub const CMD_TOGGLE_AUTOSTART: usize = 1002;
 pub const CMD_OPEN_LIVE_LOG: usize = 1004;
 pub const CMD_OPEN_LOG_DIR: usize = 1005;
 pub const CMD_CLEAR_LOG: usize = 1006;
+pub const CMD_OPEN_RELEASES: usize = 1007;
 pub const CMD_EXIT: usize = 1003;
 
 pub struct TrayIcon {
@@ -60,7 +61,12 @@ impl TrayIcon {
         }
     }
 
-    pub fn show_context_menu_for(hwnd: HWND, auto_hide_fs: bool, autostart: bool) {
+    pub fn show_context_menu_for(
+        hwnd: HWND,
+        auto_hide_fs: bool,
+        autostart: bool,
+        available_update: Option<&str>,
+    ) {
         unsafe {
             let Ok(menu) = CreatePopupMenu() else {
                 return;
@@ -99,6 +105,25 @@ impl TrayIcon {
                 MF_STRING,
                 CMD_CLEAR_LOG,
                 if crate::i18n::is_en() { w!("Clear Log") } else { w!("Logu Temizle") },
+            );
+            let update_label: Vec<u16> = if let Some(ver) = available_update {
+                if crate::i18n::is_en() {
+                    format!("Update Available ({ver}) — Download\0")
+                } else {
+                    format!("Yeni Sürüm Var ({ver}) — İndir\0")
+                }
+            } else if crate::i18n::is_en() {
+                format!("Check for Updates (v{})\0", env!("CARGO_PKG_VERSION"))
+            } else {
+                format!("Güncellemeleri Kontrol Et (v{})\0", env!("CARGO_PKG_VERSION"))
+            }
+            .encode_utf16()
+            .collect();
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                CMD_OPEN_RELEASES,
+                PCWSTR(update_label.as_ptr()),
             );
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             let _ = AppendMenuW(
