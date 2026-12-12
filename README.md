@@ -10,7 +10,7 @@
 ![Binary](https://img.shields.io/badge/Size-~1.3%20MB%20Zero%20Deps-6366F1?style=for-the-badge)
 ![License](https://img.shields.io/badge/License-MIT-3B82F6?style=for-the-badge)
 
-**[English](#english)** · **[Türkçe](#türkçe)** · **[Download `.exe`](https://github.com/Airbench/AirNotch/releases/latest)**
+**[English](#english)** · **[Türkçe](#türkçe)** · **[Changelog](CHANGELOG.md)** · **[Download `.exe`](https://github.com/Airbench/AirNotch/releases/latest)**
 
 <br/>
 
@@ -62,6 +62,21 @@ AirNotch includes a native **OLE Drag & Drop File Shelf** inspired by macOS drop
 Drag and drop any `.exe` or shortcut (`.lnk`) onto the **App Vault** tab to pin your favorite apps directly inside the notch:
 - **Native Icon Extraction:** Automatically renders crisp native Windows icons for each pinned app.
 - **1-Click Launch & Persistent Storage:** Launch apps with a single click from anywhere on your desktop; pinned entries persist across restarts.
+
+### Architecture
+
+```mermaid
+flowchart LR
+    Win32["Win32 Event Loop & Shell (main.rs · fullscreen.rs · tray.rs)"] --> D2D["Direct2D Renderer & HUD (renderer.rs · hud.rs · i18n.rs)"]
+    Win32 --> Media["SMTC Media & 5-Band EQ (media.rs · volume.rs · eq.rs)"]
+    Win32 --> SysMon["NVML GPU & Telemetry (sysmon.rs · weather.rs)"]
+    Win32 --> OLE["OLE DropTarget & File Shelf (shelf.rs · drop_actions.rs · clipboard.rs)"]
+    Win32 --> Console["Multi-Engine Console (console.rs · = / PS / PY / JS)"]
+    Media --> D2D
+    SysMon --> D2D
+    OLE --> D2D
+    Console --> D2D
+```
 
 ### Download & SmartScreen Note
 Pre-built binaries are automatically compiled from this source code via GitHub Actions on every release:
@@ -126,6 +141,21 @@ AirNotch, yerel **Windows OLE Sürükle-Bırak** destekli bir geçici **Dosya Ra
 İstediğin `.exe` veya kısayol (`.lnk`) dosyalarını **Uygulama Kasası** sekmesine sürükleyip bırakarak favori uygulamalarını çentiğe sabitleyebilirsin:
 - **Otomatik İkon Çıkarma:** Eklenen her uygulamanın gerçek Windows ikonunu otomatik olarak net biçimde çizer.
 - **Tek Tıkla Başlatma & Kalıcı Kayıt:** Masaüstünün her yerinden tek tıkla uygulama açar; sabitlenen uygulamalar yeniden başlatmalarda korunur.
+
+### Mimari
+
+```mermaid
+flowchart LR
+    Win32["Win32 Olay Döngüsü & Kabuk (main.rs · fullscreen.rs · tray.rs)"] --> D2D["Direct2D Çizim Motoru & HUD (renderer.rs · hud.rs · i18n.rs)"]
+    Win32 --> Media["SMTC Medya & 5-Bant EQ (media.rs · volume.rs · eq.rs)"]
+    Win32 --> SysMon["NVML GPU & Sistem İzleyici (sysmon.rs · weather.rs)"]
+    Win32 --> OLE["OLE DropTarget & Dosya Rafı (shelf.rs · drop_actions.rs · clipboard.rs)"]
+    Win32 --> Console["Çoklu Motorlu Konsol (console.rs · = / PS / PY / JS)"]
+    Media --> D2D
+    SysMon --> D2D
+    OLE --> D2D
+    Console --> D2D
+```
 
 ### İndirme ve Windows SmartScreen Notu
 - Hazır derlenmiş `.exe` dosyası her sürümde GitHub Actions tarafından doğrudan bu kaynak koddan derlenerek **[Releases](https://github.com/Airbench/AirNotch/releases)** sayfasında paylaşılır (`SHA256SUMS.txt` doğrulamasıyla birlikte).
