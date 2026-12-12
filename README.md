@@ -16,10 +16,6 @@
 
 <img src="docs/demo_en.gif" alt="AirNotch Live Demo (English)" width="760" />
 
-<br/>
-
-[![Watch Full 16-Page 1080p Tour (EN)](https://img.shields.io/badge/▶_Watch_Full_16--Page_Tour_(1080p_EN)-EF4444?style=for-the-badge)](https://github.com/Airbench/AirNotch/releases/download/v1.1.1/AirNotch_Full_Tour_EN_1080p.mp4)
-
 </div>
 
 ---
@@ -88,10 +84,6 @@ cargo build --release
 
 <p align="center">
   <img src="docs/demo_tr.gif" alt="AirNotch Canlı Demo (Türkçe)" width="760" />
-  <br/><br/>
-  <a href="https://github.com/Airbench/AirNotch/releases/download/v1.1.1/AirNotch_Full_Tour_TR_1080p.mp4">
-    <img src="https://img.shields.io/badge/▶_16_Sayfalık_Tam_Tur_Videosu_(1080p_TR)-EF4444?style=for-the-badge" alt="16 Sayfalık Tam Tur Videosu (1080p TR)" />
-  </a>
 </p>
 
 ### Ekran Görüntüleri
