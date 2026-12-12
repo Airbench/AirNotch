@@ -11,16 +11,16 @@
   <img src="docs/demo.gif" alt="AirNotch Live Demo" width="720" />
 </p>
 
-### Screenshots / Ekran Görüntüleri
-
-| System Monitor / Sistem İzleyici | Multi-Engine Console / Hızlı Konsol | 2-Column Settings / 2 Sütunlu Ayarlar |
-| :---: | :---: | :---: |
-| ![System Monitor](docs/screenshot_sysmon.png) | ![Console](docs/screenshot_console.png) | ![Settings](docs/screenshot_settings.png) |
-
 ---
 
 <a id="english"></a>
 ## English
+
+### Screenshots
+
+| System Monitor | Multi-Engine Console | 2-Column Settings |
+| :---: | :---: | :---: |
+| ![System Monitor](docs/en_sysmon.png) | ![Console](docs/en_console.png) | ![Settings](docs/en_settings.png) |
 
 ### Overview
 **AirNotch** is an ultra-lightweight, zero-dependency native Windows desktop notch & floating island utility written from scratch in **Rust** using **Win32** and **Direct2D**. Inspired by modern notch/island workflows, it ships as a single ~1.3 MB executable with hardware-accelerated spring animations and 10 modular productivity tabs.
@@ -59,6 +59,12 @@ cargo build --release
 
 <a id="türkçe"></a>
 ## Türkçe
+
+### Ekran Görüntüleri
+
+| Sistem İzleyici | Çoklu Motorlu Konsol | 2 Sütunlu Ayarlar |
+| :---: | :---: | :---: |
+| ![Sistem İzleyici](docs/tr_sysmon.png) | ![Konsol](docs/tr_console.png) | ![Ayarlar](docs/tr_settings.png) |
 
 ### Genel Bakış
 **AirNotch**, sıfırdan **Rust + Win32 + Direct2D** ile geliştirilmiş, harici DLL bağımlılığı olmayan (~1.3 MB tek `.exe`) ultra hafif bir Windows masaüstü çentik ve yüzen ada uygulamasıdır. Donanım hızlandırmalı yay animasyonları ve 10 modüler verimlilik sekmesi sunar.
