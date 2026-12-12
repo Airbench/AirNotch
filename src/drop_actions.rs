@@ -66,7 +66,7 @@ pub fn available_actions(items: &[ShelfItem]) -> Vec<(&'static str, DropActionKi
     if has_img {
         actions.push(("→ PDF", DropActionKind::ImagesToPdf));
     }
-    actions.push(("ZIP Yap", DropActionKind::MakeZip));
+    actions.push((crate::i18n::t("ZIP Yap", "Make ZIP"), DropActionKind::MakeZip));
 
     if actions.len() < 4 {
         let small_single = items.len() == 1
@@ -78,11 +78,11 @@ pub fn available_actions(items: &[ShelfItem]) -> Vec<(&'static str, DropActionKi
         if small_single {
             actions.push(("Base64", DropActionKind::CopyBase64));
         } else {
-            actions.push(("Yol Kopyala", DropActionKind::CopyPath));
+            actions.push((crate::i18n::t("Yol Kopyala", "Copy Path"), DropActionKind::CopyPath));
         }
     }
     if actions.len() < 4 && !actions.iter().any(|(_, k)| *k == DropActionKind::CopyPath) {
-        actions.push(("Yol Kopyala", DropActionKind::CopyPath));
+        actions.push((crate::i18n::t("Yol Kopyala", "Copy Path"), DropActionKind::CopyPath));
     }
     actions.truncate(4);
     actions

@@ -41,6 +41,16 @@
 - **Bilingual UI (English & Turkish):** Auto-detects Windows UI language on startup (`Auto`) with instant zero-restart switching (`Auto / EN / TR`) from Settings.
 - **Animated Idle Eyes:** Optional playful eyes that track your cursor when idle.
 
+### File Shelf & 1-Click Drop Actions
+AirNotch includes a native **OLE Drag & Drop File Shelf** inspired by macOS drop zones:
+- **Drag In & Hold:** Drop any file(s) from File Explorer or desktop straight onto the notch to stage them without losing your place.
+- **Drag Out to Any App:** Drag a single file—or click **Drag All**—to drop staged files directly into Discord, Slack, browsers, email, or another folder.
+- **Context-Aware 1-Click Actions:**
+  - `→ JPG` / `→ PNG`: Instant native Windows WIC image conversion
+  - `→ PDF`: Merge dropped images into a single PDF document
+  - `Make ZIP`: Package all staged files into a `.zip` archive
+  - `Base64` / `Copy Path`: Copy a file's Base64 payload (≤ 5 MB) or full paths straight to the clipboard
+
 ### Download & SmartScreen Note
 Pre-built binaries are automatically compiled from this source code via GitHub Actions on every release:
 1. Go to the **[Releases](https://github.com/Airbench/AirNotch/releases)** page and download `airnotch-windows-x64.exe` (verify with `SHA256SUMS.txt` if desired).
@@ -79,6 +89,16 @@ cargo build --release
 - **2 Sütunlu Ayarlar & Renk/Gradyan Stüdyosu:** 6 hazır tema, 2 renkli özel gradyan oluşturucu, ekran damlalığı, yapışık çentik / yüzen ada seçeneği ve tıklanabilir çoklu monitör haritası.
 - **Çift Dilli Arayüz (İngilizce & Türkçe):** Windows sistem dilini otomatik algılar (`Auto`) ve Ayarlar'dan yeniden başlatma olmadan tek tıkla `EN / TR` geçişi sunar.
 - **Yayıncı & Oyun Modu:** Ekran paylaşımı ve kayıtlarda %100 görünmezlik (`WDA_EXCLUDEFROMCAPTURE`) ve tam ekran oyunlarda tıklama geçirgenliği (`click-through`).
+
+### Dosya Rafı & Tek Tıkla Sürükle-Bırak İşlemleri (File Shelf & Drop Actions)
+AirNotch, yerel **Windows OLE Sürükle-Bırak** destekli bir geçici **Dosya Rafı** sunar:
+- **Sürükle & Bırak:** Masaüstünden veya Dosya Gezgini'nden istediğin dosyaları çentiğin üzerine bırakarak geçici rafta tutabilirsin.
+- **Başka Uygulamaya Sürükle:** Raftaki tek bir dosyayı veya **Hepsini Sürükle** ile tüm dosyaları doğrudan Discord, WhatsApp, tarayıcı, e-posta veya başka bir klasöre bırakabilirsin.
+- **Dosya Türüne Duyarlı Tek Tık İşlemleri:**
+  - `→ JPG` / `→ PNG`: Yerel Windows WIC ile anında görsel dönüştürme
+  - `→ PDF`: Bırakılan görselleri tek bir PDF dosyasında birleştirme
+  - `ZIP Yap`: Raftaki tüm dosyaları tek tıkla `.zip` arşivi haline getirme
+  - `Base64` / `Yol Kopyala`: Tekil dosyanın Base64 metnini (≤ 5 MB) veya dosya yollarını panoya kopyalama
 
 ### İndirme ve Windows SmartScreen Notu
 - Hazır derlenmiş `.exe` dosyası her sürümde GitHub Actions tarafından doğrudan bu kaynak koddan derlenerek **[Releases](https://github.com/Airbench/AirNotch/releases)** sayfasında paylaşılır (`SHA256SUMS.txt` doğrulamasıyla birlikte).
