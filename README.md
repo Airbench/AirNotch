@@ -51,6 +51,11 @@ AirNotch includes a native **OLE Drag & Drop File Shelf** inspired by macOS drop
   - `Make ZIP`: Package all staged files into a `.zip` archive
   - `Base64` / `Copy Path`: Copy a file's Base64 payload (≤ 5 MB) or full paths straight to the clipboard
 
+### App Vault (Quick Launcher)
+Drag and drop any `.exe` or shortcut (`.lnk`) onto the **App Vault** tab to pin your favorite apps directly inside the notch:
+- **Native Icon Extraction:** Automatically renders crisp native Windows icons for each pinned app.
+- **1-Click Launch & Persistent Storage:** Launch apps with a single click from anywhere on your desktop; pinned entries persist across restarts.
+
 ### Download & SmartScreen Note
 Pre-built binaries are automatically compiled from this source code via GitHub Actions on every release:
 1. Go to the **[Releases](https://github.com/Airbench/AirNotch/releases)** page and download `airnotch-windows-x64.exe` (verify with `SHA256SUMS.txt` if desired).
@@ -99,6 +104,11 @@ AirNotch, yerel **Windows OLE Sürükle-Bırak** destekli bir geçici **Dosya Ra
   - `→ PDF`: Bırakılan görselleri tek bir PDF dosyasında birleştirme
   - `ZIP Yap`: Raftaki tüm dosyaları tek tıkla `.zip` arşivi haline getirme
   - `Base64` / `Yol Kopyala`: Tekil dosyanın Base64 metnini (≤ 5 MB) veya dosya yollarını panoya kopyalama
+
+### Uygulama Kasası (Hızlı Başlatıcı)
+İstediğin `.exe` veya kısayol (`.lnk`) dosyalarını **Uygulama Kasası** sekmesine sürükleyip bırakarak favori uygulamalarını çentiğe sabitleyebilirsin:
+- **Otomatik İkon Çıkarma:** Eklenen her uygulamanın gerçek Windows ikonunu otomatik olarak net biçimde çizer.
+- **Tek Tıkla Başlatma & Kalıcı Kayıt:** Masaüstünün her yerinden tek tıkla uygulama açar; sabitlenen uygulamalar yeniden başlatmalarda korunur.
 
 ### İndirme ve Windows SmartScreen Notu
 - Hazır derlenmiş `.exe` dosyası her sürümde GitHub Actions tarafından doğrudan bu kaynak koddan derlenerek **[Releases](https://github.com/Airbench/AirNotch/releases)** sayfasında paylaşılır (`SHA256SUMS.txt` doğrulamasıyla birlikte).
