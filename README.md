@@ -1,15 +1,22 @@
+<div align="center">
+
 # AirNotch
 
-![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078D4)
-![Language](https://img.shields.io/badge/language-Rust%20%2B%20Win32%20%2B%20Direct2D-DEA584)
-![Binary](https://img.shields.io/badge/binary-~1.3%20MB%20zero%20DLL%20deps-success)
-![License](https://img.shields.io/badge/license-MIT-blue)
+**Ultra-lightweight (~1.3 MB) native Windows 10/11 desktop notch & floating island utility built from scratch in Rust + Win32 + Direct2D.**
 
-> **[English](#english) | [Türkçe](#türkçe)**
+[![Latest Release](https://img.shields.io/github/v/release/Airbench/AirNotch?label=Download&color=22C55E&style=for-the-badge)](https://github.com/Airbench/AirNotch/releases/latest)
+![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?style=for-the-badge)
+![Language](https://img.shields.io/badge/Rust-Win32%20%2B%20Direct2D-DEA584?style=for-the-badge)
+![Binary](https://img.shields.io/badge/Size-~1.3%20MB%20Zero%20Deps-6366F1?style=for-the-badge)
+![License](https://img.shields.io/badge/License-MIT-3B82F6?style=for-the-badge)
 
-<p align="center">
-  <img src="docs/demo.gif" alt="AirNotch Live Demo" width="720" />
-</p>
+**[English](#english)** · **[Türkçe](#türkçe)** · **[Download `.exe`](https://github.com/Airbench/AirNotch/releases/latest)**
+
+<br/>
+
+<img src="docs/demo_en.gif" alt="AirNotch Live Demo (English)" width="760" />
+
+</div>
 
 ---
 
@@ -74,6 +81,10 @@ cargo build --release
 
 <a id="türkçe"></a>
 ## Türkçe
+
+<p align="center">
+  <img src="docs/demo_tr.gif" alt="AirNotch Canlı Demo (Türkçe)" width="760" />
+</p>
 
 ### Ekran Görüntüleri
 
