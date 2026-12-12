@@ -2,7 +2,16 @@ use crate::logger;
 use std::fs;
 use std::path::PathBuf;
 
-pub const EQ_BAND_LABELS: [&str; 5] = ["Bas", "Alt", "Vokal", "Net", "Tiz"];
+pub fn eq_band_label(idx: usize) -> &'static str {
+    match idx {
+        0 => crate::i18n::t("Bas", "Bass"),
+        1 => crate::i18n::t("Alt", "Low"),
+        2 => crate::i18n::t("Vokal", "Vocal"),
+        3 => crate::i18n::t("Net", "Mid"),
+        4 => crate::i18n::t("Tiz", "High"),
+        _ => "",
+    }
+}
 const EQ_FREQS_HZ: [u32; 5] = [60, 230, 910, 3600, 12000];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

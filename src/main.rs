@@ -847,7 +847,7 @@ unsafe extern "system" fn wnd_proc(
                                 let hex = format_hex_rgb(rgb);
                                 s.clipboard.set_plain_text(&hex);
                                 s.renderer.settings_feedback = Some((
-                                    format!("Renk Seçildi ve Kopyalandı: {hex}"),
+                                    format!("{}: {hex}", crate::i18n::t("Renk Seçildi ve Kopyalandı", "Color Picked & Copied")),
                                     Instant::now() + Duration::from_millis(2600),
                                 ));
                                 wake_animation(s);
@@ -1108,7 +1108,7 @@ unsafe extern "system" fn wnd_proc(
                                         .unwrap_or("EkranGoruntusu.png")
                                         .to_string();
                                     s.hud.push_toast(
-                                        String::from("Masaüstüne Kaydedildi ✓"),
+                                        String::from(crate::i18n::t("Masaüstüne Kaydedildi ✓", "Saved to Desktop ✓")),
                                         fname,
                                     );
                                 }
@@ -1123,7 +1123,7 @@ unsafe extern "system" fn wnd_proc(
                                     s.shelf.add_file_path(saved);
                                     set_active_tab(s, IslandTab::Shelf);
                                     s.hud.push_toast(
-                                        String::from("Dosya Rafına Eklendi ✓"),
+                                        String::from(crate::i18n::t("Dosya Rafına Eklendi ✓", "Added to File Shelf ✓")),
                                         fname,
                                     );
                                 }
@@ -1395,9 +1395,9 @@ unsafe extern "system" fn wnd_proc(
                                     }
                                     SettingsClick::ExportBackup => {
                                         let msg = if s.config.export_backup_to_desktop().is_some() {
-                                            "Masaüstüne yedeklendi ✓"
+                                            crate::i18n::t("Masaüstüne yedeklendi ✓", "Backed up to Desktop ✓")
                                         } else {
-                                            "Yedekleme başarısız"
+                                            crate::i18n::t("Yedekleme başarısız", "Backup failed")
                                         };
                                         s.renderer.settings_feedback = Some((
                                             msg.to_string(),
@@ -1416,9 +1416,9 @@ unsafe extern "system" fn wnd_proc(
                                         }
                                         s.renderer.settings_feedback = Some((
                                             if ok {
-                                                "Yedek yüklendi ✓".to_string()
+                                                crate::i18n::t("Yedek yüklendi ✓", "Backup restored ✓").to_string()
                                             } else {
-                                                "Masaüstünde yedek bulunamadı".to_string()
+                                                crate::i18n::t("Masaüstünde yedek bulunamadı", "No backup found on Desktop").to_string()
                                             },
                                             Instant::now() + Duration::from_millis(2600),
                                         ));
@@ -1434,7 +1434,7 @@ unsafe extern "system" fn wnd_proc(
                                         apply_streamer_mode(hwnd, s.config.streamer_mode);
                                         s.renderer.sync_geometry_config(&s.config);
                                         s.renderer.settings_feedback = Some((
-                                            "Tüm ayarlar varsayılana sıfırlandı ✓".to_string(),
+                                            crate::i18n::t("Tüm ayarlar varsayılana sıfırlandı ✓", "All settings reset to default ✓").to_string(),
                                             Instant::now() + Duration::from_millis(2600),
                                         ));
                                     }
@@ -1466,7 +1466,7 @@ unsafe extern "system" fn wnd_proc(
                                             s.config.save();
                                             s.hud.push_toast(
                                                 String::from("Komut Sabitlendi ✓"),
-                                                String::from("Üst satırdan tek tıkla çalıştırabilirsin"),
+                                                String::from(crate::i18n::t("Üst satırdan tek tıkla çalıştırabilirsin", "Run it anytime with one click above")),
                                             );
                                         }
                                     }
@@ -1487,8 +1487,8 @@ unsafe extern "system" fn wnd_proc(
                                         let out = s.renderer.console.full_output_text();
                                         if !out.is_empty() && s.clipboard.set_plain_text(&out) {
                                             s.hud.push_toast(
-                                                String::from("Konsol Çıktısı Kopyalandı ✓"),
-                                                String::from("Panoya aktarıldı"),
+                                                String::from(crate::i18n::t("Konsol Çıktısı Kopyalandı ✓", "Console Output Copied ✓")),
+                                                String::from(crate::i18n::t("Panoya aktarıldı", "Copied to clipboard")),
                                             );
                                         }
                                     }
@@ -1563,7 +1563,7 @@ unsafe extern "system" fn wnd_proc(
                                                 s.shelf.add_file_path(p);
                                             }
                                             s.hud.push_toast(
-                                                String::from("JPG'ye Dönüştürüldü ✓"),
+                                                String::from(crate::i18n::t("JPG'ye Dönüştürüldü ✓", "Converted to JPG ✓")),
                                                 fname,
                                             );
                                         }
@@ -1580,7 +1580,7 @@ unsafe extern "system" fn wnd_proc(
                                                 s.shelf.add_file_path(p);
                                             }
                                             s.hud.push_toast(
-                                                String::from("PNG'ye Dönüştürüldü ✓"),
+                                                String::from(crate::i18n::t("PNG'ye Dönüştürüldü ✓", "Converted to PNG ✓")),
                                                 fname,
                                             );
                                         }
@@ -1594,7 +1594,7 @@ unsafe extern "system" fn wnd_proc(
                                                 .to_string();
                                             s.shelf.add_file_path(pdf);
                                             s.hud.push_toast(
-                                                String::from("PDF Oluşturuldu ✓"),
+                                                String::from(crate::i18n::t("PDF Oluşturuldu ✓", "PDF Created ✓")),
                                                 fname,
                                             );
                                         }
@@ -1608,7 +1608,7 @@ unsafe extern "system" fn wnd_proc(
                                                 .to_string();
                                             s.shelf.add_file_path(zip);
                                             s.hud.push_toast(
-                                                String::from("ZIP Oluşturuldu ✓"),
+                                                String::from(crate::i18n::t("ZIP Oluşturuldu ✓", "ZIP Created ✓")),
                                                 fname,
                                             );
                                         }
@@ -1622,7 +1622,7 @@ unsafe extern "system" fn wnd_proc(
                                                     .unwrap_or("Dosya")
                                                     .to_string();
                                                 s.hud.push_toast(
-                                                    String::from("Base64 Kopyalandı ✓"),
+                                                    String::from(crate::i18n::t("Base64 Kopyalandı ✓", "Base64 Copied ✓")),
                                                     fname,
                                                 );
                                             }
@@ -1631,8 +1631,8 @@ unsafe extern "system" fn wnd_proc(
                                     drop_actions::DropActionKind::CopyPath => {
                                         if drop_actions::copy_paths_to_clipboard(&paths) {
                                             s.hud.push_toast(
-                                                String::from("Dosya Yolu Kopyalandı ✓"),
-                                                format!("{} öğe panoda", paths.len()),
+                                                String::from(crate::i18n::t("Dosya Yolu Kopyalandı ✓", "File Path Copied ✓")),
+                                                format!("{} {}", paths.len(), crate::i18n::t("öğe panoda", "item(s) in clipboard")),
                                             );
                                         }
                                     }

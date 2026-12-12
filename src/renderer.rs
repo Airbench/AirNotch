@@ -8,7 +8,7 @@ use crate::config::{
 };
 use crate::console::{ConsoleEngine, ConsoleRunner};
 use crate::drop_actions::{self, DropActionKind};
-use crate::eq::{AudioEq, EqPreset, EQ_BAND_LABELS};
+use crate::eq::{eq_band_label, AudioEq, EqPreset};
 use crate::eyes::{EyeContext, IdleEyes};
 use crate::hud::{ActiveDownload, AppAudioSession, HudKind, MicState, PrivacyState, SystemHud};
 use crate::icons;
@@ -3001,7 +3001,7 @@ impl IslandRenderer {
                 }
 
                 let pct_text = if muted {
-                    String::from("Sessiz")
+                    String::from(crate::i18n::t("Sessiz", "Muted"))
                 } else {
                     format!("%{}", percent)
                 };
@@ -3093,7 +3093,7 @@ impl IslandRenderer {
                     } else if let Some(mins) = mins_to_full {
                         format!("Şarj · {} kaldı", crate::hud::format_charge_eta_tr(mins))
                     } else {
-                        String::from("Şarj Oluyor")
+                        String::from(crate::i18n::t("Şarj Oluyor", "Charging"))
                     }
                 } else {
                     String::from("Pil Modu")
@@ -4953,7 +4953,11 @@ impl IslandRenderer {
                 right: card_rect.right - 6.0,
                 bottom: card_rect.top + 58.0,
             };
-            self.draw_glyph_colored(wx.condition, cond_rect, &self.subtext_brush);
+            self.draw_glyph_colored(
+                crate::i18n::weather_cond(wx.condition),
+                cond_rect,
+                &self.subtext_brush,
+            );
 
             let city_rect = D2D_RECT_F {
                 left: card_rect.left + 6.0,
@@ -5016,7 +5020,13 @@ impl IslandRenderer {
                 &self.eq_bar_brush,
             );
             let status_text = if charging {
-                format!("Şarj Oluyor  ·  %{}", pct)
+                if crate::i18n::is_en() {
+                    format!("Charging  ·  {}%", pct)
+                } else {
+                    format!("Şarj Oluyor  ·  %{}", pct)
+                }
+            } else if crate::i18n::is_en() {
+                format!("Battery  ·  {}%", pct)
             } else {
                 format!("Pil  ·  %{}", pct)
             };
@@ -5208,7 +5218,7 @@ impl IslandRenderer {
         }
 
         let pct_label = if muted {
-            String::from("Sessiz")
+            String::from(crate::i18n::t("Sessiz", "Muted"))
         } else {
             format!("%{}", pct)
         };
@@ -5331,9 +5341,9 @@ impl IslandRenderer {
                 DWRITE_MEASURING_MODE_NATURAL,
             );
             let switch_lbl = if dev_total >= 2 {
-                format!("({}/{}) Seç ▾", dev_idx + 1, dev_total)
+                format!("({}/{}) {} ▾", dev_idx + 1, dev_total, crate::i18n::t("Seç", "Switch"))
             } else {
-                String::from("Aktif Çıkış")
+                String::from(crate::i18n::t("Aktif Çıkış", "Active Output"))
             };
             let sw_r = D2D_RECT_F {
                 left: dev_rect.right - 102.0,
@@ -5415,7 +5425,7 @@ impl IslandRenderer {
                 },
             ),
             (
-                "Sessiz",
+                crate::i18n::t("Sessiz", "Mute"),
                 0,
                 D2D_RECT_F {
                     left: vol_card.left + vp,
@@ -5477,10 +5487,10 @@ impl IslandRenderer {
             .FillRoundedRectangle(&eq_card_rr, &self.btn_bg_brush);
 
         let eq_presets: [(&str, EqPreset); 4] = [
-            ("Düz", EqPreset::Flat),
-            ("Bas+", EqPreset::BassBoost),
-            ("Vokal", EqPreset::Vocal),
-            ("Tiz+", EqPreset::Treble),
+            (crate::i18n::t("Düz", "Flat"), EqPreset::Flat),
+            (crate::i18n::t("Bas+", "Bass+"), EqPreset::BassBoost),
+            (crate::i18n::t("Vokal", "Vocal"), EqPreset::Vocal),
+            (crate::i18n::t("Tiz+", "Treble+"), EqPreset::Treble),
         ];
         let ep_pad = 7.0;
         let ep_gap = 5.0;
@@ -5585,7 +5595,7 @@ impl IslandRenderer {
                 right: cx + slot_w * 0.5,
                 bottom: eq_card.bottom - 1.0,
             };
-            self.draw_glyph_colored(EQ_BAND_LABELS[i], lbl_r, &self.subtext_brush);
+            self.draw_glyph_colored(eq_band_label(i), lbl_r, &self.subtext_brush);
         }
 
         // 3. Bottom Strip: Real Windows App Volume Mixer (1 row for 1-2 apps, 2x2 grid for 3-4 apps)
@@ -5766,7 +5776,10 @@ impl IslandRenderer {
                 bottom: top + h - 4.0,
             };
             self.draw_glyph_colored(
+                crate::i18n::t(
                 "Ses çıkaran uygulamalar burada görünür  ·  Ctrl+Shift+M: Mikrofon",
+                "Apps playing audio appear here  ·  Ctrl+Shift+M: Mic Mute",
+            ),
                 hint_rect,
                 &self.subtext_brush,
             );
@@ -5820,7 +5833,7 @@ impl IslandRenderer {
             (None, Some(t)) => format!("{}°C", t),
             (None, None) => {
                 if snap.gpu_available {
-                    String::from("Uyku")
+                    String::from(crate::i18n::t("Uyku", "Idle"))
                 } else {
                     String::from("--")
                 }
@@ -5994,7 +6007,11 @@ impl IslandRenderer {
             right: net_text_right,
             bottom: net_rect.top + 18.0,
         };
-        let net_hdr_w: Vec<u16> = format!("{} · {}", crate::i18n::t("Ağ", "Net"), snap.net_kind)
+        let net_hdr_w: Vec<u16> = format!(
+            "{} · {}",
+            crate::i18n::t("Ağ", "Net"),
+            crate::i18n::net_kind(snap.net_kind)
+        )
             .encode_utf16()
             .collect();
         self.d2d_ctx.DrawText(
@@ -6228,35 +6245,56 @@ impl IslandRenderer {
             left + pad + 2.0
         };
         let status_str = if has_bat {
+            let en = crate::i18n::is_en();
             if bat_charging {
                 if bat_pct >= 100 {
                     match snap.battery_health_pct {
-                        Some(h) => format!("%100 Tam Dolu · Sağlık %{}", h),
+                        Some(h) if en => format!("100% Full · Health {h}%"),
+                        Some(h) => format!("%100 Tam Dolu · Sağlık %{h}"),
+                        None if en => String::from("100% Full"),
                         None => String::from("%100 Tam Dolu"),
                     }
                 } else if let Some(mins) = bat_mins_to_full {
-                    format!(
-                        "%{} Şarj · {} kaldı",
-                        bat_pct,
-                        crate::hud::format_charge_eta_tr(mins)
-                    )
+                    if en {
+                        format!("{bat_pct}% Charging · {mins}m left")
+                    } else {
+                        format!("%{bat_pct} Şarj · {} kaldı", crate::hud::format_charge_eta_tr(mins))
+                    }
                 } else {
                     match snap.battery_health_pct {
-                        Some(h) => format!("%{} Şarjda · Sağlık %{}", bat_pct, h),
-                        None => format!("%{} Şarjda", bat_pct),
+                        Some(h) if en => format!("{bat_pct}% Charging · Health {h}%"),
+                        Some(h) => format!("%{bat_pct} Şarjda · Sağlık %{h}"),
+                        None if en => format!("{bat_pct}% Charging"),
+                        None => format!("%{bat_pct} Şarjda"),
                     }
                 }
             } else {
                 match (snap.battery_health_pct, snap.battery_cycles) {
                     (Some(h), Some(c)) if c > 0 => {
-                        format!("%{} Pil · Sağlık %{} · {}d", bat_pct, h, c)
+                        if en {
+                            format!("{bat_pct}% Battery · Health {h}% · {c} cyc")
+                        } else {
+                            format!("%{bat_pct} Pil · Sağlık %{h} · {c}d")
+                        }
                     }
-                    (Some(h), _) => format!("%{} Pil · Sağlık %{}", bat_pct, h),
-                    _ => format!("%{} Pilde · {}", bat_pct, format_uptime_tr(snap.uptime_secs)),
+                    (Some(h), _) => {
+                        if en {
+                            format!("{bat_pct}% Battery · Health {h}%")
+                        } else {
+                            format!("%{bat_pct} Pil · Sağlık %{h}")
+                        }
+                    }
+                    _ => {
+                        if en {
+                            format!("{bat_pct}% Battery · {}", format_uptime_tr(snap.uptime_secs))
+                        } else {
+                            format!("%{bat_pct} Pilde · {}", format_uptime_tr(snap.uptime_secs))
+                        }
+                    }
                 }
             }
         } else {
-            format!("Çalışma: {}", format_uptime_tr(snap.uptime_secs))
+            format!("{}: {}", crate::i18n::t("Çalışma", "Uptime"), format_uptime_tr(snap.uptime_secs))
         };
         let status_r = D2D_RECT_F {
             left: bat_text_left,
@@ -6479,7 +6517,7 @@ impl IslandRenderer {
         let items: [(PowerAction, &str, D2D1_COLOR_F); 7] = [
             (
                 PowerAction::Shutdown,
-                "Kapat",
+                crate::i18n::t("Kapat", "Shut Down"),
                 D2D1_COLOR_F { r: 1.0, g: 0.34, b: 0.34, a: 1.0 },
             ),
             (
@@ -6489,7 +6527,7 @@ impl IslandRenderer {
             ),
             (
                 PowerAction::Sleep,
-                "Uyku",
+                crate::i18n::t("Uyku", "Sleep"),
                 D2D1_COLOR_F { r: 0.38, g: 0.68, b: 1.0, a: 1.0 },
             ),
             (
@@ -6499,7 +6537,7 @@ impl IslandRenderer {
             ),
             (
                 PowerAction::Lock,
-                "Kilitle",
+                crate::i18n::t("Kilitle", "Lock"),
                 D2D1_COLOR_F { r: 0.24, g: 0.88, b: 0.56, a: 1.0 },
             ),
             (
@@ -6640,9 +6678,9 @@ impl IslandRenderer {
                 let txt = match action {
                     PowerAction::ToggleCaffeine => {
                         if self.caffeine_on {
-                            String::from("Uyanık Tut · Açık")
+                            String::from(crate::i18n::t("Uyanık Tut · Açık", "Keep Awake · On"))
                         } else {
-                            String::from("Uyanık Tut")
+                            String::from(crate::i18n::t("Uyanık Tut", "Keep Awake"))
                         }
                     }
                     PowerAction::CycleShutdownTimer => {
@@ -6652,9 +6690,16 @@ impl IslandRenderer {
                                 .as_secs()
                                 .div_ceil(60)
                                 .max(1);
-                            format!("Zamanlı Kapatma · {rem} dk kaldı (tıkla değiştir)")
+                            if crate::i18n::is_en() {
+                format!("Sleep Timer · {rem}m left (click to change)")
+            } else {
+                format!("Zamanlı Kapatma · {rem} dk kaldı (tıkla değiştir)")
+            }
                         } else {
-                            String::from("Zamanlı Kapatma · 30 dk / 1 sa / 2 sa")
+                            String::from(crate::i18n::t(
+                "Zamanlı Kapatma · 30 dk / 1 sa / 2 sa",
+                "Sleep Timer · 30m / 1h / 2h",
+            ))
                         }
                     }
                     _ => label.to_string(),
@@ -6780,7 +6825,7 @@ impl IslandRenderer {
                 (String::from("|"), &self.text_brush)
             } else {
                 (
-                    format!("Bildirimlerde ara... ({})", all.len()),
+                    format!("{} ({})", crate::i18n::t("Bildirimlerde ara...", "Search notifications..."), all.len()),
                     &self.subtext_brush,
                 )
             }
@@ -6816,7 +6861,7 @@ impl IslandRenderer {
                 .FillRoundedRectangle(&clear_rr, self.brush_for_btn(clear_r));
             self.d2d_ctx
                 .DrawRoundedRectangle(&clear_rr, &self.border_brush, 0.7, None);
-            self.draw_glyph_colored("Temizle", clear_r, &self.subtext_brush);
+            self.draw_glyph_colored(crate::i18n::t("Temizle", "Clear"), clear_r, &self.subtext_brush);
         }
 
         // --- Notification Rows (3 visible at a time, mouse-wheel scrollable) ---
@@ -6830,9 +6875,9 @@ impl IslandRenderer {
                 bottom: list_bot,
             };
             let msg = if all.is_empty() {
-                "Henüz gelen bildirim yok"
+                crate::i18n::t("Henüz gelen bildirim yok", "No notifications yet")
             } else {
-                "Aramayla eşleşen bildirim bulunamadı"
+                crate::i18n::t("Aramayla eşleşen bildirim bulunamadı", "No matching notifications")
             };
             self.draw_glyph_colored(msg, empty_r, &self.subtext_brush);
             return;
@@ -7362,7 +7407,13 @@ impl IslandRenderer {
         let foot_y = top + h - 30.0;
         let end = (start + 3).min(entries.len());
         let info_text = if entries.len() > 3 {
-            format!("{}–{} / {}  (tekerlekle kaydır)", start + 1, end, entries.len())
+            if crate::i18n::is_en() {
+                format!("{}–{} / {}  (scroll with wheel)", start + 1, end, entries.len())
+            } else {
+                format!("{}–{} / {}  (tekerlekle kaydır)", start + 1, end, entries.len())
+            }
+        } else if crate::i18n::is_en() {
+            format!("{} items  ·  click to copy", entries.len())
         } else {
             format!("{} kayıt  ·  tıkla kopyala", entries.len())
         };
@@ -7396,7 +7447,7 @@ impl IslandRenderer {
         };
         self.d2d_ctx
             .FillRoundedRectangle(&clear_rr, self.brush_for_btn(clear_rect));
-        self.draw_glyph_colored("Temizle", clear_rect, &self.subtext_brush);
+        self.draw_glyph_colored(crate::i18n::t("Temizle", "Clear"), clear_rect, &self.subtext_brush);
     }
 
     unsafe fn draw_vault_page(
@@ -7433,9 +7484,12 @@ impl IslandRenderer {
                 .DrawRoundedRectangle(&zone, border, if drag_over { 1.6 } else { 1.0 }, None);
 
             let label = if drag_over {
-                "Bırakarak Uygulama Kasasına Ekle"
+                crate::i18n::t("Bırakarak Uygulama Kasasına Ekle", "Drop to Add to App Vault")
             } else {
-                "İstediğin .exe veya kısayolu buraya sürükleyip bırak"
+                crate::i18n::t(
+                "İstediğin .exe veya kısayolu buraya sürükleyip bırak",
+                "Drag & drop any .exe or shortcut here",
+            )
             };
             let text_brush = if drag_over {
                 &self.accent_brush
@@ -7541,8 +7595,11 @@ impl IslandRenderer {
             bottom: foot_y + 21.0,
         };
         let hint_str = match hovered_app_name {
-            Some(name) => format!("{name}  ·  Açmak için tıkla"),
-            None => String::from("Açmak için logoya tıkla  ·  Yeni uygulama için sürükle"),
+            Some(name) => format!("{name}  ·  {}", crate::i18n::t("Açmak için tıkla", "Click to launch")),
+            None => String::from(crate::i18n::t(
+                "Açmak için logoya tıkla  ·  Yeni uygulama için sürükle",
+                "Click logo to launch  ·  Drag & drop to add apps",
+            )),
         };
         let hint_w: Vec<u16> = hint_str.encode_utf16().collect();
         self.d2d_ctx.DrawText(
@@ -7572,7 +7629,7 @@ impl IslandRenderer {
         };
         self.d2d_ctx
             .FillRoundedRectangle(&clear_rr, self.brush_for_btn(clear_rect));
-        self.draw_glyph_colored("Temizle", clear_rect, &self.subtext_brush);
+        self.draw_glyph_colored(crate::i18n::t("Temizle", "Clear"), clear_rect, &self.subtext_brush);
     }
 
     unsafe fn draw_shelf(
@@ -7611,9 +7668,9 @@ impl IslandRenderer {
                 .DrawRoundedRectangle(&zone, border, if drag_over { 1.6 } else { 1.0 }, None);
 
             let label = if drag_over {
-                "Bırakarak Rafa Ekle"
+                crate::i18n::t("Bırakarak Rafa Ekle", "Drop to Add to Shelf")
             } else {
-                "Dosyaları buraya sürükleyip bırak"
+                crate::i18n::t("Dosyaları buraya sürükleyip bırak", "Drag & drop files here")
             };
             let text_brush = if drag_over {
                 &self.accent_brush
@@ -7761,9 +7818,14 @@ impl IslandRenderer {
         self.d2d_ctx
             .DrawRoundedRectangle(&drag_rr, &self.accent_brush, 0.9, None);
         let drag_label = if items.len() == 1 {
-            String::from("Tut ve Başka Uygulamaya Sürükle")
+            String::from(crate::i18n::t("Tut ve Başka Uygulamaya Sürükle", "Drag Out to Any App"))
         } else {
-            format!("Hepsini Sürükle ({} dosya)", items.len())
+            format!(
+                "{} ({} {})",
+                crate::i18n::t("Hepsini Sürükle", "Drag All"),
+                items.len(),
+                crate::i18n::t("dosya", "files")
+            )
         };
         self.draw_glyph_colored(&drag_label, drag_all_rect, &self.text_brush);
 
@@ -7774,7 +7836,7 @@ impl IslandRenderer {
         };
         self.d2d_ctx
             .FillRoundedRectangle(&clear_rr, self.brush_for_btn(clear_rect));
-        self.draw_glyph_colored("Temizle", clear_rect, &self.subtext_brush);
+        self.draw_glyph_colored(crate::i18n::t("Temizle", "Clear"), clear_rect, &self.subtext_brush);
     }
 
     #[allow(clippy::too_many_arguments)]

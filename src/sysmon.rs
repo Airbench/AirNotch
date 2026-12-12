@@ -358,7 +358,10 @@ impl SystemMonitor {
         let store = Arc::clone(&self.state);
         let hwnd_raw = self.hwnd_raw;
         if let Ok(mut g) = store.lock() {
-            g.clean_feedback = Some((String::from("Temizleniyor..."), Instant::now()));
+            g.clean_feedback = Some((
+            String::from(crate::i18n::t("Temizleniyor...", "Cleaning...")),
+            Instant::now(),
+        ));
         }
         let _ = thread::Builder::new()
             .name("temp-cleaner".to_string())

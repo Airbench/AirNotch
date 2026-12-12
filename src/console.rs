@@ -215,7 +215,7 @@ impl ConsoleRunner {
             guard.running = false;
             guard.run_gen = guard.run_gen.wrapping_add(1);
             guard.lines.push(ConsoleLine {
-                text: String::from("■ İşlem kullanıcı tarafından durduruldu."),
+                text: String::from(crate::i18n::t("■ İşlem kullanıcı tarafından durduruldu.", "■ Process stopped by user.")),
                 is_err: true,
                 is_meta: true,
             });
@@ -279,7 +279,7 @@ impl ConsoleRunner {
                         is_meta: false,
                     }),
                     Err(err) => guard.lines.push(ConsoleLine {
-                        text: format!("Hata: {err}"),
+                        text: format!("{}: {err}", crate::i18n::t("Hata", "Error")),
                         is_err: true,
                         is_meta: false,
                     }),
@@ -326,7 +326,7 @@ impl ConsoleRunner {
                         Ok((out_lines, err_lines, timed_out)) => {
                             if out_lines.is_empty() && err_lines.is_empty() && !timed_out {
                                 guard.lines.push(ConsoleLine {
-                                    text: String::from("✓ Tamamlandı (çıktı yok)."),
+                                    text: String::from(crate::i18n::t("✓ Tamamlandı (çıktı yok).", "✓ Completed (no output).")),
                                     is_err: false,
                                     is_meta: true,
                                 });
@@ -458,7 +458,7 @@ fn spawn_and_capture(
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
-                .map_err(|e| format!("PowerShell başlatılamadı: {e}"))?
+                .map_err(|e| format!("{}: {e}", crate::i18n::t("PowerShell başlatılamadı", "Failed to start PowerShell")))?
         }
         ConsoleEngine::Python => {
             // Smart wrapper: prints single expressions automatically, or executes multi-statement code
@@ -479,7 +479,7 @@ fn spawn_and_capture(
                         .stderr(Stdio::piped())
                         .spawn()
                 })
-                .map_err(|_| String::from("Python bulunamadı (PATH üzerinde 'python' veya 'py' yok)."))?
+                .map_err(|_| String::from(crate::i18n::t("Python bulunamadı (PATH üzerinde 'python' veya 'py' yok).", "Python not found ('python' or 'py' not in PATH).")))?
         }
         ConsoleEngine::Node => {
             let flag = if code.contains("console.") || code.contains(';') || code.contains("const ") || code.contains("let ") {
@@ -494,7 +494,7 @@ fn spawn_and_capture(
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
-                .map_err(|_| String::from("Node.js bulunamadı (PATH üzerinde 'node' yok)."))?
+                .map_err(|_| String::from(crate::i18n::t("Node.js bulunamadı (PATH üzerinde 'node' yok).", "Node.js not found ('node' not in PATH).")))?
         }
         ConsoleEngine::Math => unreachable!(),
     };
@@ -696,14 +696,14 @@ impl<'a> MathParser<'a> {
                 self.pos += 1;
                 let d = self.parse_pow()?;
                 if d == 0.0 {
-                    return Err(String::from("Sıfıra bölme hatası"));
+                    return Err(String::from(crate::i18n::t("Sıfıra bölme hatası", "Division by zero")));
                 }
                 v /= d;
             } else if self.pos < self.bytes.len() && self.bytes[self.pos] == b'%' {
                 self.pos += 1;
                 let d = self.parse_pow()?;
                 if d == 0.0 {
-                    return Err(String::from("Sıfıra mod hatası"));
+                    return Err(String::from(crate::i18n::t("Sıfıra mod hatası", "Modulo by zero")));
                 }
                 v %= d;
             } else {
@@ -753,7 +753,7 @@ impl<'a> MathParser<'a> {
     fn parse_atom(&mut self) -> Result<f64, String> {
         self.skip_ws();
         if self.pos >= self.bytes.len() {
-            return Err(String::from("Beklenmeyen ifade sonu"));
+            return Err(String::from(crate::i18n::t("Beklenmeyen ifade sonu", "Unexpected end of expression")));
         }
         if self.bytes[self.pos] == b'(' {
             self.pos += 1;
@@ -781,7 +781,7 @@ impl<'a> MathParser<'a> {
                     .unwrap_or("")
                     .replace('_', "");
                 let v = i64::from_str_radix(&raw, 16)
-                    .map_err(|_| String::from("Geçersiz hex sayı"))?;
+                    .map_err(|_| String::from(crate::i18n::t("Geçersiz hex sayı", "Invalid hex number")))?;
                 return Ok(v as f64);
             } else if next == b'b' || next == b'B' {
                 self.pos += 2;
@@ -795,7 +795,7 @@ impl<'a> MathParser<'a> {
                     .unwrap_or("")
                     .replace('_', "");
                 let v = i64::from_str_radix(&raw, 2)
-                    .map_err(|_| String::from("Geçersiz ikilik (binary) sayı"))?;
+                    .map_err(|_| String::from(crate::i18n::t("Geçersiz ikilik (binary) sayı", "Invalid binary number")))?;
                 return Ok(v as f64);
             }
         }
@@ -855,7 +855,7 @@ pub fn eval_math_expr(expr: &str) -> Result<String, String> {
         ));
     }
     if !val.is_finite() {
-        return Err(String::from("Sonuç tanımsız / sonsuz"));
+        return Err(String::from(crate::i18n::t("Sonuç tanımsız / sonsuz", "Result is NaN / infinite")));
     }
     if val.fract() == 0.0 && val.abs() <= (i64::MAX as f64) {
         let iv = val as i64;

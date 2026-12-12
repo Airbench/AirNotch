@@ -48,3 +48,45 @@ pub fn t<'a>(tr: &'a str, en: &'a str) -> &'a str {
         tr
     }
 }
+
+/// Translates built-in console snippet labels dynamically when English is active.
+pub fn snippet_label<'a>(label: &'a str) -> &'a str {
+    if !is_en() {
+        return label;
+    }
+    match label {
+        "Açık Portlar" => "Open Ports",
+        "IP & Ağ" => "IP & Net",
+        "DNS Temizle" => "Flush DNS",
+        _ => label,
+    }
+}
+
+/// Translates network interface kind labels ("Yok" -> "None").
+pub fn net_kind<'a>(kind: &'a str) -> &'a str {
+    if !is_en() {
+        return kind;
+    }
+    match kind {
+        "Yok" => "None",
+        _ => kind,
+    }
+}
+
+/// Translates weather condition strings stored in cache.
+pub fn weather_cond<'a>(cond: &'a str) -> &'a str {
+    if !is_en() {
+        return cond;
+    }
+    match cond {
+        "Açık" => "Clear",
+        "Parçalı Bulutlu" => "Partly Cloudy",
+        "Bulutlu" => "Cloudy",
+        "Sisli" => "Foggy",
+        "Çiseleme" => "Drizzle",
+        "Yağmurlu" => "Rainy",
+        "Karlı" => "Snowy",
+        "Fırtınalı" => "Stormy",
+        _ => cond,
+    }
+}

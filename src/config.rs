@@ -332,11 +332,17 @@ impl AppConfig {
             self.music_player.as_str()
         };
         match key {
-            "spotify" => ("Spotify'ı Aç", "spotify:"),
-            "apple" => ("Apple Music'i Aç", "applemusic:"),
-            "ytmusic" => ("YouTube Music'i Aç", "https://music.youtube.com"),
-            "vlc" => ("VLC'yi Aç", "vlc"),
-            _ => ("Medya Oynatıcıyı Aç", "mswindowsmusic:"),
+            "spotify" => (crate::i18n::t("Spotify'ı Aç", "Open Spotify"), "spotify:"),
+            "apple" => (crate::i18n::t("Apple Music'i Aç", "Open Apple Music"), "applemusic:"),
+            "ytmusic" => (
+                crate::i18n::t("YouTube Music'i Aç", "Open YouTube Music"),
+                "https://music.youtube.com",
+            ),
+            "vlc" => (crate::i18n::t("VLC'yi Aç", "Open VLC"), "vlc"),
+            _ => (
+                crate::i18n::t("Medya Oynatıcıyı Aç", "Open Media Player"),
+                "mswindowsmusic:",
+            ),
         }
     }
 

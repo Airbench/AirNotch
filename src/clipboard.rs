@@ -189,7 +189,7 @@ impl ClipboardHistory {
                             thumb_h: th,
                             thumb_bgra: bgra,
                         },
-                        format!("Ekran Görüntüsü ({})", label),
+                        format!("{} ({})", crate::i18n::t("Ekran Görüntüsü", "Screenshot"), label),
                     )
                 })
             } else {

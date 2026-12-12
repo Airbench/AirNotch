@@ -307,8 +307,8 @@ impl SystemHud {
                     hwnd_raw,
                     &active,
                     HudKind::Toast {
-                        title: String::from(if target_on { "Wi-Fi Açıldı" } else { "Wi-Fi Kapatıldı" }),
-                        sub: String::from("Kablosuz bağlantı"),
+                        title: String::from(if target_on { crate::i18n::t("Wi-Fi Açıldı", "Wi-Fi Enabled") } else { crate::i18n::t("Wi-Fi Kapatıldı", "Wi-Fi Disabled") }),
+                        sub: String::from(crate::i18n::t("Kablosuz bağlantı", "Wireless connection")),
                     },
                     Duration::from_millis(1800),
                 );
@@ -332,11 +332,11 @@ impl SystemHud {
                     &active,
                     HudKind::Toast {
                         title: String::from(if target_on {
-                            "Bluetooth Açıldı"
+                            crate::i18n::t("Bluetooth Açıldı", "Bluetooth Enabled")
                         } else {
-                            "Bluetooth Kapatıldı"
+                            crate::i18n::t("Bluetooth Kapatıldı", "Bluetooth Disabled")
                         }),
-                        sub: String::from("Kablosuz bağlantı"),
+                        sub: String::from(crate::i18n::t("Kablosuz bağlantı", "Wireless connection")),
                     },
                     Duration::from_millis(1800),
                 );
@@ -364,14 +364,14 @@ impl SystemHud {
                     &active,
                     HudKind::Toast {
                         title: String::from(if enable_airplane {
-                            "Uçak Modu Açık"
+                            crate::i18n::t("Uçak Modu Açık", "Airplane Mode On")
                         } else {
-                            "Uçak Modu Kapalı"
+                            crate::i18n::t("Uçak Modu Kapalı", "Airplane Mode Off")
                         }),
                         sub: String::from(if enable_airplane {
-                            "Wi-Fi ve Bluetooth kapatıldı"
+                            crate::i18n::t("Wi-Fi ve Bluetooth kapatıldı", "Wi-Fi and Bluetooth disabled")
                         } else {
-                            "Kablosuz bağlantılar açıldı"
+                            crate::i18n::t("Kablosuz bağlantılar açıldı", "Wireless connections enabled")
                         }),
                     },
                     Duration::from_millis(2000),
@@ -391,8 +391,8 @@ impl SystemHud {
                     hwnd_raw,
                     &active,
                     HudKind::Toast {
-                        title: format!("{}: Güvenle Çıkarıldı ✓", letter),
-                        sub: String::from("USB belleği çıkarabilirsiniz"),
+                        title: format!("{}: {}", letter, crate::i18n::t("Güvenle Çıkarıldı ✓", "Safely Ejected ✓")),
+                        sub: String::from(crate::i18n::t("USB belleği çıkarabilirsiniz", "Safe to remove USB drive")),
                     },
                     Duration::from_millis(2400),
                 );
@@ -401,8 +401,8 @@ impl SystemHud {
                     hwnd_raw,
                     &active,
                     HudKind::Toast {
-                        title: format!("{}: Çıkarılamadı", letter),
-                        sub: String::from("Disk başka bir uygulama tarafından kullanılıyor"),
+                        title: format!("{}: {}", letter, crate::i18n::t("Çıkarılamadı", "Eject Failed")),
+                        sub: String::from(crate::i18n::t("Disk başka bir uygulama tarafından kullanılıyor", "Drive is in use by another app")),
                     },
                     Duration::from_millis(2400),
                 );
@@ -1600,9 +1600,9 @@ fn infer_toast_app(xml: &str) -> String {
     } else if low.contains("steam") {
         String::from("Steam")
     } else if low.contains("chrome") || low.contains("edge") || low.contains("zen") {
-        String::from("Tarayıcı")
+        String::from(crate::i18n::t("Tarayıcı", "Browser"))
     } else {
-        String::from("Bildirim")
+        String::from(crate::i18n::t("Bildirim", "Notification"))
     }
 }
 
@@ -2142,7 +2142,7 @@ fn run_hud_monitor(
                     hwnd_raw,
                     &active,
                     HudKind::Toast {
-                        title: String::from("İndirme Tamamlandı ✓"),
+                        title: String::from(crate::i18n::t("İndirme Tamamlandı ✓", "Download Complete ✓")),
                         sub: done_name,
                     },
                     Duration::from_millis(2800),
@@ -2254,7 +2254,7 @@ fn run_hud_monitor(
                             &active,
                             HudKind::Toast {
                                 title: String::from("Pil Tam Dolu ✓"),
-                                sub: String::from("%100 · Şarjdan çıkarabilirsiniz"),
+                                sub: String::from(crate::i18n::t("%100 · Şarjdan çıkarabilirsiniz", "100% · You can unplug now")),
                             },
                             Duration::from_millis(3200),
                         );

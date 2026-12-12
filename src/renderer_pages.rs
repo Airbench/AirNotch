@@ -372,9 +372,9 @@ impl IslandRenderer {
         let y0 = ry_top;
         let h0 = 22.0;
         let presets: [(&str, u8); 6] = [
-            ("Buzlu", 0),
+            (crate::i18n::t("Buzlu", "Frosted"), 0),
             ("OLED", 1),
-            ("Şeffaf", 2),
+            (crate::i18n::t("Şeffaf", "Clear"), 2),
             ("Nord", 3),
             ("Obsidian", 4),
             ("Cyber", 5),
@@ -402,8 +402,8 @@ impl IslandRenderer {
         let y1 = y0 + h0 + 6.0;
         let h1 = 23.0;
         let mode_btns: [(&str, &'static str, f32); 3] = [
-            ("Albüm", "album", 46.0),
-            ("Duvar", "wallpaper", 44.0),
+            (crate::i18n::t("Albüm", "Album"), "album", 46.0),
+            (crate::i18n::t("Duvar", "Wall"), "wallpaper", 44.0),
             ("Win", "windows", 34.0),
         ];
         let mut cx = rx;
@@ -430,7 +430,7 @@ impl IslandRenderer {
             right: rx + rw,
             bottom: y1 + h1,
         };
-        self.draw_settings_pill(add_r, "+ Özel", true, SettingsClick::ToggleColorBuilder);
+        self.draw_settings_pill(add_r, crate::i18n::t("+ Özel", "+ Custom"), true, SettingsClick::ToggleColorBuilder);
 
         // Saved custom color dots
         let dot_cy = y1 + h1 * 0.5;
@@ -490,16 +490,16 @@ impl IslandRenderer {
         };
         self.draw_settings_pill(
             off_r,
-            "Yok",
+            crate::i18n::t("Yok", "None"),
             config.gradient_mode == "off",
             SettingsClick::SetGradientMode(String::from("off")),
         );
 
         let target_lbl = match config.gradient_target {
-            1 => "Cam",
-            2 => "Vurgu",
-            3 => "Tümü",
-            _ => "Kenar",
+            1 => crate::i18n::t("Cam", "Glass"),
+            2 => crate::i18n::t("Vurgu", "Accent"),
+            3 => crate::i18n::t("Tümü", "All"),
+            _ => crate::i18n::t("Kenar", "Border"),
         };
         let tgt_r = D2D_RECT_F {
             left: rx + rw - 56.0,
@@ -555,9 +555,9 @@ impl IslandRenderer {
 
         // Row 3..5: 3 Live Sliders (Buzlu Cam, Kenar Işığı, Ambiyans)
         let sliders: [(&str, u8); 3] = [
-            ("Buzlu Cam", config.frost_level),
-            ("Kenar Işığı", config.border_glow),
-            ("Ambiyans", config.ambient_glow),
+            (crate::i18n::t("Buzlu Cam", "Frosted Glass"), config.frost_level),
+            (crate::i18n::t("Kenar Işığı", "Border Glow"), config.border_glow),
+            (crate::i18n::t("Ambiyans", "Ambient"), config.ambient_glow),
         ];
         let s_top = y2 + h2 + 7.0;
         let s_h = 22.0;
@@ -651,9 +651,9 @@ impl IslandRenderer {
         self.draw_settings_pill(
             b1,
             if config.gradient_animated {
-                "Akışkan: Açık"
+                crate::i18n::t("Akışkan: Açık", "Animated: On")
             } else {
-                "Akışkan: Sabit"
+                crate::i18n::t("Akışkan: Sabit", "Animated: Static")
             },
             config.gradient_animated,
             SettingsClick::ToggleGradientAnimated,
@@ -661,9 +661,9 @@ impl IslandRenderer {
         self.draw_settings_pill(
             b2,
             if config.audio_reactive_border {
-                "Ritim Kenar: Açık"
+                crate::i18n::t("Ritim Kenar: Açık", "Audio Rim: On")
             } else {
-                "Ritim Kenar: Kapalı"
+                crate::i18n::t("Ritim Kenar: Kapalı", "Audio Rim: Off")
             },
             config.audio_reactive_border,
             SettingsClick::ToggleAudioReactiveBorder,
@@ -697,8 +697,8 @@ impl IslandRenderer {
             bottom: ry_top + h0,
         };
         for (slot_idx, rect, rgb, lbl) in [
-            (0u8, s0_r, self.builder_rgb1, "Renk 1"),
-            (1u8, s1_r, self.builder_rgb2, "Renk 2"),
+            (0u8, s0_r, self.builder_rgb1, crate::i18n::t("Renk 1", "Color 1")),
+            (1u8, s1_r, self.builder_rgb2, crate::i18n::t("Renk 2", "Color 2")),
         ] {
             let active = self.builder_slot == slot_idx;
             self.settings_action_rects
@@ -827,7 +827,7 @@ impl IslandRenderer {
         };
         self.visual_slider_rects[3] = hue_r;
         self.draw_left_text(
-            "Ton",
+            crate::i18n::t("Ton", "Hue"),
             D2D_RECT_F {
                 left: rx,
                 top: hue_y - 3.0,
@@ -889,7 +889,7 @@ impl IslandRenderer {
         };
         self.visual_slider_rects[4] = lgt_r;
         self.draw_left_text(
-            "Işık",
+            crate::i18n::t("Işık", "Light"),
             D2D_RECT_F {
                 left: rx,
                 top: lgt_y - 4.0,
@@ -1040,9 +1040,9 @@ impl IslandRenderer {
             &self.accent_brush,
         );
         let eye_lbl = if self.eyedropper_active {
-            "Ekranda bir yere tıkla (ESC iptal)"
+            crate::i18n::t("Ekranda bir yere tıkla (ESC iptal)", "Click anywhere on screen (ESC cancels)")
         } else {
-            "Ekrandan Renk Seç (Damlalık)"
+            crate::i18n::t("Ekrandan Renk Seç (Damlalık)", "Pick Color from Screen (Eyedropper)")
         };
         self.draw_left_text(
             eye_lbl,
@@ -1073,7 +1073,7 @@ impl IslandRenderer {
         };
         self.draw_settings_pill(
             save_c,
-            "Tek Renk Kaydet & Uygula",
+            crate::i18n::t("Tek Renk Kaydet & Uygula", "Save & Apply Solid Color"),
             false,
             SettingsClick::SaveBuilderAsColor,
         );
@@ -1272,7 +1272,11 @@ impl IslandRenderer {
             &self.text_brush,
         );
         let sw3 = (rw - 116.0 - 10.0) / 3.0;
-        for (si, &(lbl, pct)) in [("Küçük %90", 90u8), ("Normal %100", 100u8), ("Büyük %110", 110u8)]
+        for (si, &(lbl, pct)) in [
+            (crate::i18n::t("Küçük %90", "Small 90%"), 90u8),
+            (crate::i18n::t("Normal %100", "Normal 100%"), 100u8),
+            (crate::i18n::t("Büyük %110", "Large 110%"), 110u8),
+        ]
             .iter()
             .enumerate()
         {
@@ -1294,7 +1298,7 @@ impl IslandRenderer {
         let y4 = ry_top + rh - 23.0;
         let cy4 = y4 + 11.0;
         self.draw_left_text(
-            "Yatay Konum",
+            crate::i18n::t("Yatay Konum", "Horizontal Offset"),
             D2D_RECT_F {
                 left: rx + 2.0,
                 top: y4,
@@ -1311,7 +1315,7 @@ impl IslandRenderer {
         };
         self.draw_settings_pill(
             center_btn,
-            "Ortala",
+            crate::i18n::t("Ortala", "Center"),
             config.x_offset == 0,
             SettingsClick::ResetXOffset,
         );
@@ -1363,12 +1367,12 @@ impl IslandRenderer {
                 SettingsClick::ToggleStreamerMode,
             ),
             (
-                "Oyun Modu (Click-Thru)",
+                crate::i18n::t("Oyun Modu (Click-Thru)", "Gaming Mode (Click-Thru)"),
                 config.gaming_mode,
                 SettingsClick::ToggleGamingMode,
             ),
             (
-                "Tam Ekranda Gizle",
+                crate::i18n::t("Tam Ekranda Gizle", "Hide in Fullscreen"),
                 config.auto_hide_fullscreen,
                 SettingsClick::ToggleFullscreenHide,
             ),
@@ -1414,9 +1418,9 @@ impl IslandRenderer {
             bottom: ry_top + rh,
         };
         let hint_txt = if config.streamer_mode {
-            "Yayıncı Modu aktif · Ekran paylaşımı ve OBS kayıtlarında çentik gizli"
+            crate::i18n::t("Yayıncı Modu aktif · Ekran paylaşımı ve OBS kayıtlarında çentik gizli", "Streamer Mode active · Hidden from screen shares and OBS captures")
         } else {
-            "Kamera (yeşil) & Mikrofon (turuncu) gizlilik noktaları sıfır izinle canlı çalışır"
+            crate::i18n::t("Kamera (yeşil) & Mikrofon (turuncu) gizlilik noktaları sıfır izinle canlı çalışır", "Camera (green) & Mic (orange) privacy dots work live with zero permissions")
         };
         self.draw_left_text(hint_txt, hint_r, &self.subtext_brush);
     }
@@ -1531,7 +1535,7 @@ impl IslandRenderer {
             y2,
             half,
             row_h,
-            "Fareyi Takip Et",
+            crate::i18n::t("Fareyi Takip Et", "Follow Cursor"),
             config.eye_follow_mouse,
             SettingsClick::ToggleEyeFollowMouse,
         );
@@ -1540,7 +1544,7 @@ impl IslandRenderer {
             y2,
             half,
             row_h,
-            "Bildirim Sevinci (^ ^)",
+            crate::i18n::t("Bildirim Sevinci (^ ^)", "Notification Joy (^ ^)"),
             config.eye_notif_react,
             SettingsClick::ToggleEyeNotifReact,
         );
@@ -1718,7 +1722,7 @@ impl IslandRenderer {
                 if enabled {
                     tab_label_tr(tab_id)
                 } else {
-                    "Gizli"
+                    crate::i18n::t("Gizli", "Hidden")
                 },
                 name_r,
                 if enabled {
@@ -1788,7 +1792,7 @@ impl IslandRenderer {
                 right: rx + rw,
                 bottom: fy + 22.0,
             },
-            "Sıfırla",
+            crate::i18n::t("Sıfırla", "Reset"),
             false,
             SettingsClick::ResetTabOrder,
         );
@@ -1892,7 +1896,8 @@ impl IslandRenderer {
         let mut sx = seg_r.right + 7.0;
         let max_sx = pin_r.left - 6.0;
         for (idx, snip) in config.console_snippets.iter().enumerate() {
-            let lbl_chars = snip.label.chars().count().min(12) as f32;
+            let disp_lbl = crate::i18n::snippet_label(&snip.label);
+            let lbl_chars = disp_lbl.chars().count().min(12) as f32;
             let bw = (lbl_chars * 6.4 + 16.0).clamp(44.0, 92.0);
             if sx + bw > max_sx {
                 break;
@@ -1905,7 +1910,7 @@ impl IslandRenderer {
             };
             self.draw_console_pill(
                 sr,
-                &truncate_label(&snip.label, 12),
+                &truncate_label(disp_lbl, 12),
                 false,
                 ConsoleClick::RunSnippet(idx),
             );
