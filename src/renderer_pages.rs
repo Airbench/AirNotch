@@ -36,15 +36,15 @@ impl IslandRenderer {
         );
 
         let cats: [(SettingsSubTab, &str, (f32, f32, f32)); 6] = [
-            (SettingsSubTab::General, "Genel", (0.56, 0.56, 0.58)),
-            (SettingsSubTab::Appearance, "Görünüm", (0.66, 0.33, 0.97)),
-            (SettingsSubTab::Display, "Ekran", (0.37, 0.36, 0.90)),
-            (SettingsSubTab::PrivacyHud, "Gizlilik", (1.0, 0.27, 0.23)),
-            (SettingsSubTab::EyesMedia, "Göz & Medya", (0.22, 0.74, 0.97)),
-            (SettingsSubTab::Tabs, "Sekmeler", (0.19, 0.78, 0.35)),
+            (SettingsSubTab::General, crate::i18n::t("Genel", "General"), (0.56, 0.56, 0.58)),
+            (SettingsSubTab::Appearance, crate::i18n::t("Görünüm", "Appearance"), (0.66, 0.33, 0.97)),
+            (SettingsSubTab::Display, crate::i18n::t("Ekran", "Display"), (0.37, 0.36, 0.90)),
+            (SettingsSubTab::PrivacyHud, crate::i18n::t("Gizlilik", "Privacy"), (1.0, 0.27, 0.23)),
+            (SettingsSubTab::EyesMedia, crate::i18n::t("Göz & Medya", "Eyes & Media"), (0.22, 0.74, 0.97)),
+            (SettingsSubTab::Tabs, crate::i18n::t("Sekmeler", "Tabs"), (0.19, 0.78, 0.35)),
         ];
 
-        let item_h = ((h - 14.0 - 5.0 * 2.5) / 6.0).clamp(24.0, 31.0);
+        let item_h = ((h - 38.0 - 5.0 * 2.5) / 6.0).clamp(22.0, 27.0);
         let item_gap = 2.5;
         let side_top = top + 6.0;
 
@@ -153,6 +153,20 @@ impl IslandRenderer {
             );
         }
 
+        // Language switcher pill at bottom of sidebar (Auto | EN | TR)
+        let lang_r = D2D_RECT_F {
+            left: side_x,
+            top: top + h - 25.0,
+            right: side_x + side_w,
+            bottom: top + h - 5.0,
+        };
+        self.draw_settings_pill(
+            lang_r,
+            config.language_display_name(),
+            config.language != "auto",
+            SettingsClick::CycleLanguage,
+        );
+
         // === Right Content Pane ===
         let rx = div_x + 9.0;
         let rw = ((left + w - 12.0) - rx).max(200.0);
@@ -192,7 +206,7 @@ impl IslandRenderer {
             ry_top,
             rw,
             row_h,
-            "Windows ile Otomatik Başlat",
+            crate::i18n::t("Windows ile Otomatik Başlat", "Start with Windows"),
             config.start_with_windows,
             SettingsClick::ToggleAutostart,
         );
@@ -215,7 +229,7 @@ impl IslandRenderer {
         self.d2d_ctx
             .DrawRoundedRectangle(&rr1, &self.border_brush, 0.6, None);
         self.draw_left_text(
-            "Açılma Yöntemi",
+            crate::i18n::t("Açılma Yöntemi", "Open Trigger"),
             D2D_RECT_F {
                 left: rx + 10.0,
                 top: y1,
@@ -231,15 +245,15 @@ impl IslandRenderer {
             bottom: y1 + row_h - 3.0,
         };
         let trig_r = D2D_RECT_F {
-            left: delay_r.left - 96.0,
+            left: delay_r.left - 122.0,
             top: y1 + 3.0,
             right: delay_r.left - 5.0,
             bottom: y1 + row_h - 3.0,
         };
         let trig_lbl = if config.open_trigger == 0 {
-            "Üzerine Gelince"
+            crate::i18n::t("Üzerine Gelince", "On Hover")
         } else {
-            "Tıklayınca Aç"
+            crate::i18n::t("Tıklayınca Aç", "On Click")
         };
         self.draw_settings_pill(trig_r, trig_lbl, true, SettingsClick::ToggleOpenTrigger);
         self.draw_settings_pill(
@@ -256,7 +270,7 @@ impl IslandRenderer {
             y2,
             rw,
             row_h,
-            "Kapalı Çentikte Fare Tekerleği",
+            crate::i18n::t("Kapalı Çentikte Fare Tekerleği", "Collapsed Scroll Action"),
             config.compact_scroll_display_name(),
             config.compact_scroll_action != 2,
             SettingsClick::CycleCompactScroll,
@@ -269,7 +283,7 @@ impl IslandRenderer {
             y3,
             rw,
             row_h,
-            "Aç / Kapa Global Kısayolu",
+            crate::i18n::t("Aç / Kapa Global Kısayolu", "Global Toggle Hotkey"),
             config.hotkey_display_name(),
             config.hotkey_mode != "off",
             SettingsClick::CycleHotkey,
@@ -282,7 +296,7 @@ impl IslandRenderer {
             y4,
             rw,
             row_h,
-            "Hızlı Yay Animasyonu (1.35×)",
+            crate::i18n::t("Hızlı Yay Animasyonu (1.35×)", "Fast Spring Animation (1.35×)"),
             config.fast_animation,
             SettingsClick::ToggleFastAnimation,
         );
@@ -302,10 +316,10 @@ impl IslandRenderer {
             let b_gap = 5.0;
             let bw = (rw - b_gap * 3.0) / 4.0;
             let btns = [
-                ("Dışa Aktar", SettingsClick::ExportBackup, false),
-                ("İçe Aktar", SettingsClick::ImportBackup, false),
-                ("Klasörü Aç", SettingsClick::OpenLogDir, false),
-                ("Sıfırla", SettingsClick::ResetAll, true),
+                (crate::i18n::t("Dışa Aktar", "Export"), SettingsClick::ExportBackup, false),
+                (crate::i18n::t("İçe Aktar", "Import"), SettingsClick::ImportBackup, false),
+                (crate::i18n::t("Klasörü Aç", "Open Folder"), SettingsClick::OpenLogDir, false),
+                (crate::i18n::t("Sıfırla", "Reset"), SettingsClick::ResetAll, true),
             ];
             for (bi, (lbl, click, warn)) in btns.into_iter().enumerate() {
                 let bx = rx + bi as f32 * (bw + b_gap);
@@ -654,7 +668,7 @@ impl IslandRenderer {
             config.audio_reactive_border,
             SettingsClick::ToggleAudioReactiveBorder,
         );
-        self.draw_settings_pill(b3, "Sıfırla", false, SettingsClick::ResetVisuals);
+        self.draw_settings_pill(b3, crate::i18n::t("Sıfırla", "Reset"), false, SettingsClick::ResetVisuals);
     }
 
     /// Inline Custom Color & 2-Color Gradient Studio inside the Appearance pane.
@@ -1204,7 +1218,7 @@ impl IslandRenderer {
             y1,
             rw,
             row_h,
-            "Fare Hangi Ekrandaysa Çentiği Taşı",
+            crate::i18n::t("Fare Hangi Ekrandaysa Çentiği Taşı", "Follow Active Cursor Monitor"),
             config.follow_mouse_monitor,
             SettingsClick::ToggleFollowMouseMonitor,
         );
@@ -1212,7 +1226,7 @@ impl IslandRenderer {
         // Row 2: Çentik Formu (Yapışık Çentik | Yüzen Ada)
         let y2 = y1 + row_h + gap;
         self.draw_left_text(
-            "Çentik Formu",
+            crate::i18n::t("Çentik Formu", "Notch Style"),
             D2D_RECT_F {
                 left: rx + 2.0,
                 top: y2,
@@ -1229,7 +1243,7 @@ impl IslandRenderer {
                 right: rx + 116.0 + seg_w,
                 bottom: y2 + row_h - 1.0,
             },
-            "Yapışık Çentik",
+            crate::i18n::t("Yapışık Çentik", "Attached Notch"),
             config.notch_style == 0,
             SettingsClick::SetNotchStyle(0),
         );
@@ -1240,7 +1254,7 @@ impl IslandRenderer {
                 right: rx + rw,
                 bottom: y2 + row_h - 1.0,
             },
-            "Yüzen Ada (Pill)",
+            crate::i18n::t("Yüzen Ada (Pill)", "Floating Pill"),
             config.notch_style == 1,
             SettingsClick::SetNotchStyle(1),
         );
@@ -1248,7 +1262,7 @@ impl IslandRenderer {
         // Row 3: Boyut Ölçeği (%90 | %100 | %110)
         let y3 = y2 + row_h + gap;
         self.draw_left_text(
-            "Boyut Ölçeği",
+            crate::i18n::t("Boyut Ölçeği", "Scale"),
             D2D_RECT_F {
                 left: rx + 2.0,
                 top: y3,
@@ -1339,12 +1353,12 @@ impl IslandRenderer {
     ) {
         let items: [(&str, bool, SettingsClick); 8] = [
             (
-                "Kamera / Mik Noktası",
+                crate::i18n::t("Kamera / Mik Noktası", "Cam / Mic Privacy Dots"),
                 config.privacy_dots,
                 SettingsClick::TogglePrivacyDots,
             ),
             (
-                "Yayıncı Gizliliği",
+                crate::i18n::t("Yayıncı Gizliliği", "Streamer Privacy"),
                 config.streamer_mode,
                 SettingsClick::ToggleStreamerMode,
             ),
@@ -1359,22 +1373,22 @@ impl IslandRenderer {
                 SettingsClick::ToggleFullscreenHide,
             ),
             (
-                "Rahatsız Etme (DND)",
+                crate::i18n::t("Rahatsız Etme (DND)", "Do Not Disturb (DND)"),
                 config.dnd_mode,
                 SettingsClick::ToggleDndMode,
             ),
             (
-                "Canlı Sistem HUD",
+                crate::i18n::t("Canlı Sistem HUD", "Live System HUD"),
                 config.hud_enabled,
                 SettingsClick::ToggleHud,
             ),
             (
-                "Glow Ses Uyarısı (%80+)",
+                crate::i18n::t("Glow Ses Uyarısı (%80+)", "High Volume Glow (80%+)"),
                 config.hud_glow,
                 SettingsClick::ToggleHudGlow,
             ),
             (
-                "Kilit Tuşları HUD",
+                crate::i18n::t("Kilit Tuşları HUD", "Lock Keys HUD"),
                 config.hud_lock_keys,
                 SettingsClick::ToggleHudLockKeys,
             ),
@@ -1424,7 +1438,7 @@ impl IslandRenderer {
             ry_top,
             rw,
             row_h,
-            "Canlı Gözler Bekleme Süresi",
+            crate::i18n::t("Canlı Gözler Bekleme Süresi", "Idle Eyes Timeout"),
             config.idle_eyes_display_name(),
             config.idle_eyes_secs > 0,
             SettingsClick::CycleIdleEyes,
@@ -1448,7 +1462,7 @@ impl IslandRenderer {
         self.d2d_ctx
             .DrawRoundedRectangle(&rr1, &self.border_brush, 0.6, None);
         self.draw_left_text(
-            "Göz Rengi",
+            crate::i18n::t("Göz Rengi", "Eye Style"),
             D2D_RECT_F {
                 left: rx + 10.0,
                 top: y1,
@@ -1538,7 +1552,7 @@ impl IslandRenderer {
             y3,
             rw,
             row_h,
-            "Varsayılan Müzik Uygulaması",
+            crate::i18n::t("Varsayılan Müzik Uygulaması", "Default Music Player"),
             config.music_player_display_name(),
             true,
             SettingsClick::CycleMusicPlayer,
@@ -1551,7 +1565,7 @@ impl IslandRenderer {
             y4,
             half,
             row_h,
-            "Şarkı Geçişi (Sneak)",
+            crate::i18n::t("Şarkı Geçişi (Sneak)", "Track Sneak Peek"),
             config.sneak_peek,
             SettingsClick::ToggleSneakPeek,
         );
@@ -1560,7 +1574,7 @@ impl IslandRenderer {
             y4,
             half,
             row_h,
-            "Dönen Plak Kapak",
+            crate::i18n::t("Dönen Plak Kapak", "Spinning Vinyl Art"),
             config.vinyl_art,
             SettingsClick::ToggleVinylArt,
         );
@@ -1572,8 +1586,8 @@ impl IslandRenderer {
             y5,
             rw,
             24.0,
-            "Canlı Sistem Günlüğü",
-            "Pencereyi Aç",
+            crate::i18n::t("Canlı Sistem Günlüğü", "Live System Log"),
+            crate::i18n::t("Pencereyi Aç", "Open Window"),
             false,
             SettingsClick::OpenLiveLog,
         );
@@ -1758,7 +1772,7 @@ impl IslandRenderer {
         // Bottom hint + Reset Order
         let fy = ry_top + rh - 24.0;
         self.draw_left_text(
-            "Karta tıkla: Gizle/Göster · Oklar: Sırala",
+            crate::i18n::t("Karta tıkla: Gizle/Göster · Oklar: Sırala", "Click card: Toggle · Arrows: Reorder"),
             D2D_RECT_F {
                 left: rx + 2.0,
                 top: fy,
@@ -1861,7 +1875,7 @@ impl IslandRenderer {
             bottom: r0_y + r0_h,
         };
         let pin_r = D2D_RECT_F {
-            left: ext_r.left - 58.0,
+            left: ext_r.left - 76.0,
             top: r0_y,
             right: ext_r.left - 5.0,
             bottom: r0_y + r0_h,
@@ -1869,7 +1883,7 @@ impl IslandRenderer {
         self.draw_console_pill(ext_r, "↗ Term", false, ConsoleClick::OpenExternalTerminal);
         self.draw_console_pill(
             pin_r,
-            "+ Sabitle",
+            crate::i18n::t("+ Sabitle", "+ Pin"),
             !self.console.input.trim().is_empty(),
             ConsoleClick::SaveCurrentSnippet,
         );
@@ -2007,7 +2021,7 @@ impl IslandRenderer {
                 .FillRoundedRectangle(&run_rr, self.brush_for_btn(run_r));
             self.d2d_ctx
                 .DrawRoundedRectangle(&run_rr, &self.accent_brush, 1.05, None);
-            self.draw_glyph_colored("▶ Çalıştır", run_r, &self.text_brush);
+            self.draw_glyph_colored(crate::i18n::t("▶ Çalıştır", "▶ Run"), run_r, &self.text_brush);
         }
 
         // Row 2: Scrollable Monospace Output Card
@@ -2116,11 +2130,18 @@ impl IslandRenderer {
         let fy = top + h - 25.0;
         let fh = 20.0;
         let status_txt = if snap.running {
-            String::from("⏳ Çalıştırılıyor...")
+            String::from(crate::i18n::t("⏳ Çalıştırılıyor...", "⏳ Running..."))
         } else if let Some(ms) = snap.last_duration_ms {
-            format!("✓ Tamamlandı · {ms} ms  (↑/↓ geçmiş · tekerlek kaydırır)")
+            if crate::i18n::is_en() {
+                format!("✓ Done · {ms} ms  (↑/↓ history · wheel scrolls)")
+            } else {
+                format!("✓ Tamamlandı · {ms} ms  (↑/↓ geçmiş · tekerlek kaydırır)")
+            }
         } else {
-            String::from("Hazır · Enter çalıştırır · ↑/↓ geçmiş")
+            String::from(crate::i18n::t(
+                "Hazır · Enter çalıştırır · ↑/↓ geçmiş",
+                "Ready · Enter runs · ↑/↓ history",
+            ))
         };
         self.draw_left_text(
             &status_txt,
@@ -2145,8 +2166,8 @@ impl IslandRenderer {
             right: clr_r.left - 6.0,
             bottom: fy + fh,
         };
-        self.draw_console_pill(copy_r, "Kopyala", false, ConsoleClick::CopyOutput);
-        self.draw_console_pill(clr_r, "Temizle", false, ConsoleClick::ClearOutput);
+        self.draw_console_pill(copy_r, crate::i18n::t("Kopyala", "Copy"), false, ConsoleClick::CopyOutput);
+        self.draw_console_pill(clr_r, crate::i18n::t("Temizle", "Clear"), false, ConsoleClick::ClearOutput);
     }
 
     // ========================================================================

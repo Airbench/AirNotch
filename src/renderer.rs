@@ -198,6 +198,7 @@ pub enum SettingsClick {
     ToggleGamingMode,
     ToggleDndMode,
     ToggleAutostart,
+    CycleLanguage,
     ToggleOpenTrigger,
     CycleHoverDelay,
     CycleCompactScroll,
@@ -4811,7 +4812,11 @@ impl IslandRenderer {
                 right: left + w - 20.0,
                 bottom: body_top + 96.0,
             };
-            self.draw_glyph_colored("Şu an bir şey çalmıyor", title_rect, &self.text_brush);
+            self.draw_glyph_colored(
+            crate::i18n::t("Şu an bir şey çalmıyor", "Nothing Playing"),
+            title_rect,
+            &self.text_brush,
+        );
 
             let sub_rect = D2D_RECT_F {
                 left: left + 20.0,
@@ -4820,7 +4825,10 @@ impl IslandRenderer {
                 bottom: body_top + 116.0,
             };
             self.draw_glyph_colored(
+                crate::i18n::t(
                 "Müzik veya video başlattığında kontroller burada görünür",
+                "Play music or video to show controls here",
+            ),
                 sub_rect,
                 &self.subtext_brush,
             );
@@ -5020,7 +5028,11 @@ impl IslandRenderer {
             };
             self.draw_glyph_colored(&status_text, lbl_rect, &self.text_brush);
         } else {
-            self.draw_glyph_colored("Masaüstü Güç Modu", strip_rect, &self.subtext_brush);
+            self.draw_glyph_colored(
+            crate::i18n::t("Masaüstü Güç Modu", "Desktop Power Mode"),
+            strip_rect,
+            &self.subtext_brush,
+        );
         }
     }
 
@@ -5982,7 +5994,9 @@ impl IslandRenderer {
             right: net_text_right,
             bottom: net_rect.top + 18.0,
         };
-        let net_hdr_w: Vec<u16> = format!("Ağ · {}", snap.net_kind).encode_utf16().collect();
+        let net_hdr_w: Vec<u16> = format!("{} · {}", crate::i18n::t("Ağ", "Net"), snap.net_kind)
+            .encode_utf16()
+            .collect();
         self.d2d_ctx.DrawText(
             &net_hdr_w,
             &self.artist_format,
@@ -6058,7 +6072,11 @@ impl IslandRenderer {
                 right: disk_rect.right - 10.0,
                 bottom: disk_rect.top + 38.0,
             };
-            let sub_w: Vec<u16> = format!("{:.0} GB boş  /  {:.0} GB toplam", d.free_gb, d.total_gb)
+            let sub_w: Vec<u16> = if crate::i18n::is_en() {
+            format!("{:.0} GB free  /  {:.0} GB total", d.free_gb, d.total_gb)
+        } else {
+            format!("{:.0} GB boş  /  {:.0} GB toplam", d.free_gb, d.total_gb)
+        }
                 .encode_utf16()
                 .collect();
             self.d2d_ctx.DrawText(
@@ -6466,7 +6484,7 @@ impl IslandRenderer {
             ),
             (
                 PowerAction::Restart,
-                "Yeniden Başlat",
+                crate::i18n::t("Yeniden Başlat", "Restart"),
                 D2D1_COLOR_F { r: 1.0, g: 0.72, b: 0.22, a: 1.0 },
             ),
             (
@@ -6476,7 +6494,7 @@ impl IslandRenderer {
             ),
             (
                 PowerAction::ScreenOff,
-                "Ekranı Kapat",
+                crate::i18n::t("Ekranı Kapat", "Screen Off"),
                 D2D1_COLOR_F { r: 0.68, g: 0.54, b: 1.0, a: 1.0 },
             ),
             (
@@ -6486,12 +6504,12 @@ impl IslandRenderer {
             ),
             (
                 PowerAction::ToggleCaffeine,
-                "Uyanık Tut",
+                crate::i18n::t("Uyanık Tut", "Keep Awake"),
                 D2D1_COLOR_F { r: 0.98, g: 0.76, b: 0.20, a: 1.0 },
             ),
             (
                 PowerAction::CycleShutdownTimer,
-                "Zamanlı Kapatma",
+                crate::i18n::t("Zamanlı Kapatma", "Sleep Timer"),
                 D2D1_COLOR_F { r: 0.24, g: 0.78, b: 1.0, a: 1.0 },
             ),
         ];
@@ -7178,7 +7196,10 @@ impl IslandRenderer {
             };
             self.d2d_ctx.FillRoundedRectangle(&zone, &self.btn_bg_brush);
             self.draw_glyph_colored(
+                crate::i18n::t(
                 "Metin veya ekran görüntüsü kopyaladığında burada görünür",
+                "Copied text and screenshots will appear here",
+            ),
                 zone.rect,
                 &self.subtext_brush,
             );
@@ -7272,7 +7293,7 @@ impl IslandRenderer {
 
             let text_right = pin_rect.left - 44.0;
             let label = if is_copied {
-                "Kopyalandı ✓"
+                crate::i18n::t("Kopyalandı ✓", "Copied ✓")
             } else {
                 entry.preview.as_str()
             };
@@ -8676,16 +8697,16 @@ fn tab_from_id(id: u8) -> IslandTab {
 
 fn tab_label_tr(id: u8) -> &'static str {
     match id {
-        0 => "Medya",
-        1 => "Saat",
-        2 => "Ses",
-        3 => "Pano",
-        4 => "Raf",
-        5 => "Sistem",
-        6 => "Kasa",
-        7 => "Güç",
-        8 => "Bildirim",
-        9 => "Konsol",
+        0 => crate::i18n::t("Medya", "Media"),
+        1 => crate::i18n::t("Saat", "Clock"),
+        2 => crate::i18n::t("Ses", "Audio"),
+        3 => crate::i18n::t("Pano", "Clipboard"),
+        4 => crate::i18n::t("Raf", "Shelf"),
+        5 => crate::i18n::t("Sistem", "System"),
+        6 => crate::i18n::t("Kasa", "Vault"),
+        7 => crate::i18n::t("Güç", "Power"),
+        8 => crate::i18n::t("Bildirim", "Alerts"),
+        9 => crate::i18n::t("Konsol", "Console"),
         _ => "",
     }
 }
@@ -8693,45 +8714,49 @@ fn tab_label_tr(id: u8) -> &'static str {
 fn format_local_clock_tr() -> (String, String, String) {
     let st = unsafe { GetLocalTime() };
     let time_str = format!("{:02}:{:02}", st.wHour, st.wMinute);
-    let month_short = match st.wMonth {
-        1 => "Oca",
-        2 => "Şub",
-        3 => "Mar",
-        4 => "Nis",
-        5 => "May",
-        6 => "Haz",
-        7 => "Tem",
-        8 => "Ağu",
-        9 => "Eyl",
-        10 => "Eki",
-        11 => "Kas",
-        12 => "Ara",
-        _ => "",
+    let en = crate::i18n::is_en();
+    let month_short = if en {
+        match st.wMonth {
+            1 => "Jan", 2 => "Feb", 3 => "Mar", 4 => "Apr",
+            5 => "May", 6 => "Jun", 7 => "Jul", 8 => "Aug",
+            9 => "Sep", 10 => "Oct", 11 => "Nov", 12 => "Dec",
+            _ => "",
+        }
+    } else {
+        match st.wMonth {
+            1 => "Oca", 2 => "Şub", 3 => "Mar", 4 => "Nis",
+            5 => "May", 6 => "Haz", 7 => "Tem", 8 => "Ağu",
+            9 => "Eyl", 10 => "Eki", 11 => "Kas", 12 => "Ara",
+            _ => "",
+        }
     };
-    let month_full = match st.wMonth {
-        1 => "Ocak",
-        2 => "Şubat",
-        3 => "Mart",
-        4 => "Nisan",
-        5 => "Mayıs",
-        6 => "Haziran",
-        7 => "Temmuz",
-        8 => "Ağustos",
-        9 => "Eylül",
-        10 => "Ekim",
-        11 => "Kasım",
-        12 => "Aralık",
-        _ => "",
+    let month_full = if en {
+        match st.wMonth {
+            1 => "January", 2 => "February", 3 => "March", 4 => "April",
+            5 => "May", 6 => "June", 7 => "July", 8 => "August",
+            9 => "September", 10 => "October", 11 => "November", 12 => "December",
+            _ => "",
+        }
+    } else {
+        match st.wMonth {
+            1 => "Ocak", 2 => "Şubat", 3 => "Mart", 4 => "Nisan",
+            5 => "Mayıs", 6 => "Haziran", 7 => "Temmuz", 8 => "Ağustos",
+            9 => "Eylül", 10 => "Ekim", 11 => "Kasım", 12 => "Aralık",
+            _ => "",
+        }
     };
-    let weekday = match st.wDayOfWeek {
-        0 => "Pazar",
-        1 => "Pazartesi",
-        2 => "Salı",
-        3 => "Çarşamba",
-        4 => "Perşembe",
-        5 => "Cuma",
-        6 => "Cumartesi",
-        _ => "",
+    let weekday = if en {
+        match st.wDayOfWeek {
+            0 => "Sunday", 1 => "Monday", 2 => "Tuesday", 3 => "Wednesday",
+            4 => "Thursday", 5 => "Friday", 6 => "Saturday",
+            _ => "",
+        }
+    } else {
+        match st.wDayOfWeek {
+            0 => "Pazar", 1 => "Pazartesi", 2 => "Salı", 3 => "Çarşamba",
+            4 => "Perşembe", 5 => "Cuma", 6 => "Cumartesi",
+            _ => "",
+        }
     };
     let short_date = format!("{} {}", st.wDay, month_short);
     let full_date = format!("{} {} {}", st.wDay, month_full, weekday);

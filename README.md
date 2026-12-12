@@ -38,6 +38,7 @@
 - **Hardware Privacy Dots & Smart HUD:** Live webcam (green) & microphone (orange) detection via Windows ConsentStore registry, draggable volume HUD with high-volume glow, and Caps/Num/Scroll Lock HUD.
 - **2-Column In-Notch Settings & Gradient Studio:** 6 built-in themes (`Frosted`, `OLED`, `Clear`, `Nord`, `Obsidian`, `Cyber`), 2-color custom gradient builder, screen eyedropper, attached notch vs. floating pill geometry, and clickable multi-monitor map.
 - **Streamer & Gaming Modes:** `WDA_EXCLUDEFROMCAPTURE` makes AirNotch 100% invisible on screen shares/recordings; Gaming Mode enables full-screen auto-hide or click-through (`HTTRANSPARENT`).
+- **Bilingual UI (English & Turkish):** Auto-detects Windows UI language on startup (`Auto`) with instant zero-restart switching (`Auto / EN / TR`) from Settings.
 - **Animated Idle Eyes:** Optional playful eyes that track your cursor when idle.
 
 ### Download & SmartScreen Note
@@ -70,6 +71,7 @@ cargo build --release
   - **Çoklu Motorlu Hızlı Konsol:** Çentik içinden `=` (0 ms saf Rust matematik/hex/binary çözücü), `PS` (PowerShell), `PY` (Python) ve `JS` (Node.js) çalıştırma.
 - **Donanım Gizlilik Noktaları & Akıllı HUD:** Kamera (yeşil) ve mikrofon (turuncu) kullanımını canlı algılar; sürüklenebilir ses HUD'u, kilit tuşları (Caps/Num/Scroll Lock) ve Rahatsız Etme (DND) modu içerir.
 - **2 Sütunlu Ayarlar & Renk/Gradyan Stüdyosu:** 6 hazır tema, 2 renkli özel gradyan oluşturucu, ekran damlalığı, yapışık çentik / yüzen ada seçeneği ve tıklanabilir çoklu monitör haritası.
+- **Çift Dilli Arayüz (İngilizce & Türkçe):** Windows sistem dilini otomatik algılar (`Auto`) ve Ayarlar'dan yeniden başlatma olmadan tek tıkla `EN / TR` geçişi sunar.
 - **Yayıncı & Oyun Modu:** Ekran paylaşımı ve kayıtlarda %100 görünmezlik (`WDA_EXCLUDEFROMCAPTURE`) ve tam ekran oyunlarda tıklama geçirgenliği (`click-through`).
 
 ### İndirme ve Windows SmartScreen Notu

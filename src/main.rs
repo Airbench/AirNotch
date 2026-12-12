@@ -9,6 +9,7 @@ mod eq;
 mod eyes;
 mod fullscreen;
 mod hud;
+mod i18n;
 mod icons;
 mod logger;
 mod media;
@@ -1348,6 +1349,9 @@ unsafe extern "system" fn wnd_proc(
                                         s.config.start_with_windows = !s.config.start_with_windows;
                                         set_autostart(s.config.start_with_windows);
                                         s.config.save();
+                                    }
+                                    SettingsClick::CycleLanguage => {
+                                        s.config.cycle_language();
                                     }
                                     SettingsClick::ToggleOpenTrigger => {
                                         s.config.open_trigger = if s.config.open_trigger == 0 { 1 } else { 0 };

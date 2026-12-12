@@ -59,6 +59,8 @@ pub struct AppConfig {
     pub music_player: String,
     /// Global toggle hotkey: "alt_space", "ctrl_shift_d", "off"
     pub hotkey_mode: String,
+    /// UI language: "auto" (follows Windows UI language), "en", or "tr"
+    pub language: String,
     /// Fast 1.35x spring animation mode
     pub fast_animation: bool,
     /// Idle eyes timeout in seconds: 15, 30, 60, or 0 (Off)
@@ -128,6 +130,7 @@ impl Default for AppConfig {
             last_tab: 0,
             music_player: String::from("auto"),
             hotkey_mode: String::from("alt_space"),
+            language: String::from("auto"),
             fast_animation: false,
             idle_eyes_secs: 15,
             eye_style: String::from("white"),
@@ -230,19 +233,38 @@ impl AppConfig {
         self.save();
     }
 
+    pub fn cycle_language(&mut self) {
+        self.language = match self.language.as_str() {
+            "auto" => "en",
+            "en" => "tr",
+            _ => "auto",
+        }
+        .to_string();
+        crate::i18n::set_language(&self.language);
+        self.save();
+    }
+
+    pub fn language_display_name(&self) -> &'static str {
+        match self.language.as_str() {
+            "en" => "Lang: EN",
+            "tr" => "Dil: TR",
+            _ => crate::i18n::t("Dil: Oto", "Lang: Auto"),
+        }
+    }
+
     pub fn idle_eyes_display_name(&self) -> &'static str {
         match self.idle_eyes_secs {
-            0 => "Kapalı",
-            30 => "30 sn",
-            60 => "1 dk",
-            _ => "15 sn",
+            0 => crate::i18n::t("Kapalı", "Off"),
+            30 => crate::i18n::t("30 sn", "30s"),
+            60 => crate::i18n::t("1 dk", "1m"),
+            _ => crate::i18n::t("15 sn", "15s"),
         }
     }
 
     pub fn hotkey_display_name(&self) -> &'static str {
         match self.hotkey_mode.as_str() {
             "ctrl_shift_d" => "Ctrl + Shift + D",
-            "off" => "Kapalı",
+            "off" => crate::i18n::t("Kapalı", "Off"),
             _ => "Alt + Space",
         }
     }
@@ -266,8 +288,8 @@ impl AppConfig {
             "apple" => "Apple Music",
             "ytmusic" => "YT Music",
             "vlc" => "VLC",
-            "windows" => "Medya Oynatıcı",
-            _ => "Otomatik",
+            "windows" => crate::i18n::t("Medya Oynatıcı", "Media Player"),
+            _ => crate::i18n::t("Otomatik", "Auto"),
         }
     }
 
@@ -275,7 +297,7 @@ impl AppConfig {
         match self.hover_delay_ms {
             150 => "150 ms",
             300 => "300 ms",
-            _ => "Anında",
+            _ => crate::i18n::t("Anında", "Instant"),
         }
     }
 
@@ -290,9 +312,9 @@ impl AppConfig {
 
     pub fn compact_scroll_display_name(&self) -> &'static str {
         match self.compact_scroll_action {
-            1 => "Şarkı Atla",
-            2 => "Kapalı",
-            _ => "Ses Ayarla",
+            1 => crate::i18n::t("Şarkı Atla", "Skip Track"),
+            2 => crate::i18n::t("Kapalı", "Off"),
+            _ => crate::i18n::t("Ses Ayarla", "Volume"),
         }
     }
 
@@ -622,6 +644,7 @@ impl AppConfig {
             cfg.save();
         }
         cfg.start_with_windows = is_autostart_enabled();
+        crate::i18n::set_language(&cfg.language);
         cfg
     }
 
@@ -675,7 +698,7 @@ impl AppConfig {
         let custom_hex = format_hex_rgb(self.custom_accent);
 
         let body = format!(
-            "{{\n  \"version\": 3,\n  \"appearance\": {{\n    \"frost_level\": {},\n    \"border_glow\": {},\n    \"ambient_glow\": {},\n    \"pastel_border\": {},\n    \"fast_animation\": {},\n    \"eye_style\": \"{}\",\n    \"eye_follow_mouse\": {},\n    \"eye_notif_react\": {},\n    \"accent_mode\": \"{}\",\n    \"custom_accent\": \"{}\",\n    \"saved_colors\": {},\n    \"gradient_mode\": \"{}\",\n    \"saved_gradients\": {},\n    \"gradient_target\": {},\n    \"gradient_animated\": {},\n    \"audio_reactive_border\": {}\n  }},\n  \"display\": {{\n    \"monitor_index\": {},\n    \"notch_style\": {},\n    \"follow_mouse_monitor\": {},\n    \"scale_pct\": {},\n    \"x_offset\": {}\n  }},\n  \"tabs\": {{\n    \"order\": {},\n    \"enabled\": {},\n    \"last_tab\": {}\n  }},\n  \"behavior\": {{\n    \"auto_hide_fullscreen\": {},\n    \"hud_enabled\": {},\n    \"open_trigger\": {},\n    \"hover_delay_ms\": {},\n    \"compact_scroll_action\": {},\n    \"music_player\": \"{}\",\n    \"idle_eyes_secs\": {},\n    \"sneak_peek\": {},\n    \"vinyl_art\": {}\n  }},\n  \"privacy\": {{\n    \"streamer_mode\": {},\n    \"gaming_mode\": {},\n    \"dnd_mode\": {},\n    \"privacy_dots\": {},\n    \"hud_glow\": {},\n    \"hud_lock_keys\": {}\n  }},\n  \"system\": {{\n    \"hotkey_mode\": \"{}\",\n    \"console_snippets\": {}\n  }}\n}}\n",
+            "{{\n  \"version\": 3,\n  \"appearance\": {{\n    \"frost_level\": {},\n    \"border_glow\": {},\n    \"ambient_glow\": {},\n    \"pastel_border\": {},\n    \"fast_animation\": {},\n    \"eye_style\": \"{}\",\n    \"eye_follow_mouse\": {},\n    \"eye_notif_react\": {},\n    \"accent_mode\": \"{}\",\n    \"custom_accent\": \"{}\",\n    \"saved_colors\": {},\n    \"gradient_mode\": \"{}\",\n    \"saved_gradients\": {},\n    \"gradient_target\": {},\n    \"gradient_animated\": {},\n    \"audio_reactive_border\": {}\n  }},\n  \"display\": {{\n    \"monitor_index\": {},\n    \"notch_style\": {},\n    \"follow_mouse_monitor\": {},\n    \"scale_pct\": {},\n    \"x_offset\": {}\n  }},\n  \"tabs\": {{\n    \"order\": {},\n    \"enabled\": {},\n    \"last_tab\": {}\n  }},\n  \"behavior\": {{\n    \"auto_hide_fullscreen\": {},\n    \"hud_enabled\": {},\n    \"open_trigger\": {},\n    \"hover_delay_ms\": {},\n    \"compact_scroll_action\": {},\n    \"music_player\": \"{}\",\n    \"idle_eyes_secs\": {},\n    \"sneak_peek\": {},\n    \"vinyl_art\": {}\n  }},\n  \"privacy\": {{\n    \"streamer_mode\": {},\n    \"gaming_mode\": {},\n    \"dnd_mode\": {},\n    \"privacy_dots\": {},\n    \"hud_glow\": {},\n    \"hud_lock_keys\": {}\n  }},\n  \"system\": {{\n    \"hotkey_mode\": \"{}\",\n    \"language\": \"{}\",\n    \"console_snippets\": {}\n  }}\n}}\n",
             self.frost_level,
             self.border_glow,
             self.ambient_glow,
@@ -716,6 +739,7 @@ impl AppConfig {
             self.hud_glow,
             self.hud_lock_keys,
             self.hotkey_mode,
+            self.language,
             snips_json,
         );
 
@@ -948,6 +972,11 @@ fn parse_json_config(content: &str, cfg: &mut AppConfig) {
     if let Some(val) = json_find_raw(content, "hotkey_mode") {
         if matches!(val, "alt_space" | "ctrl_shift_d" | "off") {
             cfg.hotkey_mode = val.to_string();
+        }
+    }
+    if let Some(val) = json_find_raw(content, "language") {
+        if matches!(val, "auto" | "en" | "tr") {
+            cfg.language = val.to_string();
         }
     }
     if let Some(v) = json_find_raw(content, "idle_eyes_secs").and_then(|s| s.parse::<u16>().ok()) {

@@ -51,7 +51,10 @@ impl ConsoleEngine {
     pub fn placeholder(self) -> &'static str {
         match self {
             Self::Math => "Hesapla: 2**16, 0xFF << 4, (1920*1080)*4 / mb ...",
-            Self::PowerShell => "PowerShell komutu yazın (Enter ile çalıştır)...",
+            Self::PowerShell => crate::i18n::t(
+                "PowerShell komutu yazın (Enter ile çalıştır)...",
+                "Type a PowerShell command (Enter to run)...",
+            ),
             Self::Python => "Python kodu veya ifade: [x*x for x in range(8)] ...",
             Self::Node => "Node.js kodu veya ifade: new Date().toISOString() ...",
         }
@@ -95,12 +98,18 @@ impl ConsoleRunner {
     pub fn new(hwnd: HWND) -> Self {
         let welcome = vec![
             ConsoleLine {
-                text: String::from("Hazır · Motor seçin (= Matematik, PS, PY, JS) veya üstteki hızlı rozetlere tıklayın."),
+                text: String::from(crate::i18n::t(
+                    "Hazır · Motor seçin (= Matematik, PS, PY, JS) veya üstteki hızlı rozetlere tıklayın.",
+                    "Ready · Choose an engine (= Math, PS, PY, JS) or click a quick snippet above.",
+                )),
                 is_err: false,
                 is_meta: true,
             },
             ConsoleLine {
-                text: String::from("İpucu: Enter çalıştırır · ↑/↓ geçmişte gezer · Ctrl+V yapıştırır."),
+                text: String::from(crate::i18n::t(
+                    "İpucu: Enter çalıştırır · ↑/↓ geçmişte gezer · Ctrl+V yapıştırır.",
+                    "Tip: Enter runs · ↑/↓ navigates history · Ctrl+V pastes.",
+                )),
                 is_err: false,
                 is_meta: true,
             },

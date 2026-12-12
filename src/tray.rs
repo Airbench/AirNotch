@@ -73,20 +73,40 @@ impl TrayIcon {
                 menu,
                 fs_flags,
                 CMD_TOGGLE_FULLSCREEN_HIDE,
-                w!("Tam Ekranda Gizle"),
+                if crate::i18n::is_en() { w!("Hide in Fullscreen") } else { w!("Tam Ekranda Gizle") },
             );
             let _ = AppendMenuW(
                 menu,
                 start_flags,
                 CMD_TOGGLE_AUTOSTART,
-                w!("Windows ile Başlat"),
+                if crate::i18n::is_en() { w!("Start with Windows") } else { w!("Windows ile Başlat") },
             );
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-            let _ = AppendMenuW(menu, MF_STRING, CMD_OPEN_LIVE_LOG, w!("Canlı Logları Aç"));
-            let _ = AppendMenuW(menu, MF_STRING, CMD_OPEN_LOG_DIR, w!("Log Klasörünü Aç"));
-            let _ = AppendMenuW(menu, MF_STRING, CMD_CLEAR_LOG, w!("Logu Temizle"));
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                CMD_OPEN_LIVE_LOG,
+                if crate::i18n::is_en() { w!("Open Live Logs") } else { w!("Canlı Logları Aç") },
+            );
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                CMD_OPEN_LOG_DIR,
+                if crate::i18n::is_en() { w!("Open Log Folder") } else { w!("Log Klasörünü Aç") },
+            );
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                CMD_CLEAR_LOG,
+                if crate::i18n::is_en() { w!("Clear Log") } else { w!("Logu Temizle") },
+            );
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-            let _ = AppendMenuW(menu, MF_STRING, CMD_EXIT, w!("Çıkış"));
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                CMD_EXIT,
+                if crate::i18n::is_en() { w!("Exit") } else { w!("Çıkış") },
+            );
 
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
