@@ -1,0 +1,19 @@
+# Rust / Cargo build outputs
+/target/
+**/*.rs.bk
+
+# Local distribution & signing artifacts
+/dist/
+/msix/
+*.exe
+*.msix
+*.appx
+*.pfx
+*.cer
+*.pvk
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

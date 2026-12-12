@@ -1,0 +1,2438 @@
+use super::*;
+
+impl IslandRenderer {
+    pub(super) unsafe fn draw_settings_page(
+        &mut self,
+        config: &AppConfig,
+        left: f32,
+        top: f32,
+        w: f32,
+        h: f32,
+    ) {
+        // Expire transient settings feedback banner after 2.6s
+        if let Some((_, until)) = self.settings_feedback {
+            if Instant::now() >= until {
+                self.settings_feedback = None;
+            }
+        }
+
+        // === Left Settings Sidebar (6 colored icon badge categories) ===
+        let side_x = left + 10.0;
+        let side_w = 132.0;
+        let div_x = side_x + side_w + 5.0;
+
+        self.d2d_ctx.DrawLine(
+            D2D_POINT_2F {
+                x: div_x,
+                y: top + 6.0,
+            },
+            D2D_POINT_2F {
+                x: div_x,
+                y: top + h - 8.0,
+            },
+            &self.divider_brush,
+            0.8,
+            None,
+        );
+
+        let cats: [(SettingsSubTab, &str, (f32, f32, f32)); 6] = [
+            (SettingsSubTab::General, "Genel", (0.56, 0.56, 0.58)),
+            (SettingsSubTab::Appearance, "Görünüm", (0.66, 0.33, 0.97)),
+            (SettingsSubTab::Display, "Ekran", (0.37, 0.36, 0.90)),
+            (SettingsSubTab::PrivacyHud, "Gizlilik", (1.0, 0.27, 0.23)),
+            (SettingsSubTab::EyesMedia, "Göz & Medya", (0.22, 0.74, 0.97)),
+            (SettingsSubTab::Tabs, "Sekmeler", (0.19, 0.78, 0.35)),
+        ];
+
+        let item_h = ((h - 14.0 - 5.0 * 2.5) / 6.0).clamp(24.0, 31.0);
+        let item_gap = 2.5;
+        let side_top = top + 6.0;
+
+        for (i, &(sub, label, (br, bg, bb))) in cats.iter().enumerate() {
+            let iy = side_top + i as f32 * (item_h + item_gap);
+            let r = D2D_RECT_F {
+                left: side_x,
+                top: iy,
+                right: side_x + side_w,
+                bottom: iy + item_h,
+            };
+            self.settings_subtab_rects[i] = (r, sub);
+            let active = self.settings_subtab == sub;
+            let hovered = self
+                .cursor_logical
+                .map(|(mx, my)| point_in_rect(mx, my, r))
+                .unwrap_or(false);
+
+            let rr = D2D1_ROUNDED_RECT {
+                rect: r,
+                radiusX: 8.5,
+                radiusY: 8.5,
+            };
+            if active {
+                self.d2d_ctx
+                    .FillRoundedRectangle(&rr, &self.btn_hover_brush);
+                self.d2d_ctx
+                    .DrawRoundedRectangle(&rr, &self.accent_brush, 0.95, None);
+            } else if hovered {
+                self.d2d_ctx
+                    .FillRoundedRectangle(&rr, &self.btn_bg_brush);
+            }
+
+            // Colored rounded square icon badge
+            let bsz = 19.0;
+            let bx = r.left + 6.0;
+            let by = iy + (item_h - bsz) * 0.5;
+            let badge_rr = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: bx,
+                    top: by,
+                    right: bx + bsz,
+                    bottom: by + bsz,
+                },
+                radiusX: 5.5,
+                radiusY: 5.5,
+            };
+            let badge_c = D2D1_COLOR_F {
+                r: br,
+                g: bg,
+                b: bb,
+                a: if active { 0.96 } else { 0.78 },
+            };
+            self.eq_bar_brush.SetColor(&badge_c);
+            self.d2d_ctx
+                .FillRoundedRectangle(&badge_rr, &self.eq_bar_brush);
+
+            let icx = bx + bsz * 0.5;
+            let icy = by + bsz * 0.5;
+            match sub {
+                SettingsSubTab::General => {
+                    icons::draw_gear_icon(&self.d2d_ctx, icx, icy, 11.5, &self.text_brush);
+                }
+                SettingsSubTab::Appearance => {
+                    icons::draw_palette_icon(&self.d2d_ctx, icx, icy, 12.0, &self.text_brush);
+                }
+                SettingsSubTab::Display => {
+                    icons::draw_display_icon(&self.d2d_ctx, icx, icy, 12.0, &self.text_brush);
+                }
+                SettingsSubTab::PrivacyHud => {
+                    icons::draw_shield_icon(
+                        &self.d2d_ctx,
+                        &self.d2d_factory,
+                        icx,
+                        icy,
+                        12.0,
+                        &self.text_brush,
+                    );
+                }
+                SettingsSubTab::EyesMedia => {
+                    icons::draw_eye_badge_icon(&self.d2d_ctx, icx, icy, 12.0, &self.text_brush);
+                }
+                SettingsSubTab::Tabs => {
+                    icons::draw_apps_grid_icon(&self.d2d_ctx, icx, icy, 11.0, &self.text_brush);
+                }
+            }
+
+            let lbl_r = D2D_RECT_F {
+                left: bx + bsz + 7.0,
+                top: iy,
+                right: r.right - 4.0,
+                bottom: iy + item_h,
+            };
+            let lw: Vec<u16> = label.encode_utf16().collect();
+            self.d2d_ctx.DrawText(
+                &lw,
+                &self.artist_format,
+                &lbl_r,
+                if active {
+                    &self.text_brush
+                } else {
+                    &self.subtext_brush
+                },
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+        }
+
+        // === Right Content Pane ===
+        let rx = div_x + 9.0;
+        let rw = ((left + w - 12.0) - rx).max(200.0);
+        let ry_top = top + 7.0;
+        let rh = (h - 14.0).max(120.0);
+
+        match self.settings_subtab {
+            SettingsSubTab::General => self.draw_settings_general(config, rx, ry_top, rw, rh),
+            SettingsSubTab::Appearance => {
+                self.draw_settings_appearance(config, rx, ry_top, rw, rh);
+            }
+            SettingsSubTab::Display => self.draw_settings_display(config, rx, ry_top, rw, rh),
+            SettingsSubTab::PrivacyHud => {
+                self.draw_settings_privacy(config, rx, ry_top, rw, rh);
+            }
+            SettingsSubTab::EyesMedia => {
+                self.draw_settings_eyes_media(config, rx, ry_top, rw, rh);
+            }
+            SettingsSubTab::Tabs => self.draw_settings_tabs(config, rx, ry_top, rw, rh),
+        }
+    }
+
+    unsafe fn draw_settings_general(
+        &mut self,
+        config: &AppConfig,
+        rx: f32,
+        ry_top: f32,
+        rw: f32,
+        rh: f32,
+    ) {
+        let row_h = 26.5;
+        let gap = 4.5;
+
+        // Row 0: Windows ile Başlat (Toggle)
+        self.draw_settings_toggle_row(
+            rx,
+            ry_top,
+            rw,
+            row_h,
+            "Windows ile Otomatik Başlat",
+            config.start_with_windows,
+            SettingsClick::ToggleAutostart,
+        );
+
+        // Row 1: Açılma Yöntemi (Hover / Tıklama) + Hover Gecikmesi
+        let y1 = ry_top + (row_h + gap);
+        let r1 = D2D_RECT_F {
+            left: rx,
+            top: y1,
+            right: rx + rw,
+            bottom: y1 + row_h,
+        };
+        let rr1 = D2D1_ROUNDED_RECT {
+            rect: r1,
+            radiusX: 9.0,
+            radiusY: 9.0,
+        };
+        self.d2d_ctx
+            .FillRoundedRectangle(&rr1, &self.btn_bg_brush);
+        self.d2d_ctx
+            .DrawRoundedRectangle(&rr1, &self.border_brush, 0.6, None);
+        self.draw_left_text(
+            "Açılma Yöntemi",
+            D2D_RECT_F {
+                left: rx + 10.0,
+                top: y1,
+                right: rx + 130.0,
+                bottom: y1 + row_h,
+            },
+            &self.text_brush,
+        );
+        let delay_r = D2D_RECT_F {
+            left: rx + rw - 74.0,
+            top: y1 + 3.0,
+            right: rx + rw - 6.0,
+            bottom: y1 + row_h - 3.0,
+        };
+        let trig_r = D2D_RECT_F {
+            left: delay_r.left - 96.0,
+            top: y1 + 3.0,
+            right: delay_r.left - 5.0,
+            bottom: y1 + row_h - 3.0,
+        };
+        let trig_lbl = if config.open_trigger == 0 {
+            "Üzerine Gelince"
+        } else {
+            "Tıklayınca Aç"
+        };
+        self.draw_settings_pill(trig_r, trig_lbl, true, SettingsClick::ToggleOpenTrigger);
+        self.draw_settings_pill(
+            delay_r,
+            config.hover_delay_display_name(),
+            config.open_trigger == 0,
+            SettingsClick::CycleHoverDelay,
+        );
+
+        // Row 2: Kapalı Çentikte Tekerlek
+        let y2 = ry_top + 2.0 * (row_h + gap);
+        self.draw_settings_pill_row(
+            rx,
+            y2,
+            rw,
+            row_h,
+            "Kapalı Çentikte Fare Tekerleği",
+            config.compact_scroll_display_name(),
+            config.compact_scroll_action != 2,
+            SettingsClick::CycleCompactScroll,
+        );
+
+        // Row 3: Global Kısayol
+        let y3 = ry_top + 3.0 * (row_h + gap);
+        self.draw_settings_pill_row(
+            rx,
+            y3,
+            rw,
+            row_h,
+            "Aç / Kapa Global Kısayolu",
+            config.hotkey_display_name(),
+            config.hotkey_mode != "off",
+            SettingsClick::CycleHotkey,
+        );
+
+        // Row 4: Hızlı Animasyon (1.35x)
+        let y4 = ry_top + 4.0 * (row_h + gap);
+        self.draw_settings_toggle_row(
+            rx,
+            y4,
+            rw,
+            row_h,
+            "Hızlı Yay Animasyonu (1.35×)",
+            config.fast_animation,
+            SettingsClick::ToggleFastAnimation,
+        );
+
+        // Bottom Strip: Export | Import | Folder | Reset All (or transient feedback)
+        let fy = ry_top + rh - 24.0;
+        let fh = 22.0;
+        if let Some((ref msg, _)) = self.settings_feedback {
+            let fb_r = D2D_RECT_F {
+                left: rx,
+                top: fy,
+                right: rx + rw,
+                bottom: fy + fh,
+            };
+            self.draw_glyph_colored(msg, fb_r, &self.accent_brush);
+        } else {
+            let b_gap = 5.0;
+            let bw = (rw - b_gap * 3.0) / 4.0;
+            let btns = [
+                ("Dışa Aktar", SettingsClick::ExportBackup, false),
+                ("İçe Aktar", SettingsClick::ImportBackup, false),
+                ("Klasörü Aç", SettingsClick::OpenLogDir, false),
+                ("Sıfırla", SettingsClick::ResetAll, true),
+            ];
+            for (bi, (lbl, click, warn)) in btns.into_iter().enumerate() {
+                let bx = rx + bi as f32 * (bw + b_gap);
+                let br = D2D_RECT_F {
+                    left: bx,
+                    top: fy,
+                    right: bx + bw,
+                    bottom: fy + fh,
+                };
+                self.settings_action_rects.push((br, click));
+                let rr = D2D1_ROUNDED_RECT {
+                    rect: br,
+                    radiusX: 10.0,
+                    radiusY: 10.0,
+                };
+                self.d2d_ctx
+                    .FillRoundedRectangle(&rr, self.brush_for_btn(br));
+                self.d2d_ctx
+                    .DrawRoundedRectangle(&rr, &self.border_brush, 0.65, None);
+                if warn {
+                    let red = D2D1_COLOR_F {
+                        r: 1.0,
+                        g: 0.42,
+                        b: 0.40,
+                        a: 0.95,
+                    };
+                    self.eq_bar_brush.SetColor(&red);
+                    self.draw_glyph_colored(lbl, br, &self.eq_bar_brush);
+                } else {
+                    self.draw_glyph_colored(lbl, br, &self.subtext_brush);
+                }
+            }
+        }
+    }
+
+    unsafe fn draw_settings_appearance(
+        &mut self,
+        config: &AppConfig,
+        rx: f32,
+        ry_top: f32,
+        rw: f32,
+        rh: f32,
+    ) {
+        if self.color_builder_open {
+            self.draw_color_gradient_builder(rx, ry_top, rw, rh);
+            return;
+        }
+
+        // Row 0: 6 Curated Themes
+        let y0 = ry_top;
+        let h0 = 22.0;
+        let presets: [(&str, u8); 6] = [
+            ("Buzlu", 0),
+            ("OLED", 1),
+            ("Şeffaf", 2),
+            ("Nord", 3),
+            ("Obsidian", 4),
+            ("Cyber", 5),
+        ];
+        let active_preset = config.active_visual_preset();
+        let pg = 4.0;
+        let pw = (rw - pg * 5.0) / 6.0;
+        for (i, &(name, id)) in presets.iter().enumerate() {
+            let px = rx + i as f32 * (pw + pg);
+            let pr = D2D_RECT_F {
+                left: px,
+                top: y0,
+                right: px + pw,
+                bottom: y0 + h0,
+            };
+            self.draw_settings_pill(
+                pr,
+                name,
+                active_preset == Some(id),
+                SettingsClick::ApplyVisualPreset(id),
+            );
+        }
+
+        // Row 1: Vurgu Rengi (Albüm | Duvar | Win) + Saved Color Dots + [+ Özel]
+        let y1 = y0 + h0 + 6.0;
+        let h1 = 23.0;
+        let mode_btns: [(&str, &'static str, f32); 3] = [
+            ("Albüm", "album", 46.0),
+            ("Duvar", "wallpaper", 44.0),
+            ("Win", "windows", 34.0),
+        ];
+        let mut cx = rx;
+        for &(lbl, key, bw) in &mode_btns {
+            let r = D2D_RECT_F {
+                left: cx,
+                top: y1,
+                right: cx + bw,
+                bottom: y1 + h1,
+            };
+            self.draw_settings_pill(
+                r,
+                lbl,
+                config.accent_mode == key,
+                SettingsClick::SetAccentMode(key),
+            );
+            cx += bw + 4.0;
+        }
+
+        let add_w = 56.0;
+        let add_r = D2D_RECT_F {
+            left: rx + rw - add_w,
+            top: y1,
+            right: rx + rw,
+            bottom: y1 + h1,
+        };
+        self.draw_settings_pill(add_r, "+ Özel", true, SettingsClick::ToggleColorBuilder);
+
+        // Saved custom color dots
+        let dot_cy = y1 + h1 * 0.5;
+        let mut dot_x = cx + 8.0;
+        for (idx, &(cr, cg, cb)) in config.saved_colors.iter().enumerate() {
+            if dot_x + 10.0 > add_r.left - 4.0 {
+                break;
+            }
+            let dot_r = rect_centered(dot_x, dot_cy, 8.5);
+            self.settings_action_rects
+                .push((dot_r, SettingsClick::SelectSavedColor(idx)));
+            let selected = config.accent_mode == "custom" && config.custom_accent == (cr, cg, cb);
+            let col = D2D1_COLOR_F {
+                r: cr as f32 / 255.0,
+                g: cg as f32 / 255.0,
+                b: cb as f32 / 255.0,
+                a: 1.0,
+            };
+            self.eq_bar_brush.SetColor(&col);
+            self.d2d_ctx.FillEllipse(
+                &D2D1_ELLIPSE {
+                    point: D2D_POINT_2F {
+                        x: dot_x,
+                        y: dot_cy,
+                    },
+                    radiusX: 7.2,
+                    radiusY: 7.2,
+                },
+                &self.eq_bar_brush,
+            );
+            if selected {
+                self.d2d_ctx.DrawEllipse(
+                    &D2D1_ELLIPSE {
+                        point: D2D_POINT_2F {
+                            x: dot_x,
+                            y: dot_cy,
+                        },
+                        radiusX: 9.2,
+                        radiusY: 9.2,
+                    },
+                    &self.text_brush,
+                    1.4,
+                    None,
+                );
+            }
+            dot_x += 20.5;
+        }
+
+        // Row 2: Gradyan Seçici ([Yok] + 5 Hazır + Kayıtlı Özel Gradyanlar + Hedef Butonu)
+        let y2 = y1 + h1 + 6.0;
+        let h2 = 24.0;
+        let off_r = D2D_RECT_F {
+            left: rx,
+            top: y2,
+            right: rx + 36.0,
+            bottom: y2 + h2,
+        };
+        self.draw_settings_pill(
+            off_r,
+            "Yok",
+            config.gradient_mode == "off",
+            SettingsClick::SetGradientMode(String::from("off")),
+        );
+
+        let target_lbl = match config.gradient_target {
+            1 => "Cam",
+            2 => "Vurgu",
+            3 => "Tümü",
+            _ => "Kenar",
+        };
+        let tgt_r = D2D_RECT_F {
+            left: rx + rw - 56.0,
+            top: y2,
+            right: rx + rw,
+            bottom: y2 + h2,
+        };
+        self.draw_settings_pill(
+            tgt_r,
+            target_lbl,
+            config.gradient_mode != "off",
+            SettingsClick::CycleGradientTarget,
+        );
+
+        let grad_presets: [(&str, (u8, u8, u8), (u8, u8, u8)); 5] = [
+            ("aurora", (56, 189, 248), (168, 85, 247)),
+            ("sunset", (255, 159, 10), (255, 55, 95)),
+            ("ocean", (14, 116, 244), (45, 212, 191)),
+            ("cyber", (255, 45, 133), (0, 210, 255)),
+            ("emerald", (16, 185, 129), (250, 204, 21)),
+        ];
+        let mut gx = off_r.right + 12.0;
+        let gcy = y2 + h2 * 0.5;
+        for &(key, c1, c2) in &grad_presets {
+            if gx + 10.0 > tgt_r.left - 4.0 {
+                break;
+            }
+            self.draw_gradient_swatch(
+                gx,
+                gcy,
+                c1,
+                c2,
+                config.gradient_mode == key,
+                SettingsClick::SetGradientMode(key.to_string()),
+            );
+            gx += 22.0;
+        }
+        for (gi, cg) in config.saved_gradients.iter().enumerate() {
+            if gx + 10.0 > tgt_r.left - 4.0 {
+                break;
+            }
+            let key = format!("custom_{gi}");
+            self.draw_gradient_swatch(
+                gx,
+                gcy,
+                (cg.r1, cg.g1, cg.b1),
+                (cg.r2, cg.g2, cg.b2),
+                config.gradient_mode == key,
+                SettingsClick::SetGradientMode(key),
+            );
+            gx += 22.0;
+        }
+
+        // Row 3..5: 3 Live Sliders (Buzlu Cam, Kenar Işığı, Ambiyans)
+        let sliders: [(&str, u8); 3] = [
+            ("Buzlu Cam", config.frost_level),
+            ("Kenar Işığı", config.border_glow),
+            ("Ambiyans", config.ambient_glow),
+        ];
+        let s_top = y2 + h2 + 7.0;
+        let s_h = 22.0;
+        for (i, &(lbl, val)) in sliders.iter().enumerate() {
+            let sy = s_top + i as f32 * s_h;
+            let cy = sy + s_h * 0.5;
+            self.draw_left_text(
+                lbl,
+                D2D_RECT_F {
+                    left: rx,
+                    top: sy,
+                    right: rx + 76.0,
+                    bottom: sy + s_h,
+                },
+                &self.text_brush,
+            );
+            let bl = rx + 80.0;
+            let br = rx + rw - 38.0;
+            let bar_r = D2D_RECT_F {
+                left: bl,
+                top: cy - 2.5,
+                right: br,
+                bottom: cy + 2.5,
+            };
+            self.visual_slider_rects[i] = bar_r;
+            let track = D2D1_ROUNDED_RECT {
+                rect: bar_r,
+                radiusX: 2.5,
+                radiusY: 2.5,
+            };
+            self.d2d_ctx
+                .FillRoundedRectangle(&track, &self.btn_bg_brush);
+            let ratio = (val as f32 / 100.0).clamp(0.0, 1.0);
+            if ratio > 0.0 {
+                let fill = D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        left: bl,
+                        top: bar_r.top,
+                        right: bl + ((br - bl) * ratio).max(5.0),
+                        bottom: bar_r.bottom,
+                    },
+                    radiusX: 2.5,
+                    radiusY: 2.5,
+                };
+                self.d2d_ctx.FillRoundedRectangle(&fill, &self.accent_brush);
+            }
+            self.d2d_ctx.FillEllipse(
+                &D2D1_ELLIPSE {
+                    point: D2D_POINT_2F {
+                        x: bl + (br - bl) * ratio,
+                        y: cy,
+                    },
+                    radiusX: 4.5,
+                    radiusY: 4.5,
+                },
+                &self.text_brush,
+            );
+            self.draw_glyph_colored(
+                &format!("%{val}"),
+                D2D_RECT_F {
+                    left: br + 3.0,
+                    top: sy,
+                    right: rx + rw,
+                    bottom: sy + s_h,
+                },
+                &self.subtext_brush,
+            );
+        }
+
+        // Footer Row: Akışkan Gradyan | Ritim Kenar | Sıfırla
+        let fy = ry_top + rh - 24.0;
+        let fh = 22.0;
+        let b1 = D2D_RECT_F {
+            left: rx,
+            top: fy,
+            right: rx + 138.0,
+            bottom: fy + fh,
+        };
+        let b2 = D2D_RECT_F {
+            left: b1.right + 5.0,
+            top: fy,
+            right: b1.right + 143.0,
+            bottom: fy + fh,
+        };
+        let b3 = D2D_RECT_F {
+            left: b2.right + 5.0,
+            top: fy,
+            right: rx + rw,
+            bottom: fy + fh,
+        };
+        self.draw_settings_pill(
+            b1,
+            if config.gradient_animated {
+                "Akışkan: Açık"
+            } else {
+                "Akışkan: Sabit"
+            },
+            config.gradient_animated,
+            SettingsClick::ToggleGradientAnimated,
+        );
+        self.draw_settings_pill(
+            b2,
+            if config.audio_reactive_border {
+                "Ritim Kenar: Açık"
+            } else {
+                "Ritim Kenar: Kapalı"
+            },
+            config.audio_reactive_border,
+            SettingsClick::ToggleAudioReactiveBorder,
+        );
+        self.draw_settings_pill(b3, "Sıfırla", false, SettingsClick::ResetVisuals);
+    }
+
+    /// Inline Custom Color & 2-Color Gradient Studio inside the Appearance pane.
+    unsafe fn draw_color_gradient_builder(&mut self, rx: f32, ry_top: f32, rw: f32, rh: f32) {
+        // Header Row: [Renk 1] -> [Renk 2] + Live Gradient Preview + [← Geri]
+        let h0 = 26.0;
+        let back_r = D2D_RECT_F {
+            left: rx + rw - 54.0,
+            top: ry_top,
+            right: rx + rw,
+            bottom: ry_top + h0,
+        };
+        self.draw_settings_pill(back_r, "← Geri", false, SettingsClick::ToggleColorBuilder);
+
+        let slot_w = 104.0;
+        let s0_r = D2D_RECT_F {
+            left: rx,
+            top: ry_top,
+            right: rx + slot_w,
+            bottom: ry_top + h0,
+        };
+        let s1_r = D2D_RECT_F {
+            left: s0_r.right + 6.0,
+            top: ry_top,
+            right: s0_r.right + 6.0 + slot_w,
+            bottom: ry_top + h0,
+        };
+        for (slot_idx, rect, rgb, lbl) in [
+            (0u8, s0_r, self.builder_rgb1, "Renk 1"),
+            (1u8, s1_r, self.builder_rgb2, "Renk 2"),
+        ] {
+            let active = self.builder_slot == slot_idx;
+            self.settings_action_rects
+                .push((rect, SettingsClick::BuilderSlot(slot_idx)));
+            let rr = D2D1_ROUNDED_RECT {
+                rect,
+                radiusX: 9.0,
+                radiusY: 9.0,
+            };
+            self.d2d_ctx.FillRoundedRectangle(
+                &rr,
+                if active {
+                    &self.btn_hover_brush
+                } else {
+                    self.brush_for_btn(rect)
+                },
+            );
+            self.d2d_ctx.DrawRoundedRectangle(
+                &rr,
+                if active {
+                    &self.accent_brush
+                } else {
+                    &self.border_brush
+                },
+                if active { 1.15 } else { 0.65 },
+                None,
+            );
+            let col = D2D1_COLOR_F {
+                r: rgb.0 as f32 / 255.0,
+                g: rgb.1 as f32 / 255.0,
+                b: rgb.2 as f32 / 255.0,
+                a: 1.0,
+            };
+            self.eq_bar_brush.SetColor(&col);
+            self.d2d_ctx.FillEllipse(
+                &D2D1_ELLIPSE {
+                    point: D2D_POINT_2F {
+                        x: rect.left + 13.0,
+                        y: ry_top + h0 * 0.5,
+                    },
+                    radiusX: 6.5,
+                    radiusY: 6.5,
+                },
+                &self.eq_bar_brush,
+            );
+            self.draw_left_text(
+                lbl,
+                D2D_RECT_F {
+                    left: rect.left + 25.0,
+                    top: ry_top,
+                    right: rect.right - 4.0,
+                    bottom: ry_top + h0,
+                },
+                if active {
+                    &self.text_brush
+                } else {
+                    &self.subtext_brush
+                },
+            );
+        }
+
+        // Live 2-color gradient preview strip between Slot 2 and Back button
+        let prev_r = D2D_RECT_F {
+            left: s1_r.right + 8.0,
+            top: ry_top + 2.0,
+            right: back_r.left - 8.0,
+            bottom: ry_top + h0 - 2.0,
+        };
+        if prev_r.right - prev_r.left > 24.0 {
+            let stops = [
+                D2D1_GRADIENT_STOP {
+                    position: 0.0,
+                    color: D2D1_COLOR_F {
+                        r: self.builder_rgb1.0 as f32 / 255.0,
+                        g: self.builder_rgb1.1 as f32 / 255.0,
+                        b: self.builder_rgb1.2 as f32 / 255.0,
+                        a: 1.0,
+                    },
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 1.0,
+                    color: D2D1_COLOR_F {
+                        r: self.builder_rgb2.0 as f32 / 255.0,
+                        g: self.builder_rgb2.1 as f32 / 255.0,
+                        b: self.builder_rgb2.2 as f32 / 255.0,
+                        a: 1.0,
+                    },
+                },
+            ];
+            if let Ok(sc) = ID2D1RenderTarget::CreateGradientStopCollection(
+                &self.d2d_ctx,
+                &stops,
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            ) {
+                let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                    startPoint: D2D_POINT_2F {
+                        x: prev_r.left,
+                        y: prev_r.top,
+                    },
+                    endPoint: D2D_POINT_2F {
+                        x: prev_r.right,
+                        y: prev_r.top,
+                    },
+                };
+                if let Ok(br) = self.d2d_ctx.CreateLinearGradientBrush(&props, None, &sc) {
+                    let prr = D2D1_ROUNDED_RECT {
+                        rect: prev_r,
+                        radiusX: 8.0,
+                        radiusY: 8.0,
+                    };
+                    self.d2d_ctx.FillRoundedRectangle(&prr, &br);
+                    self.d2d_ctx
+                        .DrawRoundedRectangle(&prr, &self.border_brush, 0.8, None);
+                }
+            }
+        }
+
+        // Rainbow Hue Slider (index 3)
+        let hue_y = ry_top + h0 + 14.0;
+        let hue_r = D2D_RECT_F {
+            left: rx + 46.0,
+            top: hue_y,
+            right: rx + rw - 4.0,
+            bottom: hue_y + 14.0,
+        };
+        self.visual_slider_rects[3] = hue_r;
+        self.draw_left_text(
+            "Ton",
+            D2D_RECT_F {
+                left: rx,
+                top: hue_y - 3.0,
+                right: rx + 42.0,
+                bottom: hue_y + 17.0,
+            },
+            &self.subtext_brush,
+        );
+        let rainbow_stops = [
+            D2D1_GRADIENT_STOP { position: 0.00, color: D2D1_COLOR_F { r: 1.0, g: 0.0, b: 0.0, a: 1.0 } },
+            D2D1_GRADIENT_STOP { position: 0.17, color: D2D1_COLOR_F { r: 1.0, g: 1.0, b: 0.0, a: 1.0 } },
+            D2D1_GRADIENT_STOP { position: 0.33, color: D2D1_COLOR_F { r: 0.0, g: 1.0, b: 0.0, a: 1.0 } },
+            D2D1_GRADIENT_STOP { position: 0.50, color: D2D1_COLOR_F { r: 0.0, g: 1.0, b: 1.0, a: 1.0 } },
+            D2D1_GRADIENT_STOP { position: 0.67, color: D2D1_COLOR_F { r: 0.0, g: 0.0, b: 1.0, a: 1.0 } },
+            D2D1_GRADIENT_STOP { position: 0.83, color: D2D1_COLOR_F { r: 1.0, g: 0.0, b: 1.0, a: 1.0 } },
+            D2D1_GRADIENT_STOP { position: 1.00, color: D2D1_COLOR_F { r: 1.0, g: 0.0, b: 0.0, a: 1.0 } },
+        ];
+        if let Ok(sc) = ID2D1RenderTarget::CreateGradientStopCollection(
+            &self.d2d_ctx,
+            &rainbow_stops,
+            D2D1_GAMMA_2_2,
+            D2D1_EXTEND_MODE_CLAMP,
+        ) {
+            let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                startPoint: D2D_POINT_2F { x: hue_r.left, y: hue_y },
+                endPoint: D2D_POINT_2F { x: hue_r.right, y: hue_y },
+            };
+            if let Ok(br) = self.d2d_ctx.CreateLinearGradientBrush(&props, None, &sc) {
+                let hrr = D2D1_ROUNDED_RECT {
+                    rect: hue_r,
+                    radiusX: 7.0,
+                    radiusY: 7.0,
+                };
+                self.d2d_ctx.FillRoundedRectangle(&hrr, &br);
+            }
+        }
+        let hx = hue_r.left + (hue_r.right - hue_r.left) * (self.builder_hue / 360.0).clamp(0.0, 1.0);
+        self.d2d_ctx.DrawEllipse(
+            &D2D1_ELLIPSE {
+                point: D2D_POINT_2F {
+                    x: hx,
+                    y: hue_y + 7.0,
+                },
+                radiusX: 6.5,
+                radiusY: 6.5,
+            },
+            &self.text_brush,
+            2.0,
+            None,
+        );
+
+        // Lightness Slider (index 4)
+        let lgt_y = hue_y + 24.0;
+        let lgt_r = D2D_RECT_F {
+            left: rx + 46.0,
+            top: lgt_y,
+            right: rx + rw - 4.0,
+            bottom: lgt_y + 12.0,
+        };
+        self.visual_slider_rects[4] = lgt_r;
+        self.draw_left_text(
+            "Işık",
+            D2D_RECT_F {
+                left: rx,
+                top: lgt_y - 4.0,
+                right: rx + 42.0,
+                bottom: lgt_y + 16.0,
+            },
+            &self.subtext_brush,
+        );
+        let mid_rgb = hsl_to_rgb(self.builder_hue, 0.90, 0.52);
+        let lgt_stops = [
+            D2D1_GRADIENT_STOP { position: 0.0, color: D2D1_COLOR_F { r: 0.08, g: 0.08, b: 0.10, a: 1.0 } },
+            D2D1_GRADIENT_STOP {
+                position: 0.5,
+                color: D2D1_COLOR_F {
+                    r: mid_rgb.0 as f32 / 255.0,
+                    g: mid_rgb.1 as f32 / 255.0,
+                    b: mid_rgb.2 as f32 / 255.0,
+                    a: 1.0,
+                },
+            },
+            D2D1_GRADIENT_STOP { position: 1.0, color: D2D1_COLOR_F { r: 0.98, g: 0.98, b: 1.0, a: 1.0 } },
+        ];
+        if let Ok(sc) = ID2D1RenderTarget::CreateGradientStopCollection(
+            &self.d2d_ctx,
+            &lgt_stops,
+            D2D1_GAMMA_2_2,
+            D2D1_EXTEND_MODE_CLAMP,
+        ) {
+            let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                startPoint: D2D_POINT_2F { x: lgt_r.left, y: lgt_y },
+                endPoint: D2D_POINT_2F { x: lgt_r.right, y: lgt_y },
+            };
+            if let Ok(br) = self.d2d_ctx.CreateLinearGradientBrush(&props, None, &sc) {
+                let lrr = D2D1_ROUNDED_RECT {
+                    rect: lgt_r,
+                    radiusX: 6.0,
+                    radiusY: 6.0,
+                };
+                self.d2d_ctx.FillRoundedRectangle(&lrr, &br);
+            }
+        }
+        let l_ratio = ((self.builder_light - 0.15) / 0.70).clamp(0.0, 1.0);
+        let lx = lgt_r.left + (lgt_r.right - lgt_r.left) * l_ratio;
+        self.d2d_ctx.DrawEllipse(
+            &D2D1_ELLIPSE {
+                point: D2D_POINT_2F {
+                    x: lx,
+                    y: lgt_y + 6.0,
+                },
+                radiusX: 5.8,
+                radiusY: 5.8,
+            },
+            &self.text_brush,
+            2.0,
+            None,
+        );
+
+        // HEX Input + Screen Eyedropper Row
+        let hex_y = lgt_y + 24.0;
+        let hex_h = 26.0;
+        let hex_r = D2D_RECT_F {
+            left: rx,
+            top: hex_y,
+            right: rx + 168.0,
+            bottom: hex_y + hex_h,
+        };
+        self.settings_action_rects
+            .push((hex_r, SettingsClick::FocusBuilderHex));
+        let hex_rr = D2D1_ROUNDED_RECT {
+            rect: hex_r,
+            radiusX: 9.0,
+            radiusY: 9.0,
+        };
+        self.d2d_ctx.FillRoundedRectangle(
+            &hex_rr,
+            if self.builder_hex_focused {
+                &self.btn_hover_brush
+            } else {
+                self.brush_for_btn(hex_r)
+            },
+        );
+        self.d2d_ctx.DrawRoundedRectangle(
+            &hex_rr,
+            if self.builder_hex_focused {
+                &self.accent_brush
+            } else {
+                &self.border_brush
+            },
+            if self.builder_hex_focused { 1.1 } else { 0.65 },
+            None,
+        );
+        let hex_txt = if self.builder_hex_focused {
+            format!("HEX  {}|", self.builder_hex_input)
+        } else {
+            format!("HEX  {}", self.builder_hex_input)
+        };
+        let hw: Vec<u16> = hex_txt.encode_utf16().collect();
+        self.d2d_ctx.DrawText(
+            &hw,
+            &self.mono_format,
+            &D2D_RECT_F {
+                left: hex_r.left + 10.0,
+                top: hex_y,
+                right: hex_r.right - 8.0,
+                bottom: hex_y + hex_h,
+            },
+            &self.text_brush,
+            D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            DWRITE_MEASURING_MODE_NATURAL,
+        );
+
+        let eye_r = D2D_RECT_F {
+            left: hex_r.right + 8.0,
+            top: hex_y,
+            right: rx + rw,
+            bottom: hex_y + hex_h,
+        };
+        self.settings_action_rects
+            .push((eye_r, SettingsClick::StartEyedropper));
+        let eye_rr = D2D1_ROUNDED_RECT {
+            rect: eye_r,
+            radiusX: 9.0,
+            radiusY: 9.0,
+        };
+        self.d2d_ctx.FillRoundedRectangle(
+            &eye_rr,
+            if self.eyedropper_active {
+                &self.btn_hover_brush
+            } else {
+                self.brush_for_btn(eye_r)
+            },
+        );
+        self.d2d_ctx.DrawRoundedRectangle(
+            &eye_rr,
+            if self.eyedropper_active {
+                &self.accent_brush
+            } else {
+                &self.border_brush
+            },
+            if self.eyedropper_active { 1.2 } else { 0.7 },
+            None,
+        );
+        icons::draw_eyedropper_icon(
+            &self.d2d_ctx,
+            eye_r.left + 18.0,
+            hex_y + hex_h * 0.5,
+            14.0,
+            &self.accent_brush,
+        );
+        let eye_lbl = if self.eyedropper_active {
+            "Ekranda bir yere tıkla (ESC iptal)"
+        } else {
+            "Ekrandan Renk Seç (Damlalık)"
+        };
+        self.draw_left_text(
+            eye_lbl,
+            D2D_RECT_F {
+                left: eye_r.left + 32.0,
+                top: hex_y,
+                right: eye_r.right - 6.0,
+                bottom: hex_y + hex_h,
+            },
+            &self.text_brush,
+        );
+
+        // Save Action Buttons Row
+        let sy = ry_top + rh - 26.0;
+        let sh = 24.0;
+        let half = (rw - 8.0) * 0.5;
+        let save_c = D2D_RECT_F {
+            left: rx,
+            top: sy,
+            right: rx + half,
+            bottom: sy + sh,
+        };
+        let save_g = D2D_RECT_F {
+            left: save_c.right + 8.0,
+            top: sy,
+            right: rx + rw,
+            bottom: sy + sh,
+        };
+        self.draw_settings_pill(
+            save_c,
+            "Tek Renk Kaydet & Uygula",
+            false,
+            SettingsClick::SaveBuilderAsColor,
+        );
+        self.draw_settings_pill(
+            save_g,
+            "2-Renk Gradyan Kaydet",
+            true,
+            SettingsClick::SaveBuilderAsGradient,
+        );
+    }
+
+    unsafe fn draw_settings_display(
+        &mut self,
+        config: &AppConfig,
+        rx: f32,
+        ry_top: f32,
+        rw: f32,
+        rh: f32,
+    ) {
+        // Top Card: Live Clickable Multi-Monitor Map
+        let map_h = 80.0;
+        let map_r = D2D_RECT_F {
+            left: rx,
+            top: ry_top,
+            right: rx + rw,
+            bottom: ry_top + map_h,
+        };
+        let map_rr = D2D1_ROUNDED_RECT {
+            rect: map_r,
+            radiusX: 11.0,
+            radiusY: 11.0,
+        };
+        self.d2d_ctx
+            .FillRoundedRectangle(&map_rr, &self.btn_bg_brush);
+        self.d2d_ctx
+            .DrawRoundedRectangle(&map_rr, &self.border_brush, 0.7, None);
+
+        let mons: Vec<RECT> = if self.monitors_cache.is_empty() {
+            vec![RECT {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1080,
+            }]
+        } else {
+            self.monitors_cache.clone()
+        };
+
+        let min_x = mons.iter().map(|m| m.left).min().unwrap_or(0) as f32;
+        let min_y = mons.iter().map(|m| m.top).min().unwrap_or(0) as f32;
+        let max_x = mons.iter().map(|m| m.right).max().unwrap_or(1920) as f32;
+        let max_y = mons.iter().map(|m| m.bottom).max().unwrap_or(1080) as f32;
+        let total_w = (max_x - min_x).max(1.0);
+        let total_h = (max_y - min_y).max(1.0);
+
+        let pad_x = 14.0;
+        let pad_y = 10.0;
+        let avail_w = rw - pad_x * 2.0;
+        let avail_h = map_h - pad_y * 2.0;
+        let scale = (avail_w / total_w).min(avail_h / total_h);
+        let draw_w = total_w * scale;
+        let draw_h = total_h * scale;
+        let off_x = rx + (rw - draw_w) * 0.5;
+        let off_y = ry_top + (map_h - draw_h) * 0.5;
+
+        for (mi, mr) in mons.iter().enumerate() {
+            let bx = off_x + (mr.left as f32 - min_x) * scale + 2.0;
+            let by = off_y + (mr.top as f32 - min_y) * scale + 2.0;
+            let bw = ((mr.right - mr.left) as f32 * scale - 4.0).max(44.0);
+            let bh = ((mr.bottom - mr.top) as f32 * scale - 4.0).max(32.0);
+            let box_r = D2D_RECT_F {
+                left: bx,
+                top: by,
+                right: bx + bw,
+                bottom: by + bh,
+            };
+            self.settings_action_rects
+                .push((box_r, SettingsClick::SelectMonitor(mi)));
+            let active = config.monitor_index == mi;
+            let brr = D2D1_ROUNDED_RECT {
+                rect: box_r,
+                radiusX: 7.0,
+                radiusY: 7.0,
+            };
+            self.d2d_ctx.FillRoundedRectangle(
+                &brr,
+                if active {
+                    &self.btn_hover_brush
+                } else {
+                    self.brush_for_btn(box_r)
+                },
+            );
+            self.d2d_ctx.DrawRoundedRectangle(
+                &brr,
+                if active {
+                    &self.accent_brush
+                } else {
+                    &self.border_brush
+                },
+                if active { 1.4 } else { 0.8 },
+                None,
+            );
+            // Mini notch indicator on the selected monitor
+            if active {
+                let nw = (bw * 0.34).clamp(16.0, 34.0);
+                let n_top = if config.notch_style == 1 {
+                    by + 3.5
+                } else {
+                    by + 1.0
+                };
+                let n_rr = D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        left: bx + (bw - nw) * 0.5,
+                        top: n_top,
+                        right: bx + (bw + nw) * 0.5,
+                        bottom: n_top + 4.5,
+                    },
+                    radiusX: 2.2,
+                    radiusY: 2.2,
+                };
+                self.d2d_ctx
+                    .FillRoundedRectangle(&n_rr, &self.accent_brush);
+            }
+            let res_lbl = format!("{} · {}×{}", mi + 1, mr.right - mr.left, mr.bottom - mr.top);
+            self.draw_glyph_colored(
+                &res_lbl,
+                box_r,
+                if active {
+                    &self.text_brush
+                } else {
+                    &self.subtext_brush
+                },
+            );
+        }
+
+        // Row 1: Fareyi Takip Et (Follow Mouse Monitor)
+        let y1 = ry_top + map_h + 6.0;
+        let row_h = 24.5;
+        let gap = 4.5;
+        self.draw_settings_toggle_row(
+            rx,
+            y1,
+            rw,
+            row_h,
+            "Fare Hangi Ekrandaysa Çentiği Taşı",
+            config.follow_mouse_monitor,
+            SettingsClick::ToggleFollowMouseMonitor,
+        );
+
+        // Row 2: Çentik Formu (Yapışık Çentik | Yüzen Ada)
+        let y2 = y1 + row_h + gap;
+        self.draw_left_text(
+            "Çentik Formu",
+            D2D_RECT_F {
+                left: rx + 2.0,
+                top: y2,
+                right: rx + 110.0,
+                bottom: y2 + row_h,
+            },
+            &self.text_brush,
+        );
+        let seg_w = (rw - 116.0 - 5.0) * 0.5;
+        self.draw_settings_pill(
+            D2D_RECT_F {
+                left: rx + 116.0,
+                top: y2 + 1.0,
+                right: rx + 116.0 + seg_w,
+                bottom: y2 + row_h - 1.0,
+            },
+            "Yapışık Çentik",
+            config.notch_style == 0,
+            SettingsClick::SetNotchStyle(0),
+        );
+        self.draw_settings_pill(
+            D2D_RECT_F {
+                left: rx + 116.0 + seg_w + 5.0,
+                top: y2 + 1.0,
+                right: rx + rw,
+                bottom: y2 + row_h - 1.0,
+            },
+            "Yüzen Ada (Pill)",
+            config.notch_style == 1,
+            SettingsClick::SetNotchStyle(1),
+        );
+
+        // Row 3: Boyut Ölçeği (%90 | %100 | %110)
+        let y3 = y2 + row_h + gap;
+        self.draw_left_text(
+            "Boyut Ölçeği",
+            D2D_RECT_F {
+                left: rx + 2.0,
+                top: y3,
+                right: rx + 110.0,
+                bottom: y3 + row_h,
+            },
+            &self.text_brush,
+        );
+        let sw3 = (rw - 116.0 - 10.0) / 3.0;
+        for (si, &(lbl, pct)) in [("Küçük %90", 90u8), ("Normal %100", 100u8), ("Büyük %110", 110u8)]
+            .iter()
+            .enumerate()
+        {
+            let sx = rx + 116.0 + si as f32 * (sw3 + 5.0);
+            self.draw_settings_pill(
+                D2D_RECT_F {
+                    left: sx,
+                    top: y3 + 1.0,
+                    right: sx + sw3,
+                    bottom: y3 + row_h - 1.0,
+                },
+                lbl,
+                config.scale_pct == pct,
+                SettingsClick::SetScalePct(pct),
+            );
+        }
+
+        // Row 4: Yatay Konum (X-Offset slider index 5 + Ortala button)
+        let y4 = ry_top + rh - 23.0;
+        let cy4 = y4 + 11.0;
+        self.draw_left_text(
+            "Yatay Konum",
+            D2D_RECT_F {
+                left: rx + 2.0,
+                top: y4,
+                right: rx + 84.0,
+                bottom: y4 + 22.0,
+            },
+            &self.text_brush,
+        );
+        let center_btn = D2D_RECT_F {
+            left: rx + rw - 54.0,
+            top: y4 + 1.0,
+            right: rx + rw,
+            bottom: y4 + 21.0,
+        };
+        self.draw_settings_pill(
+            center_btn,
+            "Ortala",
+            config.x_offset == 0,
+            SettingsClick::ResetXOffset,
+        );
+        let bl = rx + 90.0;
+        let br = center_btn.left - 8.0;
+        let bar_r = D2D_RECT_F {
+            left: bl,
+            top: cy4 - 2.5,
+            right: br,
+            bottom: cy4 + 2.5,
+        };
+        self.visual_slider_rects[5] = bar_r;
+        let track = D2D1_ROUNDED_RECT {
+            rect: bar_r,
+            radiusX: 2.5,
+            radiusY: 2.5,
+        };
+        self.d2d_ctx
+            .FillRoundedRectangle(&track, &self.btn_bg_brush);
+        let ratio = ((config.x_offset as f32 + 120.0) / 240.0).clamp(0.0, 1.0);
+        let kx = bl + (br - bl) * ratio;
+        self.d2d_ctx.FillEllipse(
+            &D2D1_ELLIPSE {
+                point: D2D_POINT_2F { x: kx, y: cy4 },
+                radiusX: 4.8,
+                radiusY: 4.8,
+            },
+            &self.accent_brush,
+        );
+    }
+
+    unsafe fn draw_settings_privacy(
+        &mut self,
+        config: &AppConfig,
+        rx: f32,
+        ry_top: f32,
+        rw: f32,
+        rh: f32,
+    ) {
+        let items: [(&str, bool, SettingsClick); 8] = [
+            (
+                "Kamera / Mik Noktası",
+                config.privacy_dots,
+                SettingsClick::TogglePrivacyDots,
+            ),
+            (
+                "Yayıncı Gizliliği",
+                config.streamer_mode,
+                SettingsClick::ToggleStreamerMode,
+            ),
+            (
+                "Oyun Modu (Click-Thru)",
+                config.gaming_mode,
+                SettingsClick::ToggleGamingMode,
+            ),
+            (
+                "Tam Ekranda Gizle",
+                config.auto_hide_fullscreen,
+                SettingsClick::ToggleFullscreenHide,
+            ),
+            (
+                "Rahatsız Etme (DND)",
+                config.dnd_mode,
+                SettingsClick::ToggleDndMode,
+            ),
+            (
+                "Canlı Sistem HUD",
+                config.hud_enabled,
+                SettingsClick::ToggleHud,
+            ),
+            (
+                "Glow Ses Uyarısı (%80+)",
+                config.hud_glow,
+                SettingsClick::ToggleHudGlow,
+            ),
+            (
+                "Kilit Tuşları HUD",
+                config.hud_lock_keys,
+                SettingsClick::ToggleHudLockKeys,
+            ),
+        ];
+
+        let col_gap = 7.0;
+        let row_gap = 6.0;
+        let cw = (rw - col_gap) * 0.5;
+        let ch = 36.0;
+        for (i, (lbl, on, click)) in items.into_iter().enumerate() {
+            let col = i % 2;
+            let row = i / 2;
+            let cx = rx + col as f32 * (cw + col_gap);
+            let cy = ry_top + row as f32 * (ch + row_gap);
+            self.draw_settings_toggle_row(cx, cy, cw, ch, lbl, on, click);
+        }
+
+        // Bottom info line
+        let hint_r = D2D_RECT_F {
+            left: rx + 2.0,
+            top: ry_top + rh - 22.0,
+            right: rx + rw,
+            bottom: ry_top + rh,
+        };
+        let hint_txt = if config.streamer_mode {
+            "Yayıncı Modu aktif · Ekran paylaşımı ve OBS kayıtlarında çentik gizli"
+        } else {
+            "Kamera (yeşil) & Mikrofon (turuncu) gizlilik noktaları sıfır izinle canlı çalışır"
+        };
+        self.draw_left_text(hint_txt, hint_r, &self.subtext_brush);
+    }
+
+    unsafe fn draw_settings_eyes_media(
+        &mut self,
+        config: &AppConfig,
+        rx: f32,
+        ry_top: f32,
+        rw: f32,
+        _rh: f32,
+    ) {
+        let row_h = 26.5;
+        let gap = 5.5;
+
+        // Row 0: Canlı Göz Bekleme Süresi
+        self.draw_settings_pill_row(
+            rx,
+            ry_top,
+            rw,
+            row_h,
+            "Canlı Gözler Bekleme Süresi",
+            config.idle_eyes_display_name(),
+            config.idle_eyes_secs > 0,
+            SettingsClick::CycleIdleEyes,
+        );
+
+        // Row 1: Göz Rengi Noktaları
+        let y1 = ry_top + (row_h + gap);
+        let r1 = D2D_RECT_F {
+            left: rx,
+            top: y1,
+            right: rx + rw,
+            bottom: y1 + row_h,
+        };
+        let rr1 = D2D1_ROUNDED_RECT {
+            rect: r1,
+            radiusX: 9.0,
+            radiusY: 9.0,
+        };
+        self.d2d_ctx
+            .FillRoundedRectangle(&rr1, &self.btn_bg_brush);
+        self.d2d_ctx
+            .DrawRoundedRectangle(&rr1, &self.border_brush, 0.6, None);
+        self.draw_left_text(
+            "Göz Rengi",
+            D2D_RECT_F {
+                left: rx + 10.0,
+                top: y1,
+                right: rx + 96.0,
+                bottom: y1 + row_h,
+            },
+            &self.text_brush,
+        );
+        let eye_swatches: [(&'static str, (f32, f32, f32)); 7] = [
+            ("white", (1.0, 1.0, 1.0)),
+            ("ice", (0.62, 0.86, 1.0)),
+            ("neon", (0.20, 0.94, 0.54)),
+            ("amber", (1.0, 0.72, 0.22)),
+            ("purple", (0.72, 0.42, 1.0)),
+            ("pink", (1.0, 0.34, 0.62)),
+            (
+                "accent",
+                (
+                    self.current_accent.r,
+                    self.current_accent.g,
+                    self.current_accent.b,
+                ),
+            ),
+        ];
+        let mut ex = rx + rw - 18.0 - (eye_swatches.len() as f32 - 1.0) * 24.0;
+        let ecy = y1 + row_h * 0.5;
+        for &(key, (cr, cg, cb)) in &eye_swatches {
+            let dr = rect_centered(ex, ecy, 9.0);
+            self.settings_action_rects
+                .push((dr, SettingsClick::SetEyeStyle(key)));
+            let col = D2D1_COLOR_F {
+                r: cr,
+                g: cg,
+                b: cb,
+                a: 1.0,
+            };
+            self.eq_bar_brush.SetColor(&col);
+            self.d2d_ctx.FillEllipse(
+                &D2D1_ELLIPSE {
+                    point: D2D_POINT_2F { x: ex, y: ecy },
+                    radiusX: 7.2,
+                    radiusY: 7.2,
+                },
+                &self.eq_bar_brush,
+            );
+            if config.eye_style == key {
+                self.d2d_ctx.DrawEllipse(
+                    &D2D1_ELLIPSE {
+                        point: D2D_POINT_2F { x: ex, y: ecy },
+                        radiusX: 9.4,
+                        radiusY: 9.4,
+                    },
+                    &self.accent_brush,
+                    1.5,
+                    None,
+                );
+            }
+            ex += 24.0;
+        }
+
+        // Row 2: Fareyi Takip Et + Bildirim Sevinci (^ ^)
+        let y2 = ry_top + 2.0 * (row_h + gap);
+        let half = (rw - 6.0) * 0.5;
+        self.draw_settings_toggle_row(
+            rx,
+            y2,
+            half,
+            row_h,
+            "Fareyi Takip Et",
+            config.eye_follow_mouse,
+            SettingsClick::ToggleEyeFollowMouse,
+        );
+        self.draw_settings_toggle_row(
+            rx + half + 6.0,
+            y2,
+            half,
+            row_h,
+            "Bildirim Sevinci (^ ^)",
+            config.eye_notif_react,
+            SettingsClick::ToggleEyeNotifReact,
+        );
+
+        // Row 3: Varsayılan Müzik Uygulaması
+        let y3 = ry_top + 3.0 * (row_h + gap);
+        self.draw_settings_pill_row(
+            rx,
+            y3,
+            rw,
+            row_h,
+            "Varsayılan Müzik Uygulaması",
+            config.music_player_display_name(),
+            true,
+            SettingsClick::CycleMusicPlayer,
+        );
+
+        // Row 4: Sneak Peek + Dönen Plak (Vinyl)
+        let y4 = ry_top + 4.0 * (row_h + gap);
+        self.draw_settings_toggle_row(
+            rx,
+            y4,
+            half,
+            row_h,
+            "Şarkı Geçişi (Sneak)",
+            config.sneak_peek,
+            SettingsClick::ToggleSneakPeek,
+        );
+        self.draw_settings_toggle_row(
+            rx + half + 6.0,
+            y4,
+            half,
+            row_h,
+            "Dönen Plak Kapak",
+            config.vinyl_art,
+            SettingsClick::ToggleVinylArt,
+        );
+
+        // Row 5: Canlı Sistem Günlüğü
+        let y5 = ry_top + 5.0 * (row_h + gap);
+        self.draw_settings_pill_row(
+            rx,
+            y5,
+            rw,
+            24.0,
+            "Canlı Sistem Günlüğü",
+            "Pencereyi Aç",
+            false,
+            SettingsClick::OpenLiveLog,
+        );
+    }
+
+    unsafe fn draw_settings_tabs(
+        &mut self,
+        config: &AppConfig,
+        rx: f32,
+        ry_top: f32,
+        rw: f32,
+        rh: f32,
+    ) {
+        // 2 rows × 5 columns for all 10 tabs
+        let cols = 5usize;
+        let gap_x = 5.5;
+        let gap_y = 6.0;
+        let card_w = (rw - gap_x * (cols as f32 - 1.0)) / cols as f32;
+        let card_h = 74.0;
+
+        for (slot, &tab_id) in config.tab_order.iter().enumerate() {
+            let row = slot / cols;
+            let col = slot % cols;
+            let cx = rx + col as f32 * (card_w + gap_x);
+            let cy = ry_top + row as f32 * (card_h + gap_y);
+            let enabled = config
+                .tab_enabled
+                .get(tab_id as usize)
+                .copied()
+                .unwrap_or(true);
+
+            let card = D2D_RECT_F {
+                left: cx,
+                top: cy,
+                right: cx + card_w,
+                bottom: cy + card_h,
+            };
+            let toggle_area = D2D_RECT_F {
+                left: cx,
+                top: cy,
+                right: cx + card_w,
+                bottom: cy + 48.0,
+            };
+            self.settings_action_rects
+                .push((toggle_area, SettingsClick::ToggleTabEnabled(tab_id)));
+
+            let card_rr = D2D1_ROUNDED_RECT {
+                rect: card,
+                radiusX: 10.0,
+                radiusY: 10.0,
+            };
+            self.d2d_ctx.FillRoundedRectangle(
+                &card_rr,
+                if enabled {
+                    self.brush_for_btn(toggle_area)
+                } else {
+                    &self.btn_bg_brush
+                },
+            );
+            self.d2d_ctx.DrawRoundedRectangle(
+                &card_rr,
+                if enabled {
+                    &self.accent_brush
+                } else {
+                    &self.border_brush
+                },
+                if enabled { 0.95 } else { 0.55 },
+                None,
+            );
+
+            let icx = cx + card_w * 0.5;
+            let icy = cy + 16.0;
+            let icon_brush = if enabled {
+                &self.text_brush
+            } else {
+                &self.border_brush
+            };
+            match tab_from_id(tab_id) {
+                IslandTab::Media => {
+                    icons::draw_music_note_icon(&self.d2d_ctx, icx, icy, 13.5, icon_brush);
+                }
+                IslandTab::Clock => {
+                    icons::draw_clock_icon(&self.d2d_ctx, icx, icy, 13.5, icon_brush);
+                }
+                IslandTab::Audio => {
+                    icons::draw_volume_icon(
+                        &self.d2d_ctx,
+                        &self.d2d_factory,
+                        icx,
+                        icy,
+                        14.0,
+                        80,
+                        false,
+                        icon_brush,
+                    );
+                }
+                IslandTab::Clipboard => {
+                    icons::draw_clipboard_icon(&self.d2d_ctx, icx, icy, 13.5, icon_brush);
+                }
+                IslandTab::Shelf => {
+                    icons::draw_folder_icon(&self.d2d_ctx, icx, icy, 13.5, icon_brush);
+                }
+                IslandTab::System => {
+                    icons::draw_activity_icon(&self.d2d_ctx, icx, icy, 13.5, icon_brush);
+                }
+                IslandTab::Vault => {
+                    icons::draw_apps_grid_icon(&self.d2d_ctx, icx, icy, 13.0, icon_brush);
+                }
+                IslandTab::Power => {
+                    icons::draw_power_icon(&self.d2d_ctx, icx, icy, 13.0, icon_brush);
+                }
+                IslandTab::Notifications => {
+                    icons::draw_bell_icon(&self.d2d_ctx, icx, icy, 13.0, icon_brush);
+                }
+                IslandTab::Console => {
+                    icons::draw_terminal_icon(&self.d2d_ctx, icx, icy, 13.5, icon_brush);
+                }
+                IslandTab::Settings => {}
+            }
+
+            let name_r = D2D_RECT_F {
+                left: cx + 2.0,
+                top: cy + 28.0,
+                right: cx + card_w - 2.0,
+                bottom: cy + 45.0,
+            };
+            self.draw_glyph_colored(
+                if enabled {
+                    tab_label_tr(tab_id)
+                } else {
+                    "Gizli"
+                },
+                name_r,
+                if enabled {
+                    &self.text_brush
+                } else {
+                    &self.subtext_brush
+                },
+            );
+
+            let btn_y = cy + 49.0;
+            let btn_h = 19.0;
+            let btn_w = (card_w - 14.0) * 0.5;
+            let left_btn = D2D_RECT_F {
+                left: cx + 5.0,
+                top: btn_y,
+                right: cx + 5.0 + btn_w,
+                bottom: btn_y + btn_h,
+            };
+            let right_btn = D2D_RECT_F {
+                left: cx + card_w - 5.0 - btn_w,
+                top: btn_y,
+                right: cx + card_w - 5.0,
+                bottom: btn_y + btn_h,
+            };
+            if slot > 0 {
+                self.settings_action_rects
+                    .push((left_btn, SettingsClick::MoveTabLeft(slot)));
+                let rr = D2D1_ROUNDED_RECT {
+                    rect: left_btn,
+                    radiusX: 6.0,
+                    radiusY: 6.0,
+                };
+                self.d2d_ctx
+                    .FillRoundedRectangle(&rr, self.brush_for_btn(left_btn));
+                self.draw_glyph_colored("←", left_btn, &self.text_brush);
+            }
+            if slot + 1 < NUM_TABS {
+                self.settings_action_rects
+                    .push((right_btn, SettingsClick::MoveTabRight(slot)));
+                let rr = D2D1_ROUNDED_RECT {
+                    rect: right_btn,
+                    radiusX: 6.0,
+                    radiusY: 6.0,
+                };
+                self.d2d_ctx
+                    .FillRoundedRectangle(&rr, self.brush_for_btn(right_btn));
+                self.draw_glyph_colored("→", right_btn, &self.text_brush);
+            }
+        }
+
+        // Bottom hint + Reset Order
+        let fy = ry_top + rh - 24.0;
+        self.draw_left_text(
+            "Karta tıkla: Gizle/Göster · Oklar: Sırala",
+            D2D_RECT_F {
+                left: rx + 2.0,
+                top: fy,
+                right: rx + rw - 86.0,
+                bottom: fy + 22.0,
+            },
+            &self.subtext_brush,
+        );
+        self.draw_settings_pill(
+            D2D_RECT_F {
+                left: rx + rw - 80.0,
+                top: fy,
+                right: rx + rw,
+                bottom: fy + 22.0,
+            },
+            "Sıfırla",
+            false,
+            SettingsClick::ResetTabOrder,
+        );
+    }
+
+    // ========================================================================
+    // Multi-Engine In-Notch Quick Console Tab (`>_ Konsol`)
+    // ========================================================================
+    pub(super) unsafe fn draw_console_page(
+        &mut self,
+        config: &AppConfig,
+        left: f32,
+        top: f32,
+        w: f32,
+        h: f32,
+    ) {
+        let pad = 14.0;
+        let snap = self.console.snapshot();
+
+        // Row 0: Engine Selector [= | PS | PY | JS] + Quick Snippets + [+ Sabitle] + [↗ Term]
+        let r0_y = top + 7.0;
+        let r0_h = 23.0;
+        let engines = [
+            ConsoleEngine::Math,
+            ConsoleEngine::PowerShell,
+            ConsoleEngine::Python,
+            ConsoleEngine::Node,
+        ];
+        let seg_w = 112.0;
+        let seg_r = D2D_RECT_F {
+            left: left + pad,
+            top: r0_y,
+            right: left + pad + seg_w,
+            bottom: r0_y + r0_h,
+        };
+        let seg_rr = D2D1_ROUNDED_RECT {
+            rect: seg_r,
+            radiusX: 11.0,
+            radiusY: 11.0,
+        };
+        self.d2d_ctx
+            .FillRoundedRectangle(&seg_rr, &self.btn_bg_brush);
+        self.d2d_ctx
+            .DrawRoundedRectangle(&seg_rr, &self.border_brush, 0.65, None);
+
+        let ew = (seg_w - 4.0) / 4.0;
+        for (i, eng) in engines.into_iter().enumerate() {
+            let er = D2D_RECT_F {
+                left: seg_r.left + 2.0 + i as f32 * ew,
+                top: r0_y + 2.0,
+                right: seg_r.left + 2.0 + (i + 1) as f32 * ew,
+                bottom: r0_y + r0_h - 2.0,
+            };
+            self.console_action_rects
+                .push((er, ConsoleClick::SelectEngine(eng)));
+            let active = self.console.engine == eng;
+            if active {
+                let err = D2D1_ROUNDED_RECT {
+                    rect: er,
+                    radiusX: 9.0,
+                    radiusY: 9.0,
+                };
+                self.d2d_ctx
+                    .FillRoundedRectangle(&err, &self.btn_hover_brush);
+                self.d2d_ctx
+                    .DrawRoundedRectangle(&err, &self.accent_brush, 0.95, None);
+            }
+            self.draw_glyph_colored(
+                eng.short_label(),
+                er,
+                if active {
+                    &self.text_brush
+                } else {
+                    &self.subtext_brush
+                },
+            );
+        }
+
+        // Far-right external terminal button + Pin current command button
+        let ext_r = D2D_RECT_F {
+            left: left + w - pad - 68.0,
+            top: r0_y,
+            right: left + w - pad,
+            bottom: r0_y + r0_h,
+        };
+        let pin_r = D2D_RECT_F {
+            left: ext_r.left - 58.0,
+            top: r0_y,
+            right: ext_r.left - 5.0,
+            bottom: r0_y + r0_h,
+        };
+        self.draw_console_pill(ext_r, "↗ Term", false, ConsoleClick::OpenExternalTerminal);
+        self.draw_console_pill(
+            pin_r,
+            "+ Sabitle",
+            !self.console.input.trim().is_empty(),
+            ConsoleClick::SaveCurrentSnippet,
+        );
+
+        // Quick snippet badges in the middle
+        let mut sx = seg_r.right + 7.0;
+        let max_sx = pin_r.left - 6.0;
+        for (idx, snip) in config.console_snippets.iter().enumerate() {
+            let lbl_chars = snip.label.chars().count().min(12) as f32;
+            let bw = (lbl_chars * 6.4 + 16.0).clamp(44.0, 92.0);
+            if sx + bw > max_sx {
+                break;
+            }
+            let sr = D2D_RECT_F {
+                left: sx,
+                top: r0_y + 0.5,
+                right: sx + bw,
+                bottom: r0_y + r0_h - 0.5,
+            };
+            self.draw_console_pill(
+                sr,
+                &truncate_label(&snip.label, 12),
+                false,
+                ConsoleClick::RunSnippet(idx),
+            );
+            sx += bw + 4.5;
+        }
+
+        // Row 1: Prompt Input Bar + [▶ Çalıştır / ■ Durdur]
+        let r1_y = r0_y + r0_h + 6.0;
+        let r1_h = 27.0;
+        let run_w = 72.0;
+        let run_r = D2D_RECT_F {
+            left: left + w - pad - run_w,
+            top: r1_y,
+            right: left + w - pad,
+            bottom: r1_y + r1_h,
+        };
+        let inp_r = D2D_RECT_F {
+            left: left + pad,
+            top: r1_y,
+            right: run_r.left - 6.0,
+            bottom: r1_y + r1_h,
+        };
+        self.console_action_rects
+            .push((inp_r, ConsoleClick::FocusInput));
+        let inp_rr = D2D1_ROUNDED_RECT {
+            rect: inp_r,
+            radiusX: 11.0,
+            radiusY: 11.0,
+        };
+        self.d2d_ctx.FillRoundedRectangle(
+            &inp_rr,
+            if self.console.focused {
+                &self.btn_hover_brush
+            } else {
+                self.brush_for_btn(inp_r)
+            },
+        );
+        self.d2d_ctx.DrawRoundedRectangle(
+            &inp_rr,
+            if self.console.focused {
+                &self.accent_brush
+            } else {
+                &self.border_brush
+            },
+            if self.console.focused { 1.15 } else { 0.7 },
+            None,
+        );
+
+        let prefix = format!("{}>", self.console.engine.short_label());
+        self.draw_glyph_colored(
+            &prefix,
+            D2D_RECT_F {
+                left: inp_r.left + 4.0,
+                top: r1_y,
+                right: inp_r.left + 34.0,
+                bottom: r1_y + r1_h,
+            },
+            &self.accent_brush,
+        );
+
+        let (inp_txt, inp_brush) = if self.console.input.is_empty() {
+            if self.console.focused {
+                (String::from("|"), &self.text_brush)
+            } else {
+                (
+                    self.console.engine.placeholder().to_string(),
+                    &self.subtext_brush,
+                )
+            }
+        } else if self.console.focused {
+            (format!("{}|", self.console.input), &self.text_brush)
+        } else {
+            (self.console.input.clone(), &self.text_brush)
+        };
+        let iw: Vec<u16> = inp_txt.encode_utf16().collect();
+        self.d2d_ctx.DrawText(
+            &iw,
+            &self.mono_format,
+            &D2D_RECT_F {
+                left: inp_r.left + 36.0,
+                top: r1_y,
+                right: inp_r.right - 8.0,
+                bottom: r1_y + r1_h,
+            },
+            inp_brush,
+            D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            DWRITE_MEASURING_MODE_NATURAL,
+        );
+
+        // Run / Stop Button
+        self.console_action_rects
+            .push((run_r, ConsoleClick::RunOrStop));
+        let run_rr = D2D1_ROUNDED_RECT {
+            rect: run_r,
+            radiusX: 11.0,
+            radiusY: 11.0,
+        };
+        if snap.running {
+            let red = D2D1_COLOR_F {
+                r: 1.0,
+                g: 0.34,
+                b: 0.34,
+                a: 1.0,
+            };
+            self.d2d_ctx
+                .FillRoundedRectangle(&run_rr, self.brush_for_btn(run_r));
+            self.eq_bar_brush.SetColor(&red);
+            self.d2d_ctx
+                .DrawRoundedRectangle(&run_rr, &self.eq_bar_brush, 1.2, None);
+            self.draw_glyph_colored("■ Durdur", run_r, &self.eq_bar_brush);
+        } else {
+            self.d2d_ctx
+                .FillRoundedRectangle(&run_rr, self.brush_for_btn(run_r));
+            self.d2d_ctx
+                .DrawRoundedRectangle(&run_rr, &self.accent_brush, 1.05, None);
+            self.draw_glyph_colored("▶ Çalıştır", run_r, &self.text_brush);
+        }
+
+        // Row 2: Scrollable Monospace Output Card
+        let out_top = r1_y + r1_h + 6.0;
+        let out_bot = top + h - 30.0;
+        let out_r = D2D_RECT_F {
+            left: left + pad,
+            top: out_top,
+            right: left + w - pad,
+            bottom: out_bot,
+        };
+        let out_rr = D2D1_ROUNDED_RECT {
+            rect: out_r,
+            radiusX: 11.0,
+            radiusY: 11.0,
+        };
+        let dark_term = D2D1_COLOR_F {
+            r: 0.02,
+            g: 0.03,
+            b: 0.05,
+            a: 0.62,
+        };
+        self.eq_bar_brush.SetColor(&dark_term);
+        self.d2d_ctx
+            .FillRoundedRectangle(&out_rr, &self.eq_bar_brush);
+        self.d2d_ctx
+            .DrawRoundedRectangle(&out_rr, &self.border_brush, 0.7, None);
+
+        let visible_rows = 5usize;
+        let line_h = ((out_bot - out_top - 8.0) / visible_rows as f32).max(16.0);
+        let total = snap.lines.len();
+        let max_off = total.saturating_sub(visible_rows);
+        if self.console.scroll_offset > max_off {
+            self.console.scroll_offset = max_off;
+        }
+        let start_idx = self.console.scroll_offset;
+        let has_scroll = total > visible_rows;
+
+        for (slot, line) in snap
+            .lines
+            .iter()
+            .skip(start_idx)
+            .take(visible_rows)
+            .enumerate()
+        {
+            let ly = out_top + 4.0 + slot as f32 * line_h;
+            let lr = D2D_RECT_F {
+                left: out_r.left + 10.0,
+                top: ly,
+                right: out_r.right - if has_scroll { 14.0 } else { 8.0 },
+                bottom: ly + line_h,
+            };
+            let lw: Vec<u16> = line.text.encode_utf16().collect();
+            if line.is_err {
+                let err_c = D2D1_COLOR_F {
+                    r: 1.0,
+                    g: 0.44,
+                    b: 0.42,
+                    a: 1.0,
+                };
+                self.eq_bar_brush.SetColor(&err_c);
+                self.d2d_ctx.DrawText(
+                    &lw,
+                    &self.mono_format,
+                    &lr,
+                    &self.eq_bar_brush,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                    DWRITE_MEASURING_MODE_NATURAL,
+                );
+            } else {
+                self.d2d_ctx.DrawText(
+                    &lw,
+                    &self.mono_format,
+                    &lr,
+                    if line.is_meta {
+                        &self.subtext_brush
+                    } else {
+                        &self.text_brush
+                    },
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                    DWRITE_MEASURING_MODE_NATURAL,
+                );
+            }
+        }
+
+        if has_scroll {
+            let track_h = (out_bot - out_top - 12.0).max(16.0);
+            let thumb_h = (track_h * (visible_rows as f32 / total as f32)).max(16.0);
+            let frac = self.console.scroll_offset as f32 / max_off.max(1) as f32;
+            let ty = out_top + 6.0 + (track_h - thumb_h) * frac;
+            let t_rr = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: out_r.right - 7.0,
+                    top: ty,
+                    right: out_r.right - 4.0,
+                    bottom: ty + thumb_h,
+                },
+                radiusX: 1.5,
+                radiusY: 1.5,
+            };
+            self.d2d_ctx
+                .FillRoundedRectangle(&t_rr, &self.accent_brush);
+        }
+
+        // Footer Row: Status + [Kopyala] + [Temizle]
+        let fy = top + h - 25.0;
+        let fh = 20.0;
+        let status_txt = if snap.running {
+            String::from("⏳ Çalıştırılıyor...")
+        } else if let Some(ms) = snap.last_duration_ms {
+            format!("✓ Tamamlandı · {ms} ms  (↑/↓ geçmiş · tekerlek kaydırır)")
+        } else {
+            String::from("Hazır · Enter çalıştırır · ↑/↓ geçmiş")
+        };
+        self.draw_left_text(
+            &status_txt,
+            D2D_RECT_F {
+                left: left + pad + 2.0,
+                top: fy,
+                right: left + w - pad - 144.0,
+                bottom: fy + fh,
+            },
+            &self.subtext_brush,
+        );
+
+        let clr_r = D2D_RECT_F {
+            left: left + w - pad - 62.0,
+            top: fy,
+            right: left + w - pad,
+            bottom: fy + fh,
+        };
+        let copy_r = D2D_RECT_F {
+            left: clr_r.left - 74.0,
+            top: fy,
+            right: clr_r.left - 6.0,
+            bottom: fy + fh,
+        };
+        self.draw_console_pill(copy_r, "Kopyala", false, ConsoleClick::CopyOutput);
+        self.draw_console_pill(clr_r, "Temizle", false, ConsoleClick::ClearOutput);
+    }
+
+    // ========================================================================
+    // Compact Shared UI Helpers for Settings & Console
+    // ========================================================================
+
+    unsafe fn draw_left_text(&self, text: &str, rect: D2D_RECT_F, brush: &ID2D1SolidColorBrush) {
+        let w: Vec<u16> = text.encode_utf16().collect();
+        self.d2d_ctx.DrawText(
+            &w,
+            &self.artist_format,
+            &rect,
+            brush,
+            D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            DWRITE_MEASURING_MODE_NATURAL,
+        );
+    }
+
+    unsafe fn draw_settings_pill(
+        &mut self,
+        rect: D2D_RECT_F,
+        label: &str,
+        active: bool,
+        click: SettingsClick,
+    ) {
+        self.settings_action_rects.push((rect, click));
+        let r = ((rect.bottom - rect.top) * 0.5).min(10.0);
+        let rr = D2D1_ROUNDED_RECT {
+            rect,
+            radiusX: r,
+            radiusY: r,
+        };
+        self.d2d_ctx.FillRoundedRectangle(
+            &rr,
+            if active {
+                &self.btn_hover_brush
+            } else {
+                self.brush_for_btn(rect)
+            },
+        );
+        self.d2d_ctx.DrawRoundedRectangle(
+            &rr,
+            if active {
+                &self.accent_brush
+            } else {
+                &self.border_brush
+            },
+            if active { 1.0 } else { 0.65 },
+            None,
+        );
+        self.draw_glyph_colored(
+            label,
+            rect,
+            if active {
+                &self.text_brush
+            } else {
+                &self.subtext_brush
+            },
+        );
+    }
+
+    unsafe fn draw_console_pill(
+        &mut self,
+        rect: D2D_RECT_F,
+        label: &str,
+        accent: bool,
+        click: ConsoleClick,
+    ) {
+        self.console_action_rects.push((rect, click));
+        let r = ((rect.bottom - rect.top) * 0.5).min(10.0);
+        let rr = D2D1_ROUNDED_RECT {
+            rect,
+            radiusX: r,
+            radiusY: r,
+        };
+        self.d2d_ctx
+            .FillRoundedRectangle(&rr, self.brush_for_btn(rect));
+        self.d2d_ctx.DrawRoundedRectangle(
+            &rr,
+            if accent {
+                &self.accent_brush
+            } else {
+                &self.border_brush
+            },
+            if accent { 0.95 } else { 0.65 },
+            None,
+        );
+        self.draw_glyph_colored(
+            label,
+            rect,
+            if accent {
+                &self.text_brush
+            } else {
+                &self.subtext_brush
+            },
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn draw_settings_toggle_row(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        label: &str,
+        enabled: bool,
+        click: SettingsClick,
+    ) {
+        let r = D2D_RECT_F {
+            left: x,
+            top: y,
+            right: x + w,
+            bottom: y + h,
+        };
+        self.settings_action_rects.push((r, click));
+        let rr = D2D1_ROUNDED_RECT {
+            rect: r,
+            radiusX: 9.0,
+            radiusY: 9.0,
+        };
+        self.d2d_ctx
+            .FillRoundedRectangle(&rr, self.brush_for_btn(r));
+        self.d2d_ctx
+            .DrawRoundedRectangle(&rr, &self.border_brush, 0.6, None);
+        self.draw_left_text(
+            label,
+            D2D_RECT_F {
+                left: x + 10.0,
+                top: y,
+                right: x + w - 42.0,
+                bottom: y + h,
+            },
+            &self.text_brush,
+        );
+        let sw_h = 15.0;
+        let sw_r = D2D_RECT_F {
+            left: x + w - 36.0,
+            top: y + (h - sw_h) * 0.5,
+            right: x + w - 8.0,
+            bottom: y + (h + sw_h) * 0.5,
+        };
+        self.draw_toggle_switch(sw_r, enabled);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn draw_settings_pill_row(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        label: &str,
+        value: &str,
+        accent_val: bool,
+        click: SettingsClick,
+    ) {
+        let r = D2D_RECT_F {
+            left: x,
+            top: y,
+            right: x + w,
+            bottom: y + h,
+        };
+        self.settings_action_rects.push((r, click));
+        let rr = D2D1_ROUNDED_RECT {
+            rect: r,
+            radiusX: 9.0,
+            radiusY: 9.0,
+        };
+        self.d2d_ctx
+            .FillRoundedRectangle(&rr, self.brush_for_btn(r));
+        self.d2d_ctx
+            .DrawRoundedRectangle(&rr, &self.border_brush, 0.6, None);
+        self.draw_left_text(
+            label,
+            D2D_RECT_F {
+                left: x + 10.0,
+                top: y,
+                right: x + w - 114.0,
+                bottom: y + h,
+            },
+            &self.text_brush,
+        );
+        let pill = D2D_RECT_F {
+            left: x + w - 108.0,
+            top: y + 3.0,
+            right: x + w - 7.0,
+            bottom: y + h - 3.0,
+        };
+        let prr = D2D1_ROUNDED_RECT {
+            rect: pill,
+            radiusX: 8.5,
+            radiusY: 8.5,
+        };
+        self.d2d_ctx
+            .FillRoundedRectangle(&prr, &self.btn_bg_brush);
+        self.d2d_ctx.DrawRoundedRectangle(
+            &prr,
+            if accent_val {
+                &self.accent_brush
+            } else {
+                &self.border_brush
+            },
+            if accent_val { 0.9 } else { 0.65 },
+            None,
+        );
+        self.draw_glyph_colored(
+            value,
+            pill,
+            if accent_val {
+                &self.text_brush
+            } else {
+                &self.subtext_brush
+            },
+        );
+    }
+
+    unsafe fn draw_gradient_swatch(
+        &mut self,
+        cx: f32,
+        cy: f32,
+        c1: (u8, u8, u8),
+        c2: (u8, u8, u8),
+        selected: bool,
+        click: SettingsClick,
+    ) {
+        let hit = rect_centered(cx, cy, 9.5);
+        self.settings_action_rects.push((hit, click));
+        let stops = [
+            D2D1_GRADIENT_STOP {
+                position: 0.0,
+                color: D2D1_COLOR_F {
+                    r: c1.0 as f32 / 255.0,
+                    g: c1.1 as f32 / 255.0,
+                    b: c1.2 as f32 / 255.0,
+                    a: 1.0,
+                },
+            },
+            D2D1_GRADIENT_STOP {
+                position: 1.0,
+                color: D2D1_COLOR_F {
+                    r: c2.0 as f32 / 255.0,
+                    g: c2.1 as f32 / 255.0,
+                    b: c2.2 as f32 / 255.0,
+                    a: 1.0,
+                },
+            },
+        ];
+        if let Ok(sc) = ID2D1RenderTarget::CreateGradientStopCollection(
+            &self.d2d_ctx,
+            &stops,
+            D2D1_GAMMA_2_2,
+            D2D1_EXTEND_MODE_CLAMP,
+        ) {
+            let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                startPoint: D2D_POINT_2F {
+                    x: cx - 7.5,
+                    y: cy - 7.5,
+                },
+                endPoint: D2D_POINT_2F {
+                    x: cx + 7.5,
+                    y: cy + 7.5,
+                },
+            };
+            if let Ok(br) = self.d2d_ctx.CreateLinearGradientBrush(&props, None, &sc) {
+                self.d2d_ctx.FillEllipse(
+                    &D2D1_ELLIPSE {
+                        point: D2D_POINT_2F { x: cx, y: cy },
+                        radiusX: 7.5,
+                        radiusY: 7.5,
+                    },
+                    &br,
+                );
+            }
+        }
+        if selected {
+            self.d2d_ctx.DrawEllipse(
+                &D2D1_ELLIPSE {
+                    point: D2D_POINT_2F { x: cx, y: cy },
+                    radiusX: 9.6,
+                    radiusY: 9.6,
+                },
+                &self.text_brush,
+                1.4,
+                None,
+            );
+        }
+    }
+}

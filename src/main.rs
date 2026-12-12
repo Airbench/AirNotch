@@ -1,0 +1,3004 @@
+#![windows_subsystem = "windows"]
+
+mod audio_viz;
+mod clipboard;
+mod config;
+mod console;
+mod drop_actions;
+mod eq;
+mod eyes;
+mod fullscreen;
+mod hud;
+mod icons;
+mod logger;
+mod media;
+mod renderer;
+mod shelf;
+mod sysmon;
+mod tray;
+mod volume;
+mod weather;
+
+use clipboard::ClipboardHistory;
+use config::{
+    format_hex_rgb, parse_hex_rgb, set_autostart, AppConfig, ConsoleSnippet, CustomGradient,
+    NUM_TABS,
+};
+use console::WM_APP_CONSOLE_UPDATE;
+use fullscreen::is_fullscreen_active;
+use hud::{SystemHud, WM_APP_HUD_UPDATE};
+use media::{MediaAction, MediaCommand, MediaController, WM_APP_MEDIA_UPDATE};
+use renderer::{
+    ClipClick, ConsoleClick, IslandMode, IslandRenderer, IslandTab, NotifClick, PowerAction,
+    SettingsClick, SystemClick, CANVAS_LOGICAL_H, CANVAS_LOGICAL_W,
+};
+use shelf::{
+    FileShelf, WM_APP_SHELF_DRAG_ENTER, WM_APP_SHELF_DRAG_LEAVE, WM_APP_SHELF_UPDATED,
+    WM_APP_VAULT_UPDATED,
+};
+use sysmon::WM_APP_SYSMON_UPDATE;
+use weather::WM_APP_WEATHER_UPDATE;
+use windows::Win32::System::SystemInformation::GetLocalTime;
+use std::cell::RefCell;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
+use tray::{
+    TrayIcon, CMD_CLEAR_LOG, CMD_EXIT, CMD_OPEN_LIVE_LOG, CMD_OPEN_LOG_DIR, CMD_TOGGLE_AUTOSTART,
+    CMD_TOGGLE_FULLSCREEN_HIDE, WM_APP_TRAY,
+};
+use windows::core::w;
+use windows::Win32::Foundation::{
+    GetLastError, BOOL, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+};
+use windows::Win32::Graphics::Gdi::{
+    CreateRectRgn, EnumDisplayMonitors, GetMonitorInfoW, SetWindowRgn, HDC, HMONITOR, MONITORINFO,
+};
+use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
+use windows::Win32::System::LibraryLoader::{
+    GetModuleHandleW, SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32,
+};
+use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+use windows::Win32::UI::HiDpi::{
+    GetDpiForMonitor, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    MDT_EFFECTIVE_DPI,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    RegisterHotKey, ReleaseCapture, SetCapture, TrackMouseEvent, UnregisterHotKey, MOD_ALT,
+    MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, TME_LEAVE, TRACKMOUSEEVENT, VK_LEFT, VK_RIGHT, VK_SPACE,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetMessageW, KillTimer,
+    LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassExW, SetTimer, SetWindowPos,
+    ShowWindow, TranslateMessage, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MOVESIZEEND,
+    HTCLIENT, HTTRANSPARENT, HWND_TOPMOST, IDC_ARROW, MSG, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WINEVENT_OUTOFCONTEXT, WM_APP, WM_COMMAND,
+    WM_DESTROY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_NCHITTEST,
+    WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+};
+
+const TIMER_ANIMATION: usize = 1;
+const TIMER_FULLSCREEN: usize = 2;
+const TIMER_HOVER_DELAY: usize = 3;
+const WM_APP_FOREGROUND_CHANGED: u32 = WM_APP + 3;
+const WM_MOUSELEAVE: u32 = 0x02A3;
+const WM_MOUSEWHEEL: u32 = 0x020A;
+const WM_CLIPBOARDUPDATE: u32 = 0x031D;
+const WM_HOTKEY: u32 = 0x0312;
+const WM_KEYDOWN: u32 = 0x0100;
+const HOTKEY_TOGGLE: i32 = 1;
+const HOTKEY_PREV_TAB: i32 = 2;
+const HOTKEY_NEXT_TAB: i32 = 3;
+const HOTKEY_MIC_MUTE: i32 = 4;
+
+struct AppState {
+    hwnd: HWND,
+    mon_rect: RECT,
+    win_origin: (i32, i32),
+    config: AppConfig,
+    renderer: IslandRenderer,
+    media: MediaController,
+    shelf: FileShelf,
+    hud: SystemHud,
+    clipboard: ClipboardHistory,
+    tray: TrayIcon,
+    active_tab: IslandTab,
+    prev_tab: IslandTab,
+    hovered: bool,
+    hover_delay_pending: bool,
+    pinned_expanded: bool,
+    hidden_by_fullscreen: bool,
+    fullscreen_peeking: bool,
+    hud_peeking: bool,
+    animating: bool,
+    timer_interval_ms: u32,
+    tracking_leave: bool,
+    dragging_seek: Option<usize>,
+    dragging_volume: Option<usize>,
+    dragging_app_vol: Option<u32>,
+    dragging_master_vol: bool,
+    dragging_hud_vol: bool,
+    dragging_eq_band: Option<usize>,
+    dragging_visual_slider: Option<usize>,
+    dragging_tab_slot: Option<(usize, i32, bool)>,
+    shelf_drag_candidate: Option<(Option<usize>, i32, i32)>,
+    last_clock_minute: u16,
+    last_rgn_rect: RECT,
+    last_track_key: Option<String>,
+    track_toast_until: Option<Instant>,
+    nav_hotkeys_registered: bool,
+    last_mem_trim: Instant,
+}
+
+static TASKBAR_CREATED_MSG: AtomicU32 = AtomicU32::new(0);
+
+thread_local! {
+    static APP_STATE: RefCell<Option<AppState>> = const { RefCell::new(None) };
+    static MAIN_HWND: RefCell<isize> = const { RefCell::new(0) };
+}
+
+fn main() -> windows::core::Result<()> {
+    logger::init();
+    let t0 = Instant::now();
+    unsafe {
+        let _ = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+
+        let _mutex = CreateMutexW(None, true, w!("Local\\AirNotch.SingleInstance"))?;
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            logger::info("startup", "Zaten çalışan bir örnek bulundu, çıkılıyor.");
+            return Ok(());
+        }
+
+        let _ = OleInitialize(None);
+
+        let hinst = GetModuleHandleW(None)?;
+        let hcursor = LoadCursorW(None, IDC_ARROW)?;
+
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(wnd_proc),
+            hInstance: hinst.into(),
+            hCursor: hcursor,
+            lpszClassName: w!("AirNotchWindow"),
+            ..Default::default()
+        };
+        RegisterClassExW(&wc);
+
+        let config = AppConfig::load();
+        let (mon_rect, dpi_scale) = target_monitor_info(config.monitor_index);
+        let win_w = (CANVAS_LOGICAL_W * dpi_scale).round() as i32;
+        let win_h = (CANVAS_LOGICAL_H * dpi_scale).round() as i32;
+        let win_x = mon_rect.left + ((mon_rect.right - mon_rect.left) - win_w) / 2;
+        let win_y = mon_rect.top;
+
+        let hwnd = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP | WS_EX_NOACTIVATE,
+            w!("AirNotchWindow"),
+            w!("AirNotch"),
+            WS_POPUP,
+            win_x,
+            win_y,
+            win_w,
+            win_h,
+            None,
+            None,
+            hinst,
+            None,
+        )?;
+
+        MAIN_HWND.with(|h| *h.borrow_mut() = hwnd.0 as isize);
+
+        let t_rend = Instant::now();
+        let mut renderer = match IslandRenderer::new(hwnd, dpi_scale) {
+            Ok(r) => {
+                logger::info(
+                    "startup",
+                    format!(
+                        "Renderer hazır ({} ms, dpi={:.2}, monitor={}x{})",
+                        t_rend.elapsed().as_millis(),
+                        dpi_scale,
+                        mon_rect.right - mon_rect.left,
+                        mon_rect.bottom - mon_rect.top
+                    ),
+                );
+                r
+            }
+            Err(e) => {
+                logger::error("startup", format!("Renderer başlatılamadı: {:?}", e));
+                return Err(e);
+            }
+        };
+        renderer.monitors_cache = all_monitor_rects();
+        renderer.sync_geometry_config(&config);
+        let media = MediaController::start(hwnd);
+        let shelf = FileShelf::register(hwnd);
+        let hud = SystemHud::start(hwnd);
+        hud.sync_config_flags(config.dnd_mode, config.hud_lock_keys);
+        apply_streamer_mode(hwnd, config.streamer_mode);
+        let clipboard = ClipboardHistory::start(hwnd);
+        let tray = TrayIcon::new(hwnd);
+        TASKBAR_CREATED_MSG.store(tray.taskbar_created_msg, Ordering::Relaxed);
+
+        let initial_hotkey = config.hotkey_mode.clone();
+        let saved_tab = id_to_tab(config.last_tab);
+        let initial_tab = if is_tab_enabled(&config, saved_tab) {
+            saved_tab
+        } else {
+            first_enabled_tab(&config)
+        };
+        shelf.set_vault_drop_mode(initial_tab == IslandTab::Vault);
+        APP_STATE.with(|cell| {
+            *cell.borrow_mut() = Some(AppState {
+                hwnd,
+                mon_rect,
+                win_origin: (win_x, win_y),
+                config,
+                renderer,
+                media,
+                shelf,
+                hud,
+                clipboard,
+                tray,
+                active_tab: initial_tab,
+                prev_tab: initial_tab,
+                hovered: false,
+                hover_delay_pending: false,
+                pinned_expanded: false,
+                hidden_by_fullscreen: false,
+                fullscreen_peeking: false,
+                hud_peeking: false,
+                animating: true,
+                timer_interval_ms: 7,
+                tracking_leave: false,
+                dragging_seek: None,
+                dragging_volume: None,
+                dragging_app_vol: None,
+                dragging_master_vol: false,
+                dragging_hud_vol: false,
+                dragging_eq_band: None,
+                dragging_visual_slider: None,
+                dragging_tab_slot: None,
+                shelf_drag_candidate: None,
+                last_clock_minute: GetLocalTime().wMinute,
+                last_rgn_rect: RECT::default(),
+                last_track_key: None,
+                track_toast_until: None,
+                nav_hotkeys_registered: false,
+                last_mem_trim: Instant::now() - Duration::from_secs(30),
+            });
+        });
+
+        register_toggle_hotkey(hwnd, &initial_hotkey);
+        let _ = RegisterHotKey(
+            hwnd,
+            HOTKEY_MIC_MUTE,
+            MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT,
+            'M' as u32,
+        );
+
+        // Clip window hit-region immediately to the visible notch so windows underneath (e.g. WhatsApp) are 100% clickable/draggable
+        APP_STATE.with(|cell| {
+            if let Ok(mut guard) = cell.try_borrow_mut() {
+                if let Some(s) = guard.as_mut() {
+                    let r = s.renderer.pill_physical_rect();
+                    sync_window_region(hwnd, &mut s.last_rgn_rect, r);
+                }
+            }
+        });
+
+        let hook_fg = SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_FOREGROUND,
+            None,
+            Some(win_event_proc),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT,
+        );
+        let hook_move = SetWinEventHook(
+            EVENT_SYSTEM_MOVESIZEEND,
+            EVENT_SYSTEM_MOVESIZEEND,
+            None,
+            Some(win_event_proc),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT,
+        );
+
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        SetTimer(hwnd, TIMER_ANIMATION, 7, None);
+        SetTimer(hwnd, TIMER_FULLSCREEN, 100, None);
+        logger::info(
+            "startup",
+            format!("Pencere gösterildi ve mesaj döngüsü başlıyor (toplam {} ms).", t0.elapsed().as_millis()),
+        );
+
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+
+        if !hook_fg.is_invalid() {
+            let _ = UnhookWinEvent(hook_fg);
+        }
+        if !hook_move.is_invalid() {
+            let _ = UnhookWinEvent(hook_move);
+        }
+        OleUninitialize();
+    }
+
+    Ok(())
+}
+
+unsafe extern "system" fn win_event_proc(
+    _hook: HWINEVENTHOOK,
+    _event: u32,
+    _hwnd: HWND,
+    _id_object: i32,
+    _id_child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    MAIN_HWND.with(|h| {
+        let raw = *h.borrow();
+        if raw != 0 {
+            let _ = PostMessageW(
+                HWND(raw as *mut _),
+                WM_APP_FOREGROUND_CHANGED,
+                WPARAM(0),
+                LPARAM(0),
+            );
+        }
+    });
+}
+
+unsafe extern "system" fn wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let taskbar_msg = TASKBAR_CREATED_MSG.load(Ordering::Relaxed);
+    if taskbar_msg != 0 && msg == taskbar_msg {
+        APP_STATE.with(|cell| {
+            if let Ok(guard) = cell.try_borrow() {
+                if let Some(s) = guard.as_ref() {
+                    s.tray.add();
+                }
+            }
+        });
+        return LRESULT(0);
+    }
+
+    match msg {
+        WM_NCHITTEST => {
+            let x = (lparam.0 & 0xffff) as i16 as i32;
+            let y = ((lparam.0 >> 16) & 0xffff) as i16 as i32;
+            let mut pt = POINT { x, y };
+            let _ = windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut pt);
+
+            let inside = APP_STATE.with(|cell| {
+                cell.try_borrow()
+                    .ok()
+                    .and_then(|guard| {
+                        guard.as_ref().map(|s| {
+                            if s.renderer.eyedropper_active {
+                                return true;
+                            }
+                            if s.config.gaming_mode
+                                && !s.pinned_expanded
+                                && is_fullscreen_active(hwnd)
+                            {
+                                return false;
+                            }
+                            let r = s.renderer.pill_physical_rect();
+                            pt.x >= r.left && pt.x <= r.right && pt.y >= r.top && pt.y <= r.bottom
+                        })
+                    })
+                    .unwrap_or(false)
+            });
+
+            return LRESULT(if inside {
+                HTCLIENT as isize
+            } else {
+                HTTRANSPARENT as isize
+            });
+        }
+        WM_MOUSEMOVE => {
+            let x = (lparam.0 & 0xffff) as i16 as i32;
+            let y = ((lparam.0 >> 16) & 0xffff) as i16 as i32;
+            let mut drag_out_paths: Option<Vec<std::path::PathBuf>> = None;
+            APP_STATE.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(s) = guard.as_mut() {
+                        s.renderer.set_cursor(Some((x, y)));
+                        if let Some((target, dx, dy)) = s.shelf_drag_candidate {
+                            if (x - dx).abs() > 5 || (y - dy).abs() > 5 {
+                                s.shelf_drag_candidate = None;
+                                let paths = s.shelf.paths_for_index(target);
+                                if !paths.is_empty() {
+                                    drag_out_paths = Some(paths);
+                                }
+                                return;
+                            }
+                        }
+                        if let Some(idx) = s.dragging_seek {
+                            let ratio = s.renderer.seek_ratio_for_session(idx, x);
+                            let snap = s.media.snapshot();
+                            if let Some(sess) = snap.sessions.get(idx) {
+                                if sess.end_ticks > 0 {
+                                    let target = ((sess.end_ticks as f64) * (ratio as f64)) as i64;
+                                    s.renderer.scrub_override = Some((idx, target));
+                                    let mode = compute_mode(s, &snap);
+                                    s.renderer.set_target_mode(
+                                        mode,
+                                        snap.sessions.len(),
+                                        s.active_tab,
+                                        snap.any_playing(),
+                                    );
+                                    let _ = s.renderer.render(
+                                        &snap,
+                                        &s.media,
+                                        &s.shelf,
+                                        &s.hud,
+                                        &mut s.clipboard,
+                                        &s.config,
+                                        mode,
+                                        s.active_tab,
+                                    );
+                                }
+                            }
+                            return;
+                        }
+                        if let Some((cur_slot, start_x, moved)) = s.dragging_tab_slot {
+                            let has_moved = moved || (x - start_x).abs() > 6;
+                            if has_moved {
+                                let target_slot = s.renderer.tab_slot_for_x(x);
+                                if target_slot != cur_slot
+                                    && target_slot < NUM_TABS
+                                    && cur_slot < NUM_TABS
+                                {
+                                    s.config.tab_order.swap(cur_slot, target_slot);
+                                    s.dragging_tab_slot = Some((target_slot, x, true));
+                                    let snap = s.media.snapshot();
+                                    let mode = compute_mode(s, &snap);
+                                    let _ = s.renderer.render(
+                                        &snap,
+                                        &s.media,
+                                        &s.shelf,
+                                        &s.hud,
+                                        &mut s.clipboard,
+                                        &s.config,
+                                        mode,
+                                        s.active_tab,
+                                    );
+                                } else {
+                                    s.dragging_tab_slot = Some((cur_slot, start_x, true));
+                                }
+                            }
+                            return;
+                        }
+                        if let Some(idx) = s.dragging_visual_slider {
+                            let pct = s.renderer.visual_slider_pct_for_x(idx, x);
+                            apply_visual_slider(&mut s.config, &mut s.renderer, idx, pct);
+                            let snap = s.media.snapshot();
+                            let mode = compute_mode(s, &snap);
+                            let _ = s.renderer.render(
+                                &snap,
+                                &s.media,
+                                &s.shelf,
+                                &s.hud,
+                                &mut s.clipboard,
+                                &s.config,
+                                mode,
+                                s.active_tab,
+                            );
+                            return;
+                        }
+                        if s.dragging_hud_vol {
+                            let pct = s.renderer.hud_volume_pct_for_x(x);
+                            s.hud.set_master_volume(pct);
+                            let snap = s.media.snapshot();
+                            let mode = compute_mode(s, &snap);
+                            let _ = s.renderer.render(
+                                &snap,
+                                &s.media,
+                                &s.shelf,
+                                &s.hud,
+                                &mut s.clipboard,
+                                &s.config,
+                                mode,
+                                s.active_tab,
+                            );
+                            return;
+                        }
+                        if let Some(band) = s.dragging_eq_band {
+                            let db = s.renderer.eq_db_for_band_y(band, y);
+                            s.renderer.eq.set_band_db(band, db);
+                            let snap = s.media.snapshot();
+                            let mode = compute_mode(s, &snap);
+                            let _ = s.renderer.render(
+                                &snap,
+                                &s.media,
+                                &s.shelf,
+                                &s.hud,
+                                &mut s.clipboard,
+                                &s.config,
+                                mode,
+                                s.active_tab,
+                            );
+                            return;
+                        }
+                        if let Some(pid) = s.dragging_app_vol {
+                            let ratio = s.renderer.app_mixer_ratio_for_x(pid, x);
+                            let pct = (ratio * 100.0).round() as u8;
+                            s.hud.set_app_volume(pid, pct);
+                            let snap = s.media.snapshot();
+                            let mode = compute_mode(s, &snap);
+                            let _ = s.renderer.render(
+                                &snap,
+                                &s.media,
+                                &s.shelf,
+                                &s.hud,
+                                &mut s.clipboard,
+                                &s.config,
+                                mode,
+                                s.active_tab,
+                            );
+                            return;
+                        }
+                        if s.dragging_master_vol {
+                            let ratio = s.renderer.master_volume_ratio_for_x(x);
+                            let pct = (ratio * 100.0).round() as u8;
+                            s.hud.set_master_volume(pct);
+                            let snap = s.media.snapshot();
+                            let mode = compute_mode(s, &snap);
+                            let _ = s.renderer.render(
+                                &snap,
+                                &s.media,
+                                &s.shelf,
+                                &s.hud,
+                                &mut s.clipboard,
+                                &s.config,
+                                mode,
+                                s.active_tab,
+                            );
+                            return;
+                        }
+                        if let Some(idx) = s.dragging_volume {
+                            let ratio = s.renderer.volume_ratio_for_session(idx, x);
+                            let pct = (ratio * 100.0).round() as u8;
+                            s.media.send(MediaCommand {
+                                session_index: idx,
+                                action: MediaAction::SetVolume(pct),
+                            });
+                            let updated = s.media.snapshot();
+                            let mode = compute_mode(s, &updated);
+                            s.renderer.set_target_mode(
+                                mode,
+                                updated.sessions.len(),
+                                s.active_tab,
+                                updated.any_playing(),
+                            );
+                            let _ = s.renderer.render(
+                                &updated,
+                                &s.media,
+                                &s.shelf,
+                                &s.hud,
+                                &mut s.clipboard,
+                                &s.config,
+                                mode,
+                                s.active_tab,
+                            );
+                            return;
+                        }
+                        if !s.tracking_leave {
+                            let mut tme = TRACKMOUSEEVENT {
+                                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                                dwFlags: TME_LEAVE,
+                                hwndTrack: hwnd,
+                                dwHoverTime: 0,
+                            };
+                            let _ = TrackMouseEvent(&mut tme);
+                            s.tracking_leave = true;
+                        }
+                        if !s.hovered && !s.pinned_expanded {
+                            if s.config.open_trigger == 0 {
+                                if s.config.hover_delay_ms == 0 {
+                                    s.hovered = true;
+                                    wake_animation(s);
+                                } else if !s.hover_delay_pending {
+                                    s.hover_delay_pending = true;
+                                    SetTimer(
+                                        hwnd,
+                                        TIMER_HOVER_DELAY,
+                                        s.config.hover_delay_ms as u32,
+                                        None,
+                                    );
+                                }
+                            }
+                        } else if !s.animating {
+                            let snap = s.media.snapshot();
+                            let mode = compute_mode(s, &snap);
+                            let _ = s.renderer.render(
+                                &snap,
+                                &s.media,
+                                &s.shelf,
+                                &s.hud,
+                                &mut s.clipboard,
+                                &s.config,
+                                mode,
+                                s.active_tab,
+                            );
+                        }
+                    }
+                }
+            });
+            // Run OLE DoDragDrop strictly OUTSIDE APP_STATE borrow!
+            if let Some(paths) = drag_out_paths {
+                shelf::start_drag_out(&paths);
+            }
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL => {
+            let sx = (lparam.0 & 0xffff) as i16 as i32;
+            let sy = ((lparam.0 >> 16) & 0xffff) as i16 as i32;
+            let mut pt = POINT { x: sx, y: sy };
+            let _ = windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut pt);
+            let delta = ((wparam.0 >> 16) & 0xffff) as i16;
+            APP_STATE.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(s) = guard.as_mut() {
+                        if s.renderer.is_collapsed() {
+                            match s.config.compact_scroll_action {
+                                0 => {
+                                    let (cur, _) = s.hud.master_volume();
+                                    let step = if delta > 0 { 4 } else { -4 };
+                                    let next = (cur as i32 + step).clamp(0, 100) as u8;
+                                    s.hud.set_master_volume(next);
+                                    wake_animation(s);
+                                }
+                                1 => {
+                                    let snap = s.media.snapshot();
+                                    if snap.has_session() {
+                                        let idx = snap
+                                            .sessions
+                                            .iter()
+                                            .position(|sess| sess.is_playing)
+                                            .unwrap_or(0);
+                                        s.media.send(MediaCommand {
+                                            session_index: idx,
+                                            action: if delta > 0 {
+                                                MediaAction::PrevOrSeek
+                                            } else {
+                                                MediaAction::NextOrSeek
+                                            },
+                                        });
+                                        wake_animation(s);
+                                    }
+                                }
+                                _ => {}
+                            }
+                            return;
+                        }
+                        if s.renderer.hit_test_top_bar(pt.x, pt.y) {
+                            let step = if delta > 0 { -1 } else { 1 };
+                            cycle_enabled_tab(s, step);
+                            wake_animation(s);
+                            return;
+                        }
+                        if s.active_tab == IslandTab::Console {
+                            s.renderer.console.scroll(delta as i32, 5);
+                            let snap = s.media.snapshot();
+                            let mode = compute_mode(s, &snap);
+                            let _ = s.renderer.render(
+                                &snap,
+                                &s.media,
+                                &s.shelf,
+                                &s.hud,
+                                &mut s.clipboard,
+                                &s.config,
+                                mode,
+                                s.active_tab,
+                            );
+                            return;
+                        }
+                        if s.active_tab == IslandTab::Settings {
+                            s.renderer.scroll_settings(delta as i32);
+                            let snap = s.media.snapshot();
+                            let mode = compute_mode(s, &snap);
+                            let _ = s.renderer.render(
+                                &snap,
+                                &s.media,
+                                &s.shelf,
+                                &s.hud,
+                                &mut s.clipboard,
+                                &s.config,
+                                mode,
+                                s.active_tab,
+                            );
+                            return;
+                        }
+                        if s.active_tab == IslandTab::Clipboard {
+                            s.clipboard.scroll(delta as i32);
+                            let snap = s.media.snapshot();
+                            let mode = compute_mode(s, &snap);
+                            let _ = s.renderer.render(
+                                &snap,
+                                &s.media,
+                                &s.shelf,
+                                &s.hud,
+                                &mut s.clipboard,
+                                &s.config,
+                                mode,
+                                s.active_tab,
+                            );
+                        } else if s.active_tab == IslandTab::Notifications {
+                            let all = s.hud.notifications();
+                            let q = s.renderer.notif_search_query.trim().to_lowercase();
+                            let total = if q.is_empty() {
+                                all.len()
+                            } else {
+                                all.iter()
+                                    .filter(|n| {
+                                        n.title.to_lowercase().contains(&q)
+                                            || n.body.to_lowercase().contains(&q)
+                                            || n.app.to_lowercase().contains(&q)
+                                    })
+                                    .count()
+                            };
+                            s.renderer.scroll_notifications(delta as i32, total);
+                            let snap = s.media.snapshot();
+                            let mode = compute_mode(s, &snap);
+                            let _ = s.renderer.render(
+                                &snap,
+                                &s.media,
+                                &s.shelf,
+                                &s.hud,
+                                &mut s.clipboard,
+                                &s.config,
+                                mode,
+                                s.active_tab,
+                            );
+                        } else if s.active_tab == IslandTab::Media {
+                            if let Some(idx) = s.renderer.hit_test_pane(pt.x, pt.y) {
+                                let snap = s.media.snapshot();
+                                if let Some(sess) = snap.sessions.get(idx) {
+                                    let cur = sess.volume.unwrap_or(100) as i32;
+                                    let step = if delta > 0 { 5 } else { -5 };
+                                    let next = (cur + step).clamp(0, 100) as u8;
+                                    s.media.send(MediaCommand {
+                                        session_index: idx,
+                                        action: MediaAction::SetVolume(next),
+                                    });
+                                    let updated = s.media.snapshot();
+                                    let mode = compute_mode(s, &updated);
+                                    s.renderer.set_target_mode(
+                                        mode,
+                                        updated.sessions.len(),
+                                        s.active_tab,
+                                        updated.any_playing(),
+                                    );
+                                    let _ = s.renderer.render(
+                                        &updated,
+                                        &s.media,
+                                        &s.shelf,
+                                        &s.hud,
+                                        &mut s.clipboard,
+                                        &s.config,
+                                        mode,
+                                        s.active_tab,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_MOUSELEAVE => {
+            APP_STATE.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(s) = guard.as_mut() {
+                        s.tracking_leave = false;
+                        if s.hover_delay_pending {
+                            s.hover_delay_pending = false;
+                            let _ = KillTimer(hwnd, TIMER_HOVER_DELAY);
+                        }
+                        s.shelf_drag_candidate = None;
+                        s.renderer.set_cursor(None);
+                        s.renderer.set_cursor_down(false);
+                        if s.dragging_seek.is_none()
+                            && s.dragging_volume.is_none()
+                            && !s.dragging_master_vol
+                            && !s.dragging_hud_vol
+                            && s.dragging_eq_band.is_none()
+                            && s.dragging_visual_slider.is_none()
+                            && s.dragging_tab_slot.is_none()
+                            && !s.renderer.eyedropper_active
+                            && !s.shelf.is_drag_over()
+                        {
+                            s.hovered = false;
+                            wake_animation(s);
+                        }
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN => {
+            let x = (lparam.0 & 0xffff) as i16 as i32;
+            let y = ((lparam.0 >> 16) & 0xffff) as i16 as i32;
+            let mut captured = false;
+            APP_STATE.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(s) = guard.as_mut() {
+                        s.renderer.set_cursor_down(true);
+                        if s.renderer.eyedropper_active {
+                            s.renderer.eyedropper_active = false;
+                            let _ = ReleaseCapture();
+                            if let Some(rgb) = sample_screen_pixel_rgb() {
+                                s.renderer.set_builder_rgb(rgb);
+                                let hex = format_hex_rgb(rgb);
+                                s.clipboard.set_plain_text(&hex);
+                                s.renderer.settings_feedback = Some((
+                                    format!("Renk Seçildi ve Kopyalandı: {hex}"),
+                                    Instant::now() + Duration::from_millis(2600),
+                                ));
+                                wake_animation(s);
+                            }
+                            return;
+                        }
+                        if s.renderer.is_collapsed() {
+                            if let Some(pct) = s.renderer.hit_test_hud_volume(x, y) {
+                                s.dragging_hud_vol = true;
+                                captured = true;
+                                s.hud.set_master_volume(pct);
+                                wake_animation(s);
+                                return;
+                            }
+                            if s.config.open_trigger == 1 {
+                                s.hovered = true;
+                                s.pinned_expanded = true;
+                                wake_animation(s);
+                                return;
+                            }
+                        }
+                        if let Some((slot, _tab)) = s.renderer.hit_test_tab_slot(x, y) {
+                            s.dragging_tab_slot = Some((slot, x, false));
+                            captured = true;
+                            return;
+                        }
+                        if s.active_tab == IslandTab::Settings {
+                            if let Some((idx, pct)) = s.renderer.hit_test_visual_slider(x, y) {
+                                s.dragging_visual_slider = Some(idx);
+                                captured = true;
+                                apply_visual_slider(&mut s.config, &mut s.renderer, idx, pct);
+                                let snap = s.media.snapshot();
+                                let mode = compute_mode(s, &snap);
+                                let _ = s.renderer.render(
+                                    &snap,
+                                    &s.media,
+                                    &s.shelf,
+                                    &s.hud,
+                                    &mut s.clipboard,
+                                    &s.config,
+                                    mode,
+                                    s.active_tab,
+                                );
+                                return;
+                            }
+                            return;
+                        }
+                        if s.active_tab == IslandTab::Shelf {
+                            if let Some(target) = s.renderer.hit_test_shelf_drag_target(x, y) {
+                                s.shelf_drag_candidate = Some((target, x, y));
+                            }
+                            return;
+                        }
+                        if s.active_tab == IslandTab::Audio {
+                            if let Some((band, db)) = s.renderer.hit_test_eq_band(x, y) {
+                                s.dragging_eq_band = Some(band);
+                                captured = true;
+                                s.renderer.eq.set_band_db(band, db);
+                                let snap = s.media.snapshot();
+                                let mode = compute_mode(s, &snap);
+                                let _ = s.renderer.render(
+                                    &snap,
+                                    &s.media,
+                                    &s.shelf,
+                                    &s.hud,
+                                    &mut s.clipboard,
+                                    &s.config,
+                                    mode,
+                                    s.active_tab,
+                                );
+                                return;
+                            }
+                            if let Some(ratio) = s.renderer.hit_test_master_volume(x, y) {
+                                s.dragging_master_vol = true;
+                                captured = true;
+                                let pct = (ratio * 100.0).round() as u8;
+                                s.hud.set_master_volume(pct);
+                                let snap = s.media.snapshot();
+                                let mode = compute_mode(s, &snap);
+                                let _ = s.renderer.render(
+                                    &snap,
+                                    &s.media,
+                                    &s.shelf,
+                                    &s.hud,
+                                    &mut s.clipboard,
+                                    &s.config,
+                                    mode,
+                                    s.active_tab,
+                                );
+                                return;
+                            }
+                        }
+                        if s.active_tab == IslandTab::Audio {
+                            if let Some((pid, ratio)) = s.renderer.hit_test_app_mixer_slider(x, y) {
+                                s.dragging_app_vol = Some(pid);
+                                captured = true;
+                                let pct = (ratio * 100.0).round() as u8;
+                                s.hud.set_app_volume(pid, pct);
+                                let snap = s.media.snapshot();
+                                let mode = compute_mode(s, &snap);
+                                let _ = s.renderer.render(
+                                    &snap,
+                                    &s.media,
+                                    &s.shelf,
+                                    &s.hud,
+                                    &mut s.clipboard,
+                                    &s.config,
+                                    mode,
+                                    s.active_tab,
+                                );
+                                return;
+                            }
+                        }
+                        if s.active_tab == IslandTab::Media {
+                            if let Some((idx, ratio)) = s.renderer.hit_test_seek(x, y) {
+                                s.dragging_seek = Some(idx);
+                                captured = true;
+                                let snap = s.media.snapshot();
+                                if let Some(sess) = snap.sessions.get(idx) {
+                                    if sess.end_ticks > 0 {
+                                        let target = ((sess.end_ticks as f64) * (ratio as f64)) as i64;
+                                        s.renderer.scrub_override = Some((idx, target));
+                                        let mode = compute_mode(s, &snap);
+                                        s.renderer.set_target_mode(
+                                            mode,
+                                            snap.sessions.len(),
+                                            s.active_tab,
+                                            snap.any_playing(),
+                                        );
+                                        let _ = s.renderer.render(
+                                            &snap,
+                                            &s.media,
+                                            &s.shelf,
+                                            &s.hud,
+                                            &mut s.clipboard,
+                                            &s.config,
+                                            mode,
+                                            s.active_tab,
+                                        );
+                                    }
+                                }
+                                return;
+                            }
+                        }
+                        if let Some((idx, ratio)) = s.renderer.hit_test_volume(x, y) {
+                            s.dragging_volume = Some(idx);
+                            captured = true;
+                            let pct = (ratio * 100.0).round() as u8;
+                            s.media.send(MediaCommand {
+                                session_index: idx,
+                                action: MediaAction::SetVolume(pct),
+                            });
+                            let updated = s.media.snapshot();
+                            let mode = compute_mode(s, &updated);
+                            s.renderer.set_target_mode(
+                                mode,
+                                updated.sessions.len(),
+                                s.active_tab,
+                                updated.any_playing(),
+                            );
+                            let _ = s.renderer.render(
+                                &updated,
+                                &s.media,
+                                &s.shelf,
+                                &s.hud,
+                                &mut s.clipboard,
+                                &s.config,
+                                mode,
+                                s.active_tab,
+                            );
+                        }
+                    }
+                }
+            });
+            if captured {
+                let _ = SetCapture(hwnd);
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            let x = (lparam.0 & 0xffff) as i16 as i32;
+            let y = ((lparam.0 >> 16) & 0xffff) as i16 as i32;
+            let mut should_exit = false;
+            let mut was_dragging = false;
+            let mut move_window_to: Option<(i32, i32)> = None;
+            APP_STATE.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(s) = guard.as_mut() {
+                        s.renderer.set_cursor_down(false);
+                        s.shelf_drag_candidate = None;
+                        if let Some((_slot, _sx, moved)) = s.dragging_tab_slot.take() {
+                            was_dragging = true;
+                            if moved {
+                                s.config.save();
+                            } else if let Some(new_tab) = s.renderer.hit_test_tab(x, y) {
+                                set_active_tab(s, new_tab);
+                            }
+                        } else if let Some(idx) = s.dragging_seek.take() {
+                            was_dragging = true;
+                            s.renderer.scrub_override = None;
+                            let ratio = s.renderer.seek_ratio_for_session(idx, x);
+                            let snap = s.media.snapshot();
+                            if let Some(sess) = snap.sessions.get(idx) {
+                                if sess.end_ticks > 0 {
+                                    let target = ((sess.end_ticks as f64) * (ratio as f64)) as i64;
+                                    s.media.send(MediaCommand {
+                                        session_index: idx,
+                                        action: MediaAction::SeekTo(target),
+                                    });
+                                }
+                            }
+                        } else if let Some(idx) = s.dragging_visual_slider.take() {
+                            was_dragging = true;
+                            let pct = s.renderer.visual_slider_pct_for_x(idx, x);
+                            apply_visual_slider(&mut s.config, &mut s.renderer, idx, pct);
+                            s.config.save();
+                        } else if s.dragging_hud_vol {
+                            s.dragging_hud_vol = false;
+                            was_dragging = true;
+                            let pct = s.renderer.hud_volume_pct_for_x(x);
+                            s.hud.set_master_volume(pct);
+                        } else if let Some(band) = s.dragging_eq_band.take() {
+                            was_dragging = true;
+                            let db = s.renderer.eq_db_for_band_y(band, y);
+                            s.renderer.eq.set_band_db(band, db);
+                        } else if let Some(pid) = s.dragging_app_vol.take() {
+                            was_dragging = true;
+                            let ratio = s.renderer.app_mixer_ratio_for_x(pid, x);
+                            let pct = (ratio * 100.0).round() as u8;
+                            s.hud.set_app_volume(pid, pct);
+                        } else if s.dragging_master_vol {
+                            s.dragging_master_vol = false;
+                            was_dragging = true;
+                            let ratio = s.renderer.master_volume_ratio_for_x(x);
+                            let pct = (ratio * 100.0).round() as u8;
+                            s.hud.set_master_volume(pct);
+                        } else if let Some(idx) = s.dragging_volume.take() {
+                            was_dragging = true;
+                            let ratio = s.renderer.volume_ratio_for_session(idx, x);
+                            let pct = (ratio * 100.0).round() as u8;
+                            s.media.send(MediaCommand {
+                                session_index: idx,
+                                action: MediaAction::SetVolume(pct),
+                            });
+                        } else if let Some(letter) = s.renderer.hit_test_usb_eject(x, y) {
+                            s.hud.eject_usb_drive(letter);
+                        } else if let Some(app_name) = s.renderer.hit_test_notif_open(x, y) {
+                            open_notification_app(&app_name);
+                        } else if let Some((clip_id, save_desktop)) =
+                            s.renderer.hit_test_screenshot_action(x, y)
+                        {
+                            if save_desktop {
+                                let desktop = resolve_desktop_dir();
+                                if let Some(saved) = s.clipboard.save_image_file(clip_id, &desktop) {
+                                    let fname = saved
+                                        .file_name()
+                                        .and_then(|n| n.to_str())
+                                        .unwrap_or("EkranGoruntusu.png")
+                                        .to_string();
+                                    s.hud.push_toast(
+                                        String::from("Masaüstüne Kaydedildi ✓"),
+                                        fname,
+                                    );
+                                }
+                            } else {
+                                let tmp = std::env::temp_dir();
+                                if let Some(saved) = s.clipboard.save_image_file(clip_id, &tmp) {
+                                    let fname = saved
+                                        .file_name()
+                                        .and_then(|n| n.to_str())
+                                        .unwrap_or("EkranGoruntusu.png")
+                                        .to_string();
+                                    s.shelf.add_file_path(saved);
+                                    set_active_tab(s, IslandTab::Shelf);
+                                    s.hud.push_toast(
+                                        String::from("Dosya Rafına Eklendi ✓"),
+                                        fname,
+                                    );
+                                }
+                            }
+                        } else if s.renderer.hit_test_exit(x, y) {
+                            should_exit = true;
+                            return;
+                        } else if s.renderer.hit_test_settings_btn(x, y) {
+                            if s.active_tab == IslandTab::Settings {
+                                s.active_tab = s.prev_tab;
+                                s.renderer.builder_hex_focused = false;
+                                s.renderer.color_builder_open = false;
+                            } else {
+                                s.prev_tab = s.active_tab;
+                                s.active_tab = IslandTab::Settings;
+                                s.renderer.monitors_cache = all_monitor_rects();
+                            }
+                        } else if let Some(new_tab) = s.renderer.hit_test_tab(x, y) {
+                            set_active_tab(s, new_tab);
+                        } else if s.active_tab == IslandTab::Settings {
+                            if let Some(click) = s.renderer.hit_test_settings_click(x, y) {
+                                s.renderer.builder_hex_focused = false;
+                                match click {
+                                    SettingsClick::SubTab(sub) => {
+                                        s.renderer.settings_subtab = sub;
+                                        s.renderer.settings_scroll_offset = 0.0;
+                                        s.renderer.color_builder_open = false;
+                                        if sub == renderer::SettingsSubTab::Display {
+                                            s.renderer.monitors_cache = all_monitor_rects();
+                                        }
+                                    }
+                                    SettingsClick::ApplyVisualPreset(preset) => {
+                                        s.config.apply_visual_preset(preset);
+                                    }
+                                    SettingsClick::SetAccentMode(mode) => {
+                                        s.config.accent_mode = mode.to_string();
+                                        s.config.save();
+                                    }
+                                    SettingsClick::SelectSavedColor(idx) => {
+                                        if let Some(&rgb) = s.config.saved_colors.get(idx) {
+                                            s.config.custom_accent = rgb;
+                                            s.config.accent_mode = String::from("custom");
+                                            s.config.save();
+                                        }
+                                    }
+                                    SettingsClick::SetGradientMode(mode) => {
+                                        s.config.gradient_mode = mode;
+                                        s.config.save();
+                                    }
+                                    SettingsClick::CycleGradientTarget => {
+                                        s.config.gradient_target = (s.config.gradient_target + 1) % 4;
+                                        s.config.save();
+                                    }
+                                    SettingsClick::ToggleGradientAnimated => {
+                                        s.config.gradient_animated = !s.config.gradient_animated;
+                                        s.config.save();
+                                    }
+                                    SettingsClick::ToggleAudioReactiveBorder => {
+                                        s.config.audio_reactive_border = !s.config.audio_reactive_border;
+                                        s.config.save();
+                                    }
+                                    SettingsClick::ToggleFastAnimation => {
+                                        s.config.fast_animation = !s.config.fast_animation;
+                                        s.config.save();
+                                    }
+                                    SettingsClick::ResetVisuals => {
+                                        s.config.reset_visuals();
+                                    }
+                                    SettingsClick::ToggleColorBuilder => {
+                                        s.renderer.color_builder_open = !s.renderer.color_builder_open;
+                                        if s.renderer.color_builder_open {
+                                            s.renderer.builder_rgb1 = s.config.custom_accent;
+                                            s.renderer.builder_hex_input =
+                                                format_hex_rgb(s.renderer.builder_rgb1);
+                                        }
+                                    }
+                                    SettingsClick::BuilderSlot(slot) => {
+                                        s.renderer.builder_slot = slot.min(1);
+                                        let rgb = if s.renderer.builder_slot == 0 {
+                                            s.renderer.builder_rgb1
+                                        } else {
+                                            s.renderer.builder_rgb2
+                                        };
+                                        s.renderer.builder_hex_input = format_hex_rgb(rgb);
+                                    }
+                                    SettingsClick::FocusBuilderHex => {
+                                        s.renderer.builder_hex_focused = true;
+                                        s.pinned_expanded = true;
+                                        let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
+                                        let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(hwnd);
+                                    }
+                                    SettingsClick::StartEyedropper => {
+                                        s.renderer.eyedropper_active = true;
+                                        s.pinned_expanded = true;
+                                        let _ = SetCapture(hwnd);
+                                    }
+                                    SettingsClick::SaveBuilderAsColor => {
+                                        let rgb = if s.renderer.builder_slot == 0 {
+                                            s.renderer.builder_rgb1
+                                        } else {
+                                            s.renderer.builder_rgb2
+                                        };
+                                        s.config.add_saved_color(rgb);
+                                        s.renderer.color_builder_open = false;
+                                    }
+                                    SettingsClick::SaveBuilderAsGradient => {
+                                        let g = CustomGradient {
+                                            r1: s.renderer.builder_rgb1.0,
+                                            g1: s.renderer.builder_rgb1.1,
+                                            b1: s.renderer.builder_rgb1.2,
+                                            r2: s.renderer.builder_rgb2.0,
+                                            g2: s.renderer.builder_rgb2.1,
+                                            b2: s.renderer.builder_rgb2.2,
+                                        };
+                                        s.config.add_saved_gradient(g);
+                                        s.renderer.color_builder_open = false;
+                                    }
+                                    SettingsClick::SelectMonitor(mi) => {
+                                        s.config.monitor_index = mi;
+                                        s.config.save();
+                                        let (mr, dpi) = target_monitor_info(mi);
+                                        let win_w = (CANVAS_LOGICAL_W * dpi).round() as i32;
+                                        let win_x = mr.left + ((mr.right - mr.left) - win_w) / 2;
+                                        s.mon_rect = mr;
+                                        s.win_origin = (win_x, mr.top);
+                                        move_window_to = Some((win_x, mr.top));
+                                    }
+                                    SettingsClick::ToggleFollowMouseMonitor => {
+                                        s.config.follow_mouse_monitor = !s.config.follow_mouse_monitor;
+                                        s.config.save();
+                                    }
+                                    SettingsClick::SetNotchStyle(st) => {
+                                        s.config.notch_style = st.min(1);
+                                        s.config.save();
+                                        s.renderer.sync_geometry_config(&s.config);
+                                    }
+                                    SettingsClick::SetScalePct(pct) => {
+                                        s.config.scale_pct = pct;
+                                        s.config.save();
+                                        s.renderer.sync_geometry_config(&s.config);
+                                    }
+                                    SettingsClick::ResetXOffset => {
+                                        s.config.x_offset = 0;
+                                        s.config.save();
+                                        s.renderer.sync_geometry_config(&s.config);
+                                    }
+                                    SettingsClick::MoveTabLeft(slot) => {
+                                        if slot > 0 && slot < NUM_TABS {
+                                            s.config.tab_order.swap(slot, slot - 1);
+                                            s.config.save();
+                                        }
+                                    }
+                                    SettingsClick::MoveTabRight(slot) => {
+                                        if slot + 1 < NUM_TABS {
+                                            s.config.tab_order.swap(slot, slot + 1);
+                                            s.config.save();
+                                        }
+                                    }
+                                    SettingsClick::ToggleTabEnabled(tab_id) => {
+                                        let idx = tab_id as usize;
+                                        if idx < NUM_TABS {
+                                            let enabled_count =
+                                                s.config.tab_enabled.iter().filter(|&&b| b).count();
+                                            if !s.config.tab_enabled[idx] || enabled_count > 1 {
+                                                s.config.tab_enabled[idx] = !s.config.tab_enabled[idx];
+                                                if !is_tab_enabled(&s.config, s.prev_tab) {
+                                                    s.prev_tab = first_enabled_tab(&s.config);
+                                                    if let Some(id) = tab_to_id(s.prev_tab) {
+                                                        s.config.last_tab = id as u8;
+                                                    }
+                                                }
+                                                s.config.save();
+                                            }
+                                        }
+                                    }
+                                    SettingsClick::ResetTabOrder => {
+                                        s.config.tab_order = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+                                        s.config.tab_enabled = [true; NUM_TABS];
+                                        s.config.save();
+                                    }
+                                    SettingsClick::ToggleFullscreenHide => {
+                                        s.config.auto_hide_fullscreen = !s.config.auto_hide_fullscreen;
+                                        s.config.save();
+                                    }
+                                    SettingsClick::ToggleHud => {
+                                        s.config.hud_enabled = !s.config.hud_enabled;
+                                        s.config.save();
+                                    }
+                                    SettingsClick::ToggleHudGlow => {
+                                        s.config.hud_glow = !s.config.hud_glow;
+                                        s.config.save();
+                                    }
+                                    SettingsClick::ToggleHudLockKeys => {
+                                        s.config.hud_lock_keys = !s.config.hud_lock_keys;
+                                        s.hud.sync_config_flags(
+                                            s.config.dnd_mode,
+                                            s.config.hud_lock_keys,
+                                        );
+                                        s.config.save();
+                                    }
+                                    SettingsClick::TogglePrivacyDots => {
+                                        s.config.privacy_dots = !s.config.privacy_dots;
+                                        s.config.save();
+                                    }
+                                    SettingsClick::ToggleStreamerMode => {
+                                        s.config.streamer_mode = !s.config.streamer_mode;
+                                        apply_streamer_mode(hwnd, s.config.streamer_mode);
+                                        s.config.save();
+                                    }
+                                    SettingsClick::ToggleGamingMode => {
+                                        s.config.gaming_mode = !s.config.gaming_mode;
+                                        s.config.save();
+                                    }
+                                    SettingsClick::ToggleDndMode => {
+                                        s.config.dnd_mode = !s.config.dnd_mode;
+                                        s.hud.sync_config_flags(
+                                            s.config.dnd_mode,
+                                            s.config.hud_lock_keys,
+                                        );
+                                        s.config.save();
+                                    }
+                                    SettingsClick::ToggleAutostart => {
+                                        s.config.start_with_windows = !s.config.start_with_windows;
+                                        set_autostart(s.config.start_with_windows);
+                                        s.config.save();
+                                    }
+                                    SettingsClick::ToggleOpenTrigger => {
+                                        s.config.open_trigger = if s.config.open_trigger == 0 { 1 } else { 0 };
+                                        s.config.save();
+                                    }
+                                    SettingsClick::CycleHoverDelay => {
+                                        s.config.cycle_hover_delay();
+                                    }
+                                    SettingsClick::CycleCompactScroll => {
+                                        s.config.cycle_compact_scroll();
+                                    }
+                                    SettingsClick::CycleMusicPlayer => {
+                                        s.config.cycle_music_player();
+                                    }
+                                    SettingsClick::ToggleSneakPeek => {
+                                        s.config.sneak_peek = !s.config.sneak_peek;
+                                        s.config.save();
+                                    }
+                                    SettingsClick::ToggleVinylArt => {
+                                        s.config.vinyl_art = !s.config.vinyl_art;
+                                        s.config.save();
+                                    }
+                                    SettingsClick::CycleIdleEyes => {
+                                        s.config.cycle_idle_eyes_secs();
+                                    }
+                                    SettingsClick::SetEyeStyle(style) => {
+                                        s.config.eye_style = style.to_string();
+                                        s.config.save();
+                                    }
+                                    SettingsClick::ToggleEyeFollowMouse => {
+                                        s.config.eye_follow_mouse = !s.config.eye_follow_mouse;
+                                        s.config.save();
+                                    }
+                                    SettingsClick::ToggleEyeNotifReact => {
+                                        s.config.eye_notif_react = !s.config.eye_notif_react;
+                                        s.config.save();
+                                    }
+                                    SettingsClick::CycleHotkey => {
+                                        s.config.cycle_hotkey_mode();
+                                        register_toggle_hotkey(hwnd, &s.config.hotkey_mode);
+                                    }
+                                    SettingsClick::ExportBackup => {
+                                        let msg = if s.config.export_backup_to_desktop().is_some() {
+                                            "Masaüstüne yedeklendi ✓"
+                                        } else {
+                                            "Yedekleme başarısız"
+                                        };
+                                        s.renderer.settings_feedback = Some((
+                                            msg.to_string(),
+                                            Instant::now() + Duration::from_millis(2600),
+                                        ));
+                                    }
+                                    SettingsClick::ImportBackup => {
+                                        let ok = s.config.import_backup_from_desktop();
+                                        if ok {
+                                            s.hud.sync_config_flags(
+                                                s.config.dnd_mode,
+                                                s.config.hud_lock_keys,
+                                            );
+                                            apply_streamer_mode(hwnd, s.config.streamer_mode);
+                                            s.renderer.sync_geometry_config(&s.config);
+                                        }
+                                        s.renderer.settings_feedback = Some((
+                                            if ok {
+                                                "Yedek yüklendi ✓".to_string()
+                                            } else {
+                                                "Masaüstünde yedek bulunamadı".to_string()
+                                            },
+                                            Instant::now() + Duration::from_millis(2600),
+                                        ));
+                                    }
+                                    SettingsClick::OpenLiveLog => logger::open_live_log_window(),
+                                    SettingsClick::OpenLogDir => logger::open_log_folder(),
+                                    SettingsClick::ResetAll => {
+                                        s.config.reset_all();
+                                        s.hud.sync_config_flags(
+                                            s.config.dnd_mode,
+                                            s.config.hud_lock_keys,
+                                        );
+                                        apply_streamer_mode(hwnd, s.config.streamer_mode);
+                                        s.renderer.sync_geometry_config(&s.config);
+                                        s.renderer.settings_feedback = Some((
+                                            "Tüm ayarlar varsayılana sıfırlandı ✓".to_string(),
+                                            Instant::now() + Duration::from_millis(2600),
+                                        ));
+                                    }
+                                }
+                            }
+                        } else if s.active_tab == IslandTab::Console {
+                            if let Some(click) = s.renderer.hit_test_console_click(x, y) {
+                                match click {
+                                    ConsoleClick::SelectEngine(eng) => {
+                                        s.renderer.console.engine = eng;
+                                    }
+                                    ConsoleClick::RunSnippet(idx) => {
+                                        if let Some(sn) = s.config.console_snippets.get(idx).cloned() {
+                                            s.renderer.console.run_snippet(&sn.engine, &sn.code);
+                                        }
+                                    }
+                                    ConsoleClick::SaveCurrentSnippet => {
+                                        let code = s.renderer.console.input.trim().to_string();
+                                        if !code.is_empty() {
+                                            let lbl: String = code.chars().take(12).collect();
+                                            if s.config.console_snippets.len() >= 8 {
+                                                s.config.console_snippets.remove(0);
+                                            }
+                                            s.config.console_snippets.push(ConsoleSnippet {
+                                                label: lbl,
+                                                engine: s.renderer.console.engine.as_key().to_string(),
+                                                code,
+                                            });
+                                            s.config.save();
+                                            s.hud.push_toast(
+                                                String::from("Komut Sabitlendi ✓"),
+                                                String::from("Üst satırdan tek tıkla çalıştırabilirsin"),
+                                            );
+                                        }
+                                    }
+                                    ConsoleClick::FocusInput => {
+                                        s.renderer.console.focused = true;
+                                        s.pinned_expanded = true;
+                                        let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
+                                        let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(hwnd);
+                                    }
+                                    ConsoleClick::RunOrStop => {
+                                        if s.renderer.console.is_running() {
+                                            s.renderer.console.stop_running();
+                                        } else {
+                                            s.renderer.console.execute_current();
+                                        }
+                                    }
+                                    ConsoleClick::CopyOutput => {
+                                        let out = s.renderer.console.full_output_text();
+                                        if !out.is_empty() && s.clipboard.set_plain_text(&out) {
+                                            s.hud.push_toast(
+                                                String::from("Konsol Çıktısı Kopyalandı ✓"),
+                                                String::from("Panoya aktarıldı"),
+                                            );
+                                        }
+                                    }
+                                    ConsoleClick::ClearOutput => {
+                                        s.renderer.console.clear_output();
+                                    }
+                                    ConsoleClick::OpenExternalTerminal => {
+                                        s.renderer.console.open_in_external_terminal();
+                                    }
+                                }
+                            } else {
+                                s.renderer.console.focused = false;
+                            }
+                        } else if s.active_tab == IslandTab::Audio {
+                            if let Some(dev_id) = s.renderer.hit_test_output_picker(x, y) {
+                                s.hud.select_output_device(dev_id);
+                                s.renderer.output_picker_open = false;
+                            } else if s.renderer.hit_test_master_mute(x, y) {
+                                s.hud.toggle_master_mute();
+                            } else if s.renderer.hit_test_mic_mute(x, y) {
+                                s.hud.toggle_mic_mute();
+                            } else if s.renderer.hit_test_output_device(x, y) {
+                                let (devs, _) = s.hud.output_devices();
+                                if devs.len() >= 2 {
+                                    s.renderer.output_picker_open = !s.renderer.output_picker_open;
+                                }
+                            } else if let Some(pid) = s.renderer.hit_test_app_mixer_mute(x, y) {
+                                s.hud.toggle_app_mute(pid);
+                            } else if let Some(pct) = s.renderer.hit_test_vol_preset(x, y) {
+                                if pct == 0 {
+                                    s.hud.toggle_master_mute();
+                                } else {
+                                    s.hud.set_master_volume(pct);
+                                }
+                            } else if let Some(preset) = s.renderer.hit_test_eq_preset(x, y) {
+                                s.renderer.eq.apply_preset(preset);
+                            } else if let Some((band, db)) = s.renderer.hit_test_eq_band(x, y) {
+                                s.renderer.eq.set_band_db(band, db);
+                            }
+                        } else if s.active_tab == IslandTab::Clipboard {
+                            if let Some(act) = s.renderer.hit_test_clip_action(x, y) {
+                                match act {
+                                    ClipClick::Copy(idx) => {
+                                        s.clipboard.copy_back(idx);
+                                    }
+                                    ClipClick::Pin(idx) => {
+                                        s.clipboard.toggle_pin(idx);
+                                    }
+                                    ClipClick::Delete(idx) => {
+                                        s.clipboard.remove(idx);
+                                    }
+                                    ClipClick::Clear => {
+                                        s.clipboard.clear_unpinned();
+                                    }
+                                }
+                            }
+                        } else if s.active_tab == IslandTab::Clock {
+                            // No-op click inside Clock page (keeps expanded)
+                        } else if s.active_tab == IslandTab::Shelf {
+                            if let Some(kind) = s.renderer.hit_test_shelf_drop_action(x, y) {
+                                let paths = s.shelf.paths_for_index(None);
+                                match kind {
+                                    drop_actions::DropActionKind::ToJpg => {
+                                        let outs = drop_actions::convert_images(&paths, true);
+                                        if let Some(first) = outs.first() {
+                                            let fname = first
+                                                .file_name()
+                                                .and_then(|n| n.to_str())
+                                                .unwrap_or("gorsel.jpg")
+                                                .to_string();
+                                            for p in outs {
+                                                s.shelf.add_file_path(p);
+                                            }
+                                            s.hud.push_toast(
+                                                String::from("JPG'ye Dönüştürüldü ✓"),
+                                                fname,
+                                            );
+                                        }
+                                    }
+                                    drop_actions::DropActionKind::ToPng => {
+                                        let outs = drop_actions::convert_images(&paths, false);
+                                        if let Some(first) = outs.first() {
+                                            let fname = first
+                                                .file_name()
+                                                .and_then(|n| n.to_str())
+                                                .unwrap_or("gorsel.png")
+                                                .to_string();
+                                            for p in outs {
+                                                s.shelf.add_file_path(p);
+                                            }
+                                            s.hud.push_toast(
+                                                String::from("PNG'ye Dönüştürüldü ✓"),
+                                                fname,
+                                            );
+                                        }
+                                    }
+                                    drop_actions::DropActionKind::ImagesToPdf => {
+                                        if let Some(pdf) = drop_actions::images_to_pdf(&paths) {
+                                            let fname = pdf
+                                                .file_name()
+                                                .and_then(|n| n.to_str())
+                                                .unwrap_or("Belge.pdf")
+                                                .to_string();
+                                            s.shelf.add_file_path(pdf);
+                                            s.hud.push_toast(
+                                                String::from("PDF Oluşturuldu ✓"),
+                                                fname,
+                                            );
+                                        }
+                                    }
+                                    drop_actions::DropActionKind::MakeZip => {
+                                        if let Some(zip) = drop_actions::make_zip_archive(&paths) {
+                                            let fname = zip
+                                                .file_name()
+                                                .and_then(|n| n.to_str())
+                                                .unwrap_or("Arsiv.zip")
+                                                .to_string();
+                                            s.shelf.add_file_path(zip);
+                                            s.hud.push_toast(
+                                                String::from("ZIP Oluşturuldu ✓"),
+                                                fname,
+                                            );
+                                        }
+                                    }
+                                    drop_actions::DropActionKind::CopyBase64 => {
+                                        if let Some(first) = paths.first() {
+                                            if drop_actions::copy_file_base64(first) {
+                                                let fname = first
+                                                    .file_name()
+                                                    .and_then(|n| n.to_str())
+                                                    .unwrap_or("Dosya")
+                                                    .to_string();
+                                                s.hud.push_toast(
+                                                    String::from("Base64 Kopyalandı ✓"),
+                                                    fname,
+                                                );
+                                            }
+                                        }
+                                    }
+                                    drop_actions::DropActionKind::CopyPath => {
+                                        if drop_actions::copy_paths_to_clipboard(&paths) {
+                                            s.hud.push_toast(
+                                                String::from("Dosya Yolu Kopyalandı ✓"),
+                                                format!("{} öğe panoda", paths.len()),
+                                            );
+                                        }
+                                    }
+                                }
+                            } else if let Some(idx) = s.renderer.hit_test_shelf_remove(x, y) {
+                                s.shelf.remove_item(idx);
+                            } else if s.renderer.hit_test_shelf_clear(x, y) {
+                                s.shelf.clear();
+                            }
+                        } else if s.active_tab == IslandTab::Notifications {
+                            if let Some(click) = s.renderer.hit_test_notif_page(x, y) {
+                                match click {
+                                    NotifClick::FocusSearch => {
+                                        s.renderer.notif_search_focused = true;
+                                        s.pinned_expanded = true;
+                                        let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
+                                        let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(hwnd);
+                                    }
+                                    NotifClick::ClearSearch => {
+                                        s.renderer.notif_search_query.clear();
+                                        s.renderer.notif_scroll_offset = 0;
+                                    }
+                                    NotifClick::ClearAll => {
+                                        s.hud.clear_notifications();
+                                        s.renderer.notif_scroll_offset = 0;
+                                    }
+                                    NotifClick::Delete(id) => {
+                                        s.hud.remove_notification(id);
+                                    }
+                                    NotifClick::OpenApp(app) => {
+                                        s.renderer.notif_search_focused = false;
+                                        open_notification_app(&app);
+                                    }
+                                }
+                            } else {
+                                s.renderer.notif_search_focused = false;
+                            }
+                        } else if s.active_tab == IslandTab::Power {
+                            if let Some(action) = s.renderer.hit_test_power_action(x, y) {
+                                if let Some(confirmed) = s.renderer.handle_power_click(action) {
+                                    execute_power_action(confirmed, s);
+                                }
+                            }
+                        } else if s.active_tab == IslandTab::Vault {
+                            if let Some(idx) = s.renderer.hit_test_vault_remove(x, y) {
+                                s.shelf.remove_vault_item(idx);
+                            } else if s.renderer.hit_test_vault_clear(x, y) {
+                                s.shelf.clear_vault();
+                            } else if let Some(idx) = s.renderer.hit_test_vault_launch(x, y) {
+                                s.shelf.launch_vault_item(idx);
+                            }
+                        } else if s.active_tab == IslandTab::System {
+                            if let Some(click) = s.renderer.hit_test_system_click(x, y) {
+                                use windows::Win32::UI::Shell::ShellExecuteW;
+                                use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+                                match click {
+                                    SystemClick::OpenPowerSettings => {
+                                        ShellExecuteW(None, w!("open"), w!("control.exe"), w!("powercfg.cpl"), None, SW_SHOWNORMAL);
+                                    }
+                                    SystemClick::OpenBatterySettings => {
+                                        ShellExecuteW(None, w!("open"), w!("ms-settings:powersleep"), None, None, SW_SHOWNORMAL);
+                                    }
+                                    SystemClick::OpenGraphicsSettings => {
+                                        ShellExecuteW(None, w!("open"), w!("ms-settings:display-advancedgraphics"), None, None, SW_SHOWNORMAL);
+                                    }
+                                    SystemClick::OpenNetworkSettings => {
+                                        ShellExecuteW(None, w!("open"), w!("ms-settings:network"), None, None, SW_SHOWNORMAL);
+                                    }
+                                    SystemClick::OpenResourceMonitor => {
+                                        ShellExecuteW(None, w!("open"), w!("resmon.exe"), None, None, SW_SHOWNORMAL);
+                                    }
+                                    SystemClick::OpenThisPc => {
+                                        ShellExecuteW(None, w!("open"), w!("shell:MyComputerFolder"), None, None, SW_SHOWNORMAL);
+                                    }
+                                    SystemClick::OpenDeviceManager => {
+                                        ShellExecuteW(None, w!("open"), w!("devmgmt.msc"), None, None, SW_SHOWNORMAL);
+                                    }
+                                    SystemClick::OpenTaskManager => {
+                                        ShellExecuteW(None, w!("open"), w!("taskmgr.exe"), None, None, SW_SHOWNORMAL);
+                                    }
+                                    SystemClick::OpenOemHub => {
+                                        s.renderer.launch_oem_hub();
+                                    }
+                                    SystemClick::CleanTemp => {
+                                        s.renderer.clean_temp_async();
+                                    }
+                                    SystemClick::LockScreen => {
+                                        sysmon::lock_workstation();
+                                    }
+                                    SystemClick::SetPowerMode(mode) => {
+                                        s.renderer.set_power_mode(mode);
+                                    }
+                                    SystemClick::ToggleWifi => {
+                                        s.hud.toggle_wifi();
+                                    }
+                                    SystemClick::ToggleBluetooth => {
+                                        s.hud.toggle_bluetooth();
+                                    }
+                                    SystemClick::ToggleAirplane => {
+                                        s.hud.toggle_airplane();
+                                    }
+                                }
+                            }
+                        } else if s.renderer.hit_test_launch_spotify(x, y) {
+                            s.config.launch_preferred_player();
+                        } else if s.renderer.hit_test_swap(x, y) {
+                            s.media.swap_sessions();
+                        } else if let Some(idx) = s.renderer.hit_test_dismiss(x, y) {
+                            s.media.dismiss_session(idx);
+                        } else if let Some(cmd) = s.renderer.hit_test_button(x, y) {
+                            s.media.send(cmd);
+                        } else {
+                            s.pinned_expanded = !s.pinned_expanded;
+                            sync_tab_nav_hotkeys(hwnd, s.pinned_expanded, &mut s.nav_hotkeys_registered);
+                        }
+                        if was_dragging {
+                            let r = s.renderer.pill_physical_rect();
+                            s.hovered = x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+                        }
+                        let media_state = s.media.snapshot();
+                        let mode = compute_mode(s, &media_state);
+                        s.renderer.set_target_mode(
+                            mode,
+                            media_state.sessions.len(),
+                            s.active_tab,
+                            media_state.any_playing(),
+                        );
+                        let _ = s.renderer.render(
+                            &media_state,
+                            &s.media,
+                            &s.shelf,
+                            &s.hud,
+                            &mut s.clipboard,
+                            &s.config,
+                            mode,
+                            s.active_tab,
+                        );
+                        wake_animation(s);
+                    }
+                }
+            });
+            if was_dragging {
+                let _ = ReleaseCapture();
+            }
+            if let Some((nx, ny)) = move_window_to {
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    nx,
+                    ny,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+            if should_exit {
+                TrayIcon::request_exit(hwnd);
+            }
+            LRESULT(0)
+        }
+        WM_TIMER => {
+            if wparam.0 == TIMER_ANIMATION {
+                APP_STATE.with(|cell| {
+                    if let Ok(mut guard) = cell.try_borrow_mut() {
+                        if let Some(s) = guard.as_mut() {
+                            let expanded = s.hovered || s.pinned_expanded;
+                            let sysmon_open = expanded && s.active_tab == IslandTab::System;
+                            let audio_open = expanded && s.active_tab == IslandTab::Audio;
+                            s.renderer.set_sysmon_active(sysmon_open);
+                            s.hud.set_panel_hints(audio_open, sysmon_open);
+                            let media_state = s.media.snapshot();
+                            let mode = compute_mode(s, &media_state);
+                            s.renderer.set_target_mode(
+                                mode,
+                                media_state.sessions.len(),
+                                s.active_tab,
+                                media_state.any_playing(),
+                            );
+                            let (springs_moving, playing_eq) = s.renderer.render(
+                                &media_state,
+                                &s.media,
+                                &s.shelf,
+                                &s.hud,
+                                &mut s.clipboard,
+                                &s.config,
+                                mode,
+                                s.active_tab,
+                            );
+                            let r = s.renderer.pill_physical_rect();
+                            sync_window_region(hwnd, &mut s.last_rgn_rect, r);
+                            if springs_moving {
+                                if s.timer_interval_ms != 12 {
+                                    s.timer_interval_ms = 12;
+                                    SetTimer(hwnd, TIMER_ANIMATION, 12, None);
+                                }
+                            } else if playing_eq {
+                                // 60 FPS for music/HUD/greeting, 30 FPS for calm idle eyes
+                                let target_ms = if media_state.any_playing()
+                                    || mode == IslandMode::Hud
+                                    || mode == IslandMode::TrackToast
+                                {
+                                    16
+                                } else {
+                                    33
+                                };
+                                if s.timer_interval_ms != target_ms {
+                                    s.timer_interval_ms = target_ms;
+                                    SetTimer(hwnd, TIMER_ANIMATION, target_ms, None);
+                                }
+                            } else {
+                                s.animating = false;
+                                s.timer_interval_ms = 0;
+                                let _ = KillTimer(hwnd, TIMER_ANIMATION);
+                                // Trim GPU scratch buffers & cold startup/idle pages when entering sleep
+                                if s.last_mem_trim.elapsed() >= Duration::from_secs(20) {
+                                    s.last_mem_trim = Instant::now();
+                                    s.renderer.trim_gpu_memory();
+                                    trim_process_working_set();
+                                }
+                            }
+                        }
+                    }
+                });
+            } else if wparam.0 == TIMER_HOVER_DELAY {
+                let _ = KillTimer(hwnd, TIMER_HOVER_DELAY);
+                APP_STATE.with(|cell| {
+                    if let Ok(mut guard) = cell.try_borrow_mut() {
+                        if let Some(s) = guard.as_mut() {
+                            if s.hover_delay_pending {
+                                s.hover_delay_pending = false;
+                                if s.tracking_leave {
+                                    s.hovered = true;
+                                    wake_animation(s);
+                                }
+                            }
+                        }
+                    }
+                });
+            } else if wparam.0 == TIMER_FULLSCREEN {
+                let cur_min = GetLocalTime().wMinute;
+                let mut follow_move: Option<(i32, i32)> = None;
+                APP_STATE.with(|cell| {
+                    if let Ok(mut guard) = cell.try_borrow_mut() {
+                        if let Some(s) = guard.as_mut() {
+                            if s.last_clock_minute != cur_min {
+                                s.last_clock_minute = cur_min;
+                                wake_animation(s);
+                            }
+                            if s.config.follow_mouse_monitor && !s.hovered && !s.pinned_expanded {
+                                if let Some(mi) = monitor_index_at_cursor() {
+                                    if mi != s.config.monitor_index {
+                                        s.config.monitor_index = mi;
+                                        let (mr, dpi) = target_monitor_info(mi);
+                                        let win_w = (CANVAS_LOGICAL_W * dpi).round() as i32;
+                                        let win_x = mr.left + ((mr.right - mr.left) - win_w) / 2;
+                                        s.mon_rect = mr;
+                                        s.win_origin = (win_x, mr.top);
+                                        follow_move = Some((win_x, mr.top));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                });
+                if let Some((nx, ny)) = follow_move {
+                    let _ = SetWindowPos(
+                        hwnd,
+                        HWND_TOPMOST,
+                        nx,
+                        ny,
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                }
+                update_fullscreen_visibility(hwnd);
+            }
+            LRESULT(0)
+        }
+        WM_KEYDOWN => {
+            let vk = wparam.0 as u32;
+            APP_STATE.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(s) = guard.as_mut() {
+                        // Cancel Eyedropper with ESC
+                        if vk == 0x1B && s.renderer.eyedropper_active {
+                            s.renderer.eyedropper_active = false;
+                            let _ = ReleaseCapture();
+                            wake_animation(s);
+                            return;
+                        }
+                        let ctrl = (windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x11)
+                            & (0x8000u16 as i16))
+                            != 0;
+                        if s.active_tab == IslandTab::Console && s.renderer.console.focused {
+                            match vk {
+                                0x0D => {
+                                    // Enter -> Execute
+                                    s.renderer.console.execute_current();
+                                    wake_animation(s);
+                                }
+                                0x26 => {
+                                    // Up arrow -> History Up
+                                    s.renderer.console.history_up();
+                                    wake_animation(s);
+                                }
+                                0x28 => {
+                                    // Down arrow -> History Down
+                                    s.renderer.console.history_down();
+                                    wake_animation(s);
+                                }
+                                0x1B => {
+                                    // Escape -> Unfocus
+                                    s.renderer.console.focused = false;
+                                    wake_animation(s);
+                                }
+                                0x56 if ctrl => {
+                                    // Ctrl+V -> Paste plain text
+                                    if let Some(txt) = s.clipboard.get_plain_text() {
+                                        let one_line = txt.replace(['\r', '\n'], " ");
+                                        if s.renderer.console.input.chars().count()
+                                            + one_line.chars().count()
+                                            <= 240
+                                        {
+                                            s.renderer.console.input.push_str(&one_line);
+                                            wake_animation(s);
+                                        }
+                                    }
+                                }
+                                _ => {}
+                            }
+                        } else if s.active_tab == IslandTab::Settings
+                            && s.renderer.builder_hex_focused
+                        {
+                            if vk == 0x0D {
+                                if let Some(rgb) = parse_hex_rgb(&s.renderer.builder_hex_input) {
+                                    s.renderer.set_builder_rgb(rgb);
+                                }
+                                s.renderer.builder_hex_focused = false;
+                                wake_animation(s);
+                            } else if vk == 0x1B {
+                                s.renderer.builder_hex_focused = false;
+                                wake_animation(s);
+                            } else if vk == 0x56 && ctrl {
+                                if let Some(txt) = s.clipboard.get_plain_text() {
+                                    if let Some(rgb) = parse_hex_rgb(txt.trim()) {
+                                        s.renderer.set_builder_rgb(rgb);
+                                        wake_animation(s);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        windows::Win32::UI::WindowsAndMessaging::WM_CHAR => {
+            let code = wparam.0 as u32;
+            APP_STATE.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(s) = guard.as_mut() {
+                        if s.active_tab == IslandTab::Console && s.renderer.console.focused {
+                            if code == 8 {
+                                s.renderer.console.input.pop();
+                                wake_animation(s);
+                            } else if code >= 32 {
+                                if let Some(ch) = char::from_u32(code) {
+                                    if s.renderer.console.input.chars().count() < 240 {
+                                        s.renderer.console.input.push(ch);
+                                        wake_animation(s);
+                                    }
+                                }
+                            }
+                        } else if s.active_tab == IslandTab::Settings
+                            && s.renderer.builder_hex_focused
+                        {
+                            if code == 8 {
+                                s.renderer.builder_hex_input.pop();
+                                wake_animation(s);
+                            } else if code >= 32 {
+                                if let Some(ch) = char::from_u32(code) {
+                                    if (ch == '#' || ch.is_ascii_hexdigit())
+                                        && s.renderer.builder_hex_input.len() < 7
+                                    {
+                                        s.renderer
+                                            .builder_hex_input
+                                            .push(ch.to_ascii_uppercase());
+                                        if let Some(rgb) =
+                                            parse_hex_rgb(&s.renderer.builder_hex_input)
+                                        {
+                                            if s.renderer.builder_slot == 0 {
+                                                s.renderer.builder_rgb1 = rgb;
+                                            } else {
+                                                s.renderer.builder_rgb2 = rgb;
+                                            }
+                                        }
+                                        wake_animation(s);
+                                    }
+                                }
+                            }
+                        } else if s.active_tab == IslandTab::Notifications
+                            && s.renderer.notif_search_focused
+                        {
+                            if code == 8 {
+                                // Backspace
+                                s.renderer.notif_search_query.pop();
+                                s.renderer.notif_scroll_offset = 0;
+                                wake_animation(s);
+                            } else if code == 27 {
+                                // Escape
+                                s.renderer.notif_search_focused = false;
+                                wake_animation(s);
+                            } else if code >= 32 {
+                                if let Some(ch) = char::from_u32(code) {
+                                    if s.renderer.notif_search_query.chars().count() < 48 {
+                                        s.renderer.notif_search_query.push(ch);
+                                        s.renderer.notif_scroll_offset = 0;
+                                        wake_animation(s);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_APP_CONSOLE_UPDATE => {
+            APP_STATE.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(s) = guard.as_mut() {
+                        wake_animation(s);
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_RBUTTONUP | WM_MBUTTONUP => {
+            // Quick Play/Pause toggle without needing to open the Media page
+            APP_STATE.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(s) = guard.as_mut() {
+                        let snap = s.media.snapshot();
+                        if snap.has_session() {
+                            let idx = snap
+                                .sessions
+                                .iter()
+                                .position(|sess| sess.is_playing)
+                                .unwrap_or(0);
+                            s.media.send(MediaCommand {
+                                session_index: idx,
+                                action: MediaAction::TogglePlayPause,
+                            });
+                            wake_animation(s);
+                        }
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_HOTKEY => {
+            let id = wparam.0 as i32;
+            let mut need_show = false;
+            APP_STATE.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(s) = guard.as_mut() {
+                        match id {
+                            HOTKEY_TOGGLE => {
+                                let opening = !(s.pinned_expanded || s.hovered);
+                                if opening {
+                                    s.pinned_expanded = true;
+                                    s.hovered = true;
+                                    if s.hidden_by_fullscreen {
+                                        s.hidden_by_fullscreen = false;
+                                        s.fullscreen_peeking = true;
+                                        need_show = true;
+                                    }
+                                    sync_tab_nav_hotkeys(
+                                        hwnd,
+                                        true,
+                                        &mut s.nav_hotkeys_registered,
+                                    );
+                                } else {
+                                    s.pinned_expanded = false;
+                                    s.hovered = false;
+                                    sync_tab_nav_hotkeys(
+                                        hwnd,
+                                        false,
+                                        &mut s.nav_hotkeys_registered,
+                                    );
+                                }
+                                wake_animation(s);
+                            }
+                            HOTKEY_PREV_TAB => {
+                                cycle_enabled_tab(s, -1);
+                                wake_animation(s);
+                            }
+                            HOTKEY_NEXT_TAB => {
+                                cycle_enabled_tab(s, 1);
+                                wake_animation(s);
+                            }
+                            HOTKEY_MIC_MUTE => {
+                                s.hud.toggle_mic_mute();
+                                wake_animation(s);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            });
+            if need_show {
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+            LRESULT(0)
+        }
+        WM_APP_MEDIA_UPDATE => {
+            APP_STATE.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(s) = guard.as_mut() {
+                        let snap = s.media.snapshot();
+                        if let Some(playing) = snap.sessions.iter().find(|sess| sess.is_playing) {
+                            if !playing.title.is_empty() {
+                                let key = format!("{}||{}", playing.title, playing.artist);
+                                if s.last_track_key.as_deref() != Some(key.as_str()) {
+                                    let had_prev = s.last_track_key.is_some();
+                                    s.last_track_key = Some(key);
+                                    if had_prev
+                                        && s.config.sneak_peek
+                                        && !s.hovered
+                                        && !s.pinned_expanded
+                                    {
+                                        s.track_toast_until =
+                                            Some(Instant::now() + Duration::from_millis(2800));
+                                    }
+                                }
+                            }
+                        }
+                        wake_animation(s);
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_APP_WEATHER_UPDATE => {
+            APP_STATE.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(s) = guard.as_mut() {
+                        wake_animation(s);
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_APP_SYSMON_UPDATE => {
+            APP_STATE.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(s) = guard.as_mut() {
+                        if (s.active_tab == IslandTab::System && (s.hovered || s.pinned_expanded))
+                            || (!s.hovered
+                                && !s.pinned_expanded
+                                && (s.renderer.eyes.is_animating()
+                                    || eyes::is_idle_ready(s.config.idle_eyes_secs)))
+                        {
+                            wake_animation(s);
+                        }
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_CLIPBOARDUPDATE => {
+            APP_STATE.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(s) = guard.as_mut() {
+                        if let Some((clip_id, tw, th)) = s.clipboard.on_clipboard_update() {
+                            if s.config.hud_enabled {
+                                s.hud.push_screenshot_hud(clip_id, tw, th);
+                                wake_animation(s);
+                            }
+                        }
+                        if s.active_tab == IslandTab::Clipboard {
+                            wake_animation(s);
+                        }
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_APP_HUD_UPDATE => {
+            APP_STATE.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(s) = guard.as_mut() {
+                        wake_animation(s);
+                    }
+                }
+            });
+            update_fullscreen_visibility(hwnd);
+            LRESULT(0)
+        }
+        WM_APP_SHELF_DRAG_ENTER => {
+            let need_show = APP_STATE.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(s) = guard.as_mut() {
+                        if s.active_tab != IslandTab::Vault {
+                            s.active_tab = IslandTab::Shelf;
+                        }
+                        s.hovered = true;
+                        let was_hidden = s.hidden_by_fullscreen;
+                        s.hidden_by_fullscreen = false;
+                        wake_animation(s);
+                        return was_hidden;
+                    }
+                }
+                false
+            });
+            if need_show {
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+            LRESULT(0)
+        }
+        WM_APP_SHELF_DRAG_LEAVE | WM_APP_SHELF_UPDATED | WM_APP_VAULT_UPDATED => {
+            APP_STATE.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(s) = guard.as_mut() {
+                        if msg == WM_APP_VAULT_UPDATED {
+                            set_active_tab(s, IslandTab::Vault);
+                        } else if msg == WM_APP_SHELF_UPDATED {
+                            set_active_tab(s, IslandTab::Shelf);
+                        }
+                        wake_animation(s);
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_APP_FOREGROUND_CHANGED => {
+            update_fullscreen_visibility(hwnd);
+            LRESULT(0)
+        }
+        WM_APP_TRAY => {
+            let event = (lparam.0 & 0xffff) as u32;
+            if event == WM_RBUTTONUP {
+                let menu_flags = APP_STATE.with(|cell| {
+                    cell.try_borrow().ok().and_then(|guard| {
+                        guard
+                            .as_ref()
+                            .map(|s| (s.config.auto_hide_fullscreen, s.config.start_with_windows))
+                    })
+                });
+                if let Some((auto_hide_fs, autostart)) = menu_flags {
+                    // Called strictly outside APP_STATE borrow because TrackPopupMenu runs a nested message loop
+                    TrayIcon::show_context_menu_for(hwnd, auto_hide_fs, autostart);
+                }
+            }
+            LRESULT(0)
+        }
+        WM_COMMAND => {
+            let cmd = wparam.0 & 0xffff;
+            APP_STATE.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(s) = guard.as_mut() {
+                        match cmd {
+                            CMD_TOGGLE_FULLSCREEN_HIDE => {
+                                s.config.auto_hide_fullscreen = !s.config.auto_hide_fullscreen;
+                                s.config.save();
+                                logger::info(
+                                    "config",
+                                    format!("auto_hide_fullscreen={}", s.config.auto_hide_fullscreen),
+                                );
+                            }
+                            CMD_TOGGLE_AUTOSTART => {
+                                s.config.start_with_windows = !s.config.start_with_windows;
+                                set_autostart(s.config.start_with_windows);
+                                s.config.save();
+                                logger::info(
+                                    "config",
+                                    format!("start_with_windows={}", s.config.start_with_windows),
+                                );
+                            }
+                            CMD_OPEN_LIVE_LOG => logger::open_live_log_window(),
+                            CMD_OPEN_LOG_DIR => logger::open_log_folder(),
+                            CMD_CLEAR_LOG => logger::clear_log(),
+                            CMD_EXIT => {
+                                logger::info("lifecycle", "Kullanıcı sistem tepsisinden çıkış istedi.");
+                                TrayIcon::request_exit(hwnd);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            });
+            if cmd == CMD_TOGGLE_FULLSCREEN_HIDE {
+                update_fullscreen_visibility(hwnd);
+            }
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            logger::info("lifecycle", "WM_DESTROY alındı, uygulama temizce kapanıyor.");
+            let _ = UnregisterHotKey(hwnd, HOTKEY_TOGGLE);
+            let _ = UnregisterHotKey(hwnd, HOTKEY_PREV_TAB);
+            let _ = UnregisterHotKey(hwnd, HOTKEY_NEXT_TAB);
+            let _ = KillTimer(hwnd, TIMER_ANIMATION);
+            let _ = KillTimer(hwnd, TIMER_FULLSCREEN);
+            APP_STATE.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    *guard = None;
+                }
+            });
+            PostQuitMessage(0);
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+fn sync_window_region(hwnd: HWND, last: &mut RECT, target: RECT) {
+    if *last == target {
+        return;
+    }
+    *last = target;
+    unsafe {
+        let hrgn = CreateRectRgn(target.left, target.top, target.right, target.bottom);
+        if !hrgn.is_invalid() {
+            // Windows takes ownership of hrgn when SetWindowRgn succeeds
+            let _ = SetWindowRgn(hwnd, hrgn, false);
+        }
+    }
+}
+
+fn id_to_tab(id: u8) -> IslandTab {
+    match id {
+        0 => IslandTab::Media,
+        1 => IslandTab::Clock,
+        2 => IslandTab::Audio,
+        3 => IslandTab::Clipboard,
+        4 => IslandTab::Shelf,
+        5 => IslandTab::System,
+        6 => IslandTab::Vault,
+        7 => IslandTab::Power,
+        8 => IslandTab::Notifications,
+        9 => IslandTab::Console,
+        _ => IslandTab::Media,
+    }
+}
+
+fn set_active_tab(s: &mut AppState, tab: IslandTab) {
+    s.active_tab = tab;
+    s.prev_tab = tab;
+    if tab != IslandTab::Notifications {
+        s.renderer.notif_search_focused = false;
+    }
+    if tab != IslandTab::Console {
+        s.renderer.console.focused = false;
+    }
+    if tab != IslandTab::Settings {
+        s.renderer.builder_hex_focused = false;
+        s.renderer.color_builder_open = false;
+    }
+    s.shelf.set_vault_drop_mode(tab == IslandTab::Vault);
+    if let Some(id) = tab_to_id(tab) {
+        if s.config.last_tab != id as u8 {
+            s.config.last_tab = id as u8;
+            s.config.save();
+        }
+    }
+}
+
+fn tab_to_id(tab: IslandTab) -> Option<usize> {
+    match tab {
+        IslandTab::Media => Some(0),
+        IslandTab::Clock => Some(1),
+        IslandTab::Audio => Some(2),
+        IslandTab::Clipboard => Some(3),
+        IslandTab::Shelf => Some(4),
+        IslandTab::System => Some(5),
+        IslandTab::Vault => Some(6),
+        IslandTab::Power => Some(7),
+        IslandTab::Notifications => Some(8),
+        IslandTab::Console => Some(9),
+        IslandTab::Settings => None,
+    }
+}
+
+fn is_tab_enabled(cfg: &AppConfig, tab: IslandTab) -> bool {
+    tab_to_id(tab)
+        .map(|id| cfg.tab_enabled[id])
+        .unwrap_or(true)
+}
+
+fn first_enabled_tab(cfg: &AppConfig) -> IslandTab {
+    for &id in &cfg.tab_order {
+        if cfg.tab_enabled.get(id as usize).copied().unwrap_or(false) {
+            return id_to_tab(id);
+        }
+    }
+    IslandTab::Media
+}
+
+fn apply_visual_slider(cfg: &mut AppConfig, renderer: &mut IslandRenderer, idx: usize, pct: u8) {
+    match idx {
+        0 => cfg.frost_level = pct.min(100),
+        1 => cfg.border_glow = pct.min(100),
+        2 => cfg.ambient_glow = pct.min(100),
+        3 => {
+            renderer.builder_hue = (pct as f32 / 100.0) * 359.0;
+            renderer.apply_builder_hsl();
+        }
+        4 => {
+            renderer.builder_light = 0.15 + (pct as f32 / 100.0) * 0.70;
+            renderer.apply_builder_hsl();
+        }
+        5 => {
+            let off = ((pct as f32 / 100.0) * 240.0 - 120.0).round() as i16;
+            cfg.x_offset = off.clamp(-120, 120);
+            renderer.sync_geometry_config(cfg);
+        }
+        _ => {}
+    }
+}
+
+fn apply_streamer_mode(hwnd: HWND, enabled: bool) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+    };
+    unsafe {
+        let flag = if enabled {
+            WDA_EXCLUDEFROMCAPTURE
+        } else {
+            WDA_NONE
+        };
+        let _ = SetWindowDisplayAffinity(hwnd, flag);
+    }
+}
+
+fn all_monitor_rects() -> Vec<RECT> {
+    let mut monitors: Vec<(HMONITOR, RECT)> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(
+            None,
+            None,
+            Some(enum_mon_proc),
+            LPARAM(&mut monitors as *mut _ as isize),
+        );
+    }
+    monitors.into_iter().map(|(_, r)| r).collect()
+}
+
+fn monitor_index_at_cursor() -> Option<usize> {
+    let mut pt = POINT::default();
+    unsafe {
+        if GetCursorPos(&mut pt).is_err() {
+            return None;
+        }
+    }
+    let rects = all_monitor_rects();
+    rects.iter().position(|r| {
+        pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom
+    })
+}
+
+fn sample_screen_pixel_rgb() -> Option<(u8, u8, u8)> {
+    use windows::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC};
+    unsafe {
+        let mut pt = POINT::default();
+        if GetCursorPos(&mut pt).is_err() {
+            return None;
+        }
+        let hdc = GetDC(None);
+        if hdc.is_invalid() {
+            return None;
+        }
+        let cr = GetPixel(hdc, pt.x, pt.y).0;
+        let _ = ReleaseDC(None, hdc);
+        if cr == 0xFFFF_FFFF {
+            return None;
+        }
+        Some((
+            (cr & 0xFF) as u8,
+            ((cr >> 8) & 0xFF) as u8,
+            ((cr >> 16) & 0xFF) as u8,
+        ))
+    }
+}
+
+fn register_toggle_hotkey(hwnd: HWND, mode: &str) {
+    unsafe {
+        let _ = UnregisterHotKey(hwnd, HOTKEY_TOGGLE);
+        match mode {
+            "alt_space" => {
+                if RegisterHotKey(
+                    hwnd,
+                    HOTKEY_TOGGLE,
+                    MOD_ALT | MOD_NOREPEAT,
+                    VK_SPACE.0 as u32,
+                )
+                .is_ok()
+                {
+                    logger::info("hotkey", "Global kısayol kaydedildi: Alt + Space");
+                } else {
+                    logger::warn(
+                        "hotkey",
+                        "Alt + Space başka bir uygulama tarafından kullanılıyor (örn. PowerToys). Ayarlar > Sistem'den Ctrl + Shift + D seçebilirsiniz.",
+                    );
+                }
+            }
+            "ctrl_shift_d" => {
+                if RegisterHotKey(
+                    hwnd,
+                    HOTKEY_TOGGLE,
+                    MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT,
+                    0x44, // 'D'
+                )
+                .is_ok()
+                {
+                    logger::info("hotkey", "Global kısayol kaydedildi: Ctrl + Shift + D");
+                } else {
+                    logger::warn("hotkey", "Ctrl + Shift + D kaydedilemedi.");
+                }
+            }
+            _ => {
+                logger::info("hotkey", "Global kısayol devre dışı.");
+            }
+        }
+    }
+}
+
+fn sync_tab_nav_hotkeys(hwnd: HWND, active: bool, registered: &mut bool) {
+    if *registered == active {
+        return;
+    }
+    unsafe {
+        if active {
+            let _ = RegisterHotKey(
+                hwnd,
+                HOTKEY_PREV_TAB,
+                MOD_ALT | MOD_NOREPEAT,
+                VK_LEFT.0 as u32,
+            );
+            let _ = RegisterHotKey(
+                hwnd,
+                HOTKEY_NEXT_TAB,
+                MOD_ALT | MOD_NOREPEAT,
+                VK_RIGHT.0 as u32,
+            );
+            *registered = true;
+        } else {
+            let _ = UnregisterHotKey(hwnd, HOTKEY_PREV_TAB);
+            let _ = UnregisterHotKey(hwnd, HOTKEY_NEXT_TAB);
+            *registered = false;
+        }
+    }
+}
+
+fn cycle_enabled_tab(s: &mut AppState, step: isize) {
+    let enabled: Vec<IslandTab> = s
+        .config
+        .tab_order
+        .iter()
+        .copied()
+        .filter(|&id| s.config.tab_enabled.get(id as usize).copied().unwrap_or(false))
+        .map(id_to_tab)
+        .collect();
+    if enabled.is_empty() {
+        return;
+    }
+    let cur = if s.active_tab == IslandTab::Settings {
+        s.prev_tab
+    } else {
+        s.active_tab
+    };
+    let pos = enabled.iter().position(|&t| t == cur).unwrap_or(0) as isize;
+    let len = enabled.len() as isize;
+    let next_idx = (pos + step).rem_euclid(len) as usize;
+    set_active_tab(s, enabled[next_idx]);
+}
+
+fn compute_mode(s: &AppState, media: &media::MediaState) -> IslandMode {
+    if s.hovered
+        || s.pinned_expanded
+        || s.dragging_seek.is_some()
+        || s.dragging_volume.is_some()
+        || s.dragging_master_vol
+        || s.dragging_eq_band.is_some()
+        || s.dragging_visual_slider.is_some()
+        || s.dragging_tab_slot.is_some()
+        || s.shelf.is_drag_over()
+    {
+        IslandMode::Expanded
+    } else if s.config.hud_enabled && s.hud.is_active() {
+        IslandMode::Hud
+    } else if media.any_playing()
+        && s.track_toast_until.is_some_and(|until| Instant::now() < until)
+    {
+        IslandMode::TrackToast
+    } else {
+        IslandMode::Idle
+    }
+}
+
+fn wake_animation(s: &mut AppState) {
+    let media_state = s.media.snapshot();
+    let mode = compute_mode(s, &media_state);
+    s.renderer.set_target_mode(
+        mode,
+        media_state.sessions.len(),
+        s.active_tab,
+        media_state.any_playing(),
+    );
+    if !s.animating || s.timer_interval_ms != 12 {
+        s.animating = true;
+        s.timer_interval_ms = 12;
+        unsafe {
+            SetTimer(s.hwnd, TIMER_ANIMATION, 12, None);
+        }
+    }
+}
+
+fn trim_process_working_set() {
+    extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn SetProcessWorkingSetSize(hprocess: isize, min: usize, max: usize) -> i32;
+    }
+    unsafe {
+        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+    }
+}
+
+fn update_fullscreen_visibility(hwnd: HWND) {
+    #[derive(Clone, Copy)]
+    enum VisAction {
+        None,
+        Hide(&'static str),
+        Show(&'static str),
+    }
+
+    let action = APP_STATE.with(|cell| {
+        let Ok(mut guard) = cell.try_borrow_mut() else {
+            return VisAction::None;
+        };
+        let Some(s) = guard.as_mut() else {
+            return VisAction::None;
+        };
+
+        let fs_active = s.config.auto_hide_fullscreen && is_fullscreen_active(hwnd);
+
+        let mut pt = POINT::default();
+        let has_cursor = unsafe { GetCursorPos(&mut pt).is_ok() };
+        let center_x = (s.mon_rect.left + s.mon_rect.right) / 2;
+        let at_top_center = has_cursor
+            && pt.y >= s.mon_rect.top
+            && pt.y <= s.mon_rect.top + 4
+            && (pt.x - center_x).abs() <= 110;
+
+        if !fs_active {
+            s.fullscreen_peeking = false;
+            s.hud_peeking = false;
+            if s.hidden_by_fullscreen {
+                s.hidden_by_fullscreen = false;
+                wake_animation(s);
+                return VisAction::Show("Masaüstüne/küçük pencereye dönüldü");
+            }
+            return VisAction::None;
+        }
+
+        // Maximized / fullscreen window is active:
+        let hud_now = s.config.hud_enabled && s.hud.is_active();
+        if s.fullscreen_peeking {
+            let pill = s.renderer.pill_physical_rect();
+            let pad = 12;
+            let in_pill = has_cursor
+                && pt.x >= s.win_origin.0 + pill.left - pad
+                && pt.x <= s.win_origin.0 + pill.right + pad
+                && pt.y >= s.win_origin.1 + pill.top
+                && pt.y <= s.win_origin.1 + pill.bottom + pad;
+
+            let interacting = in_pill
+                || at_top_center
+                || s.dragging_seek.is_some()
+                || s.dragging_volume.is_some();
+
+            if !interacting {
+                if s.hovered || s.pinned_expanded {
+                    s.hovered = false;
+                    s.pinned_expanded = false;
+                    sync_tab_nav_hotkeys(hwnd, false, &mut s.nav_hotkeys_registered);
+                    wake_animation(s);
+                }
+                if s.renderer.is_collapsed() && !hud_now {
+                    s.fullscreen_peeking = false;
+                    s.hud_peeking = false;
+                    s.hidden_by_fullscreen = true;
+                    return VisAction::Hide("Üst orta kontrol bitti, tekrar gizleniyor");
+                }
+            }
+        } else if at_top_center {
+            s.fullscreen_peeking = true;
+            s.hud_peeking = false;
+            s.hidden_by_fullscreen = false;
+            s.hovered = true;
+            wake_animation(s);
+            return VisAction::Show("Tam ekranda üst orta hover ile açıldı");
+        } else if hud_now {
+            if s.hidden_by_fullscreen {
+                s.hud_peeking = true;
+                s.hidden_by_fullscreen = false;
+                wake_animation(s);
+                return VisAction::Show("Sistem HUD bildirimi için geçici açıldı");
+            }
+        } else if s.hud_peeking {
+            s.hud_peeking = false;
+            s.hidden_by_fullscreen = true;
+            return VisAction::Hide("Sistem HUD bitti, tekrar gizleniyor");
+        } else if !s.hidden_by_fullscreen {
+            s.hovered = false;
+            s.pinned_expanded = false;
+            s.hidden_by_fullscreen = true;
+            return VisAction::Hide("Büyütülmüş/tam ekran pencere algılandı, gizleniyor");
+        }
+
+        VisAction::None
+    });
+
+    // Execute Win32 visibility calls strictly OUTSIDE APP_STATE borrow to prevent RefCell re-entrancy panic!
+    unsafe {
+        match action {
+            VisAction::None => {}
+            VisAction::Hide(reason) => {
+                logger::info("fullscreen", reason);
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+            VisAction::Show(reason) => {
+                logger::info("fullscreen", reason);
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+}
+
+fn target_monitor_info(index: usize) -> (RECT, f32) {
+    let mut monitors: Vec<(HMONITOR, RECT)> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(
+            None,
+            None,
+            Some(enum_mon_proc),
+            LPARAM(&mut monitors as *mut _ as isize),
+        );
+    }
+
+    if let Some((hmon, rect)) = monitors.get(index).or_else(|| monitors.first()).copied() {
+        let mut dpi_x = 96u32;
+        let mut dpi_y = 96u32;
+        unsafe {
+            let _ = GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
+        }
+        return (rect, (dpi_x as f32 / 96.0).max(1.0));
+    }
+
+    (
+        RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        },
+        1.0,
+    )
+}
+
+unsafe extern "system" fn enum_mon_proc(
+    hmon: HMONITOR,
+    _hdc: HDC,
+    _rect: *mut RECT,
+    lparam: LPARAM,
+) -> BOOL {
+    let list = &mut *(lparam.0 as *mut Vec<(HMONITOR, RECT)>);
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if GetMonitorInfoW(hmon, &mut info).as_bool() {
+        list.push((hmon, info.rcMonitor));
+    }
+    BOOL(1)
+}
+
+fn resolve_desktop_dir() -> std::path::PathBuf {
+    let profile = std::env::var_os("USERPROFILE")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    let candidates = [
+        profile.join("OneDrive").join("Masaüstü"),
+        profile.join("OneDrive").join("Desktop"),
+        profile.join("Desktop"),
+        profile.join("Masaüstü"),
+    ];
+    for c in candidates {
+        if c.exists() {
+            return c;
+        }
+    }
+    profile.join("Desktop")
+}
+
+fn execute_power_action(action: PowerAction, s: &mut AppState) {
+    use std::os::windows::process::CommandExt;
+    use windows::Win32::System::Power::{
+        SetSuspendState, SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED,
+        ES_SYSTEM_REQUIRED,
+    };
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    logger::info("power", format!("Güç eylemi çalıştırılıyor: {:?}", action));
+    match action {
+        PowerAction::Shutdown => {
+            let _ = std::process::Command::new("shutdown")
+                .args(["/s", "/t", "0"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn();
+        }
+        PowerAction::Restart => {
+            let _ = std::process::Command::new("shutdown")
+                .args(["/r", "/t", "0"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn();
+        }
+        PowerAction::Sleep => {
+            std::thread::spawn(|| {
+                std::thread::sleep(Duration::from_millis(200));
+                unsafe {
+                    let _ = SetSuspendState(false, false, false);
+                }
+            });
+        }
+        PowerAction::ScreenOff => {
+            // Delay 300ms so mouse-up does not immediately wake the display back up
+            std::thread::spawn(|| {
+                std::thread::sleep(Duration::from_millis(300));
+                unsafe {
+                    let _ = PostMessageW(
+                        HWND(0xFFFF as *mut _),
+                        0x0112, // WM_SYSCOMMAND
+                        WPARAM(0xF170), // SC_MONITORPOWER
+                        LPARAM(2),      // Power off
+                    );
+                }
+            });
+        }
+        PowerAction::Lock => {
+            let _ = std::process::Command::new("rundll32.exe")
+                .args(["user32.dll,LockWorkStation"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn();
+        }
+        PowerAction::ToggleCaffeine => {
+            s.renderer.caffeine_on = !s.renderer.caffeine_on;
+            unsafe {
+                if s.renderer.caffeine_on {
+                    SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
+                } else {
+                    SetThreadExecutionState(ES_CONTINUOUS);
+                }
+            }
+            s.hud.push_toast(
+                String::from(if s.renderer.caffeine_on {
+                    "Uyanık Tut Açık ☕"
+                } else {
+                    "Uyanık Tut Kapalı"
+                }),
+                String::from(if s.renderer.caffeine_on {
+                    "Ekran ve uyku modu engellendi"
+                } else {
+                    "Normal güç ayarlarına dönüldü"
+                }),
+            );
+        }
+        PowerAction::CycleShutdownTimer => {
+            // Cycle: Off -> 30m -> 60m -> 120m -> Off
+            let next_mins: Option<u64> = match s.renderer.shutdown_timer_end {
+                None => Some(30),
+                Some(end) => {
+                    let rem = end.saturating_duration_since(Instant::now()).as_secs() / 60;
+                    if rem <= 35 {
+                        Some(60)
+                    } else if rem <= 65 {
+                        Some(120)
+                    } else {
+                        None
+                    }
+                }
+            };
+            // Always cancel any existing Windows shutdown timer first
+            let _ = std::process::Command::new("shutdown")
+                .arg("/a")
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+            if let Some(mins) = next_mins {
+                let secs = (mins * 60).to_string();
+                let _ = std::process::Command::new("shutdown")
+                    .args(["/s", "/t", &secs])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn();
+                s.renderer.shutdown_timer_end = Some(Instant::now() + Duration::from_secs(mins * 60));
+                let label = if mins >= 60 {
+                    format!("{} saat", mins / 60)
+                } else {
+                    format!("{mins} dakika")
+                };
+                s.hud.push_toast(
+                    format!("Zamanlı Kapatma · {label}"),
+                    String::from("Süre dolunca bilgisayar kapanacak"),
+                );
+            } else {
+                s.renderer.shutdown_timer_end = None;
+                s.hud.push_toast(
+                    String::from("Zamanlı Kapatma İptal ✓"),
+                    String::from("Otomatik kapatma kaldırıldı"),
+                );
+            }
+        }
+    }
+}
+
+fn open_notification_app(app_name: &str) {
+    let uri = match app_name {
+        "WhatsApp" => "whatsapp:",
+        "Discord" => "discord:",
+        "Telegram" => "tg:",
+        "E-posta" => "ms-mail:",
+        "Teams" => "msteams:",
+        "Steam" => "steam://open/main",
+        "Tarayıcı" => "https://",
+        _ => "ms-actioncenter:",
+    };
+    let target = windows::core::HSTRING::from(uri);
+    unsafe {
+        let _ = windows::Win32::UI::Shell::ShellExecuteW(
+            None,
+            w!("open"),
+            &target,
+            None,
+            None,
+            windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+        );
+    }
+}

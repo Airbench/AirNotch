@@ -1,0 +1,72 @@
+# AirNotch
+
+![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078D4)
+![Language](https://img.shields.io/badge/language-Rust%20%2B%20Win32%20%2B%20Direct2D-DEA584)
+![Binary](https://img.shields.io/badge/binary-~1.3%20MB%20zero%20DLL%20deps-success)
+![License](https://img.shields.io/badge/license-MIT-blue)
+
+> **[English](#english) | [Türkçe](#türkçe)**
+
+---
+
+<a id="english"></a>
+## English
+
+### Overview
+**AirNotch** is an ultra-lightweight, zero-dependency native Windows desktop notch & floating island utility written from scratch in **Rust** using **Win32** and **Direct2D**. Inspired by modern notch/island workflows, it ships as a single ~1.3 MB executable with hardware-accelerated spring animations and 10 modular productivity tabs.
+
+### Key Features
+- **10 Modular, Reorderable Tabs:**
+  1. **Media:** Controls Spotify, YouTube Music, Apple Music, VLC, and Windows SMTC sessions with draggable seek bar, +10/-10s skip, optional vinyl cover art, and adaptive album-color theming.
+  2. **Clock & Weather:** Live clock, date, and cached weather panel.
+  3. **Audio & Equalizer:** Live volume control, audio visualizer, and EQ preset integration.
+  4. **Clipboard History:** Multi-item clipboard manager with live `#HEX` color swatch previews and pinned snippets.
+  5. **File Shelf & Drop Actions:** Drag-and-drop temporary file shelf + one-click **PNG → JPG/WEBP conversion, PDF merge, ZIP archive, and Base64 copy**.
+  6. **System Monitor:** Real-time CPU, RAM, and multi-disk telemetry.
+  7. **App Vault, Power & Notifications:** Quick launcher, power shortcuts, and silent notification history (with DND mode).
+  8. **Multi-Engine Quick Console:** Instant in-notch runner supporting `=` (0 ms native Rust math/hex/binary evaluator), `PS` (PowerShell), `PY` (Python), and `JS` (Node.js) with pinned snippets, 15s timeout protection, and Windows Terminal handoff.
+- **Hardware Privacy Dots & Smart HUD:** Live webcam (green) & microphone (orange) detection via Windows ConsentStore registry, draggable volume HUD with high-volume glow, and Caps/Num/Scroll Lock HUD.
+- **2-Column In-Notch Settings & Gradient Studio:** 6 built-in themes (`Frosted`, `OLED`, `Clear`, `Nord`, `Obsidian`, `Cyber`), 2-color custom gradient builder, screen eyedropper, attached notch vs. floating pill geometry, and clickable multi-monitor map.
+- **Streamer & Gaming Modes:** `WDA_EXCLUDEFROMCAPTURE` makes AirNotch 100% invisible on screen shares/recordings; Gaming Mode enables full-screen auto-hide or click-through (`HTTRANSPARENT`).
+- **Animated Idle Eyes:** Optional playful eyes that track your cursor when idle.
+
+### Download & SmartScreen Note
+Pre-built binaries are automatically compiled from this source code via GitHub Actions on every release:
+1. Go to the **[Releases](https://github.com/Airbench/AirNotch/releases)** page and download `airnotch-windows-x64.exe` (verify with `SHA256SUMS.txt` if desired).
+2. Because this is an independent open-source binary without a commercial code-signing certificate yet, Windows SmartScreen may show *"Windows protected your PC"*. Click **More info → Run anyway**, or build directly from source below.
+
+### Build from Source
+
+```bash
+git clone https://github.com/Airbench/AirNotch.git
+cd AirNotch
+cargo build --release
+# Output: target/release/airnotch.exe
+```
+
+---
+
+<a id="türkçe"></a>
+## Türkçe
+
+### Genel Bakış
+**AirNotch**, sıfırdan **Rust + Win32 + Direct2D** ile geliştirilmiş, harici DLL bağımlılığı olmayan (~1.3 MB tek `.exe`) ultra hafif bir Windows masaüstü çentik ve yüzen ada uygulamasıdır. Donanım hızlandırmalı yay animasyonları ve 10 modüler verimlilik sekmesi sunar.
+
+### Öne Çıkan Özellikler
+- **10 Modüler ve Sıralanabilir Sekme:**
+  - **Medya:** Spotify, YouTube Music, Apple Music, VLC ve Windows medya oturumlarını kontrol eder; sürüklenebilir zaman çubuğu, +10/-10 sn atlama, dönen plak albüm kapağı ve kapak rengine göre dinamik tema uyumu içerir.
+  - **Saat & Hava Durumu**, **Ses & Ekolayzır (Canlı Görselleştirici)**, **Pano Geçmişi** (`#HEX` canlı renk önizlemeli), **Sistem İzleyici** (CPU, RAM, çoklu disk), **Uygulama Kasası**, **Güç** ve **Bildirimler**.
+  - **Dosya Rafı & Sürükle-Bırak İşlemleri (Drop Actions):** Çentiğe dosya bırakıp tek tıkla **PNG → JPG/WEBP dönüştürme, PDF birleştirme, ZIP sıkıştırma veya Base64 kopyalama**.
+  - **Çoklu Motorlu Hızlı Konsol:** Çentik içinden `=` (0 ms saf Rust matematik/hex/binary çözücü), `PS` (PowerShell), `PY` (Python) ve `JS` (Node.js) çalıştırma.
+- **Donanım Gizlilik Noktaları & Akıllı HUD:** Kamera (yeşil) ve mikrofon (turuncu) kullanımını canlı algılar; sürüklenebilir ses HUD'u, kilit tuşları (Caps/Num/Scroll Lock) ve Rahatsız Etme (DND) modu içerir.
+- **2 Sütunlu Ayarlar & Renk/Gradyan Stüdyosu:** 6 hazır tema, 2 renkli özel gradyan oluşturucu, ekran damlalığı, yapışık çentik / yüzen ada seçeneği ve tıklanabilir çoklu monitör haritası.
+- **Yayıncı & Oyun Modu:** Ekran paylaşımı ve kayıtlarda %100 görünmezlik (`WDA_EXCLUDEFROMCAPTURE`) ve tam ekran oyunlarda tıklama geçirgenliği (`click-through`).
+
+### İndirme ve Windows SmartScreen Notu
+- Hazır derlenmiş `.exe` dosyası her sürümde GitHub Actions tarafından doğrudan bu kaynak koddan derlenerek **[Releases](https://github.com/Airbench/AirNotch/releases)** sayfasında paylaşılır (`SHA256SUMS.txt` doğrulamasıyla birlikte).
+- Ticari kod imzalama sertifikası henüz bulunmadığından ilk açılışta Windows SmartScreen uyarısı çıkabilir; **Ek bilgi → Yine de çalıştır** seçeneğini kullanabilir veya doğrudan yukarıdaki `cargo build --release` komutuyla kendin derleyebilirsin.
+
+---
+
+## License / Lisans
+MIT License — see [LICENSE](LICENSE).
