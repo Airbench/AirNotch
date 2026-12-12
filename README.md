@@ -97,14 +97,20 @@ cargo build --release
 
 ### Öne Çıkan Özellikler
 - **10 Modüler ve Sıralanabilir Sekme:**
-  - **Medya:** Spotify, YouTube Music, Apple Music, VLC ve Windows medya oturumlarını kontrol eder; sürüklenebilir zaman çubuğu, +10/-10 sn atlama, dönen plak albüm kapağı ve kapak rengine göre dinamik tema uyumu içerir.
-  - **Saat & Hava Durumu**, **Ses & Ekolayzır (Canlı Görselleştirici)**, **Pano Geçmişi** (`#HEX` canlı renk önizlemeli), **Sistem İzleyici** (CPU, RAM, çoklu disk), **Uygulama Kasası**, **Güç** ve **Bildirimler**.
-  - **Dosya Rafı & Sürükle-Bırak İşlemleri (Drop Actions):** Çentiğe dosya bırakıp tek tıkla **PNG → JPG/WEBP dönüştürme, PDF birleştirme, ZIP sıkıştırma veya Base64 kopyalama**.
-  - **Çoklu Motorlu Hızlı Konsol:** Çentik içinden `=` (0 ms saf Rust matematik/hex/binary çözücü), `PS` (PowerShell), `PY` (Python) ve `JS` (Node.js) çalıştırma.
-- **Donanım Gizlilik Noktaları & Akıllı HUD:** Kamera (yeşil) ve mikrofon (turuncu) kullanımını canlı algılar; sürüklenebilir ses HUD'u, kilit tuşları (Caps/Num/Scroll Lock) ve Rahatsız Etme (DND) modu içerir.
-- **2 Sütunlu Ayarlar & Renk/Gradyan Stüdyosu:** 6 hazır tema, 2 renkli özel gradyan oluşturucu, ekran damlalığı, yapışık çentik / yüzen ada seçeneği ve tıklanabilir çoklu monitör haritası.
-- **Çift Dilli Arayüz (İngilizce & Türkçe):** Windows sistem dilini otomatik algılar (`Auto`) ve Ayarlar'dan yeniden başlatma olmadan tek tıkla `EN / TR` geçişi sunar.
-- **Yayıncı & Oyun Modu:** Ekran paylaşımı ve kayıtlarda %100 görünmezlik (`WDA_EXCLUDEFROMCAPTURE`) ve tam ekran oyunlarda tıklama geçirgenliği (`click-through`).
+  1. **Medya:** Spotify, YouTube Music, Apple Music, VLC ve Windows medya oturumlarını kontrol eder; sürüklenebilir zaman çubuğu, +10/-10 sn atlama, isteğe bağlı dönen plak albüm kapağı ve kapak rengine göre dinamik tema uyumu içerir.
+  2. **Saat, Hava Durumu & Pil:** Canlı saat/tarih, hava durumu ve pil/şarj durum şeridi.
+  3. **Ses Mikseri & 5-Bant Ekolayzır:** Ana ses kontrolü, çıkış cihazı değiştirici, hazır profiller (`Düz / Bas+ / Vokal / Tiz+`), 5 bant EQ ve uygulama bazlı ses sürgüleri.
+  4. **Akıllı Pano Geçmişi:** Çoklu pano geçmişi, ekran görüntüsü önizleme, sabitleme ve `#HEX` renk kodları için canlı renk kutusu.
+  5. **Dosya Rafı & Sürükle-Bırak İşlemleri:** Geçici OLE dosya rafı + tek tıkla `→ JPG / → PNG / → PDF`, `ZIP Yap`, `Base64` ve `Yol Kopyala`.
+  6. **Canlı Sistem İzleyici:** Anlık CPU, GPU & VRAM, RAM, çoklu disk, pil sağlığı ve güç modları.
+  7. **Uygulama Kasası:** `.exe` ve kısayollar için sürükle-bırak hızlı başlatıcı.
+  8. **Güç Kontrolü & Zamanlı Kapatma:** Kapat, Yeniden Başlat, Uyku, Kilitle, Ekranı Kapat, Uyanık Tut ve Zamanlı Kapatma.
+  9. **Bildirim Merkezi:** Aranabilir canlı Windows bildirim geçmişi ve Rahatsız Etme (DND) modu.
+  10. **Çoklu Motorlu Hızlı Konsol:** Çentik içinden `=` (0 ms saf Rust matematik/hex/binary çözücü), `PS` (PowerShell), `PY` (Python) ve `JS` (Node.js) çalıştırma, sabitlenebilir hızlı komutlar ve Windows Terminal'de açma.
+- **Donanım Gizlilik Noktaları & Akıllı HUD:** Kamera (yeşil) ve mikrofon (turuncu) kullanımını sıfır izinle canlı algılar; sürüklenebilir ses HUD'u (%80+ uyarı parlaması) ve kilit tuşları (`Caps / Num / Scroll Lock`) HUD'u içerir.
+- **6 Sayfalık 2 Sütunlu Ayarlar & Gradyan Stüdyosu:** `Genel`, `Görünüm` (6 tema + 2 renkli özel gradyan oluşturucu + ekran damlalığı), `Ekran` (tıklanabilir çoklu monitör haritası + yapışık çentik / yüzen ada + ölçek), `Gizlilik`, `Göz & Medya` (fareyi takip eden canlı gözler) ve `Sekmeler`.
+- **Çift Dilli Arayüz (İngilizce & Türkçe):** Windows sistem dilini otomatik algılar (`Oto`) ve Ayarlar sol altından yeniden başlatma olmadan tek tıkla `EN / TR` geçişi sunar.
+- **Yayıncı & Oyun Modu:** Ekran paylaşımı ve OBS kayıtlarında %100 görünmezlik (`WDA_EXCLUDEFROMCAPTURE`) ve tam ekran oyunlarda tıklama geçirgenliği (`click-through`).
 
 ### Dosya Rafı & Tek Tıkla Sürükle-Bırak İşlemleri (File Shelf & Drop Actions)
 AirNotch, yerel **Windows OLE Sürükle-Bırak** destekli bir geçici **Dosya Rafı** sunar:
