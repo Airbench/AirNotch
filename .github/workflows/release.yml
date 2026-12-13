@@ -49,7 +49,7 @@ jobs:
           $changelog = Get-Content -Raw -Encoding UTF8 CHANGELOG.md
           $pattern = "(?ms)^## \[$([regex]::Escape($tag))\][^\r\n]*\r?\n(.*?)(?=^## \[|\z)"
           if ($changelog -match $pattern) {
-            $notes = $matches[1].Trim()
+            $notes = ($matches[1] -replace '(?s)\r?\n---\s*$', '').Trim()
           } else {
             $notes = "Release $tag"
           }
