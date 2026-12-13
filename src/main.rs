@@ -126,6 +126,7 @@ struct AppState {
     dragging_eq_band: Option<usize>,
     dragging_visual_slider: Option<usize>,
     dragging_tab_slot: Option<(usize, i32, bool)>,
+    dragging_vault_slot: Option<(usize, i32, i32, bool)>,
     shelf_drag_candidate: Option<(Option<usize>, i32, i32)>,
     last_clock_minute: u16,
     last_rgn_rect: RECT,
@@ -266,6 +267,7 @@ fn main() -> windows::core::Result<()> {
                 dragging_eq_band: None,
                 dragging_visual_slider: None,
                 dragging_tab_slot: None,
+                dragging_vault_slot: None,
                 shelf_drag_candidate: None,
                 last_clock_minute: GetLocalTime().wMinute,
                 last_rgn_rect: RECT::default(),
@@ -484,6 +486,37 @@ unsafe extern "system" fn wnd_proc(
                                 } else {
                                     s.dragging_tab_slot = Some((cur_slot, start_x, true));
                                 }
+                            }
+                            return;
+                        }
+                        if let Some((cur_idx, sx, sy, moved)) = s.dragging_vault_slot {
+                            let has_moved = moved || (x - sx).abs() > 6 || (y - sy).abs() > 6;
+                            if has_moved {
+                                s.renderer.vault_drag_index = Some(cur_idx);
+                                if let Some(target_idx) = s.renderer.vault_slot_for_pos(x, y) {
+                                    if target_idx != cur_idx
+                                        && s.shelf.move_vault_item(cur_idx, target_idx)
+                                    {
+                                        s.dragging_vault_slot = Some((target_idx, x, y, true));
+                                        s.renderer.vault_drag_index = Some(target_idx);
+                                    } else {
+                                        s.dragging_vault_slot = Some((cur_idx, sx, sy, true));
+                                    }
+                                } else {
+                                    s.dragging_vault_slot = Some((cur_idx, sx, sy, true));
+                                }
+                                let snap = s.media.snapshot();
+                                let mode = compute_mode(s, &snap);
+                                let _ = s.renderer.render(
+                                    &snap,
+                                    &s.media,
+                                    &s.shelf,
+                                    &s.hud,
+                                    &mut s.clipboard,
+                                    &s.config,
+                                    mode,
+                                    s.active_tab,
+                                );
                             }
                             return;
                         }
@@ -825,6 +858,7 @@ unsafe extern "system" fn wnd_proc(
                             && s.dragging_eq_band.is_none()
                             && s.dragging_visual_slider.is_none()
                             && s.dragging_tab_slot.is_none()
+                            && s.dragging_vault_slot.is_none()
                             && !s.renderer.eyedropper_active
                             && !s.shelf.is_drag_over()
                         {
@@ -903,6 +937,13 @@ unsafe extern "system" fn wnd_proc(
                         if s.active_tab == IslandTab::Shelf {
                             if let Some(target) = s.renderer.hit_test_shelf_drag_target(x, y) {
                                 s.shelf_drag_candidate = Some((target, x, y));
+                            }
+                            return;
+                        }
+                        if s.active_tab == IslandTab::Vault {
+                            if let Some(idx) = s.renderer.hit_test_vault_launch(x, y) {
+                                s.dragging_vault_slot = Some((idx, x, y, false));
+                                captured = true;
                             }
                             return;
                         }
@@ -1049,6 +1090,14 @@ unsafe extern "system" fn wnd_proc(
                                 s.config.save();
                             } else if let Some(new_tab) = s.renderer.hit_test_tab(x, y) {
                                 set_active_tab(s, new_tab);
+                            }
+                        } else if let Some((idx, _sx, _sy, moved)) = s.dragging_vault_slot.take() {
+                            was_dragging = true;
+                            s.renderer.vault_drag_index = None;
+                            if moved {
+                                s.shelf.save_vault();
+                            } else {
+                                s.shelf.launch_vault_item(idx);
                             }
                         } else if let Some(idx) = s.dragging_seek.take() {
                             was_dragging = true;
@@ -2688,6 +2737,7 @@ fn compute_mode(s: &AppState, media: &media::MediaState) -> IslandMode {
         || s.dragging_eq_band.is_some()
         || s.dragging_visual_slider.is_some()
         || s.dragging_tab_slot.is_some()
+        || s.dragging_vault_slot.is_some()
         || s.shelf.is_drag_over()
     {
         IslandMode::Expanded

@@ -6,17 +6,17 @@ use std::sync::{Arc, Mutex};
 use windows::core::{implement, w, Error, Interface, HRESULT, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
     BOOL, DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, DV_E_FORMATETC,
-    E_NOTIMPL, HGLOBAL, HWND, LPARAM, POINTL, S_FALSE, S_OK, WPARAM,
+    E_NOTIMPL, HGLOBAL, HWND, LPARAM, POINTL, SIZE, S_FALSE, S_OK, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP, BITMAPINFO,
-    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP,
 };
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
 use windows::Win32::System::Com::{
-    CoCreateInstance, IAdviseSink, IDataObject, IDataObject_Impl, IEnumFORMATETC, IEnumSTATDATA,
-    IPersistFile, CLSCTX_INPROC_SERVER, DVASPECT_CONTENT, FORMATETC, STGMEDIUM, STGMEDIUM_0,
-    STGM_READ, TYMED_HGLOBAL,
+    CoCreateInstance, CoTaskMemFree, IAdviseSink, IDataObject, IDataObject_Impl, IEnumFORMATETC,
+    IEnumSTATDATA, IPersistFile, CLSCTX_INPROC_SERVER, DVASPECT_CONTENT, FORMATETC, STGMEDIUM,
+    STGMEDIUM_0, STGM_READ, TYMED_HGLOBAL,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::{
@@ -26,11 +26,12 @@ use windows::Win32::System::Ole::{
 };
 use windows::Win32::System::SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS};
 use windows::Win32::UI::Shell::{
-    DragQueryFileW, IShellLinkW, SHGetFileInfoW, ShellExecuteW, ShellLink, DROPFILES, HDROP,
-    SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON,
+    DragQueryFileW, IShellItem, IShellItemImageFactory, IShellLinkW, SHCreateItemFromIDList,
+    SHGetFileInfoW, ShellExecuteW, ShellLink, DROPFILES, HDROP, SHFILEINFOW, SHGFI_ICON,
+    SHGFI_LARGEICON, SHGFI_PIDL, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyIcon, GetIconInfo, PostMessageW, ICONINFO, SW_SHOWNORMAL, WM_APP,
+    DestroyIcon, GetIconInfo, PostMessageW, HICON, ICONINFO, SW_SHOWNORMAL, WM_APP,
 };
 
 pub const WM_APP_SHELF_DRAG_ENTER: u32 = WM_APP + 10;
@@ -200,6 +201,24 @@ impl FileShelf {
                 dir_h.as_ref().map(|d| PCWSTR(d.as_ptr())).unwrap_or(PCWSTR::null()),
                 SW_SHOWNORMAL,
             );
+        }
+    }
+
+    pub fn move_vault_item(&self, from: usize, to: usize) -> bool {
+        if let Ok(mut guard) = self.store.lock() {
+            let len = guard.vault_items.len();
+            if from < len && to < len && from != to {
+                let item = guard.vault_items.remove(from);
+                guard.vault_items.insert(to, item);
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn save_vault(&self) {
+        if let Ok(guard) = self.store.lock() {
+            save_vault_items(&guard.vault_items);
         }
     }
 
@@ -708,6 +727,58 @@ fn resolve_lnk_icon_source(lnk_path: &str) -> Option<String> {
     None
 }
 
+/// Extracts a clean target app logo for UWP / Microsoft Store / Shell PIDL `.lnk` shortcuts
+/// (such as `WhatsApp.lnk` whose `GetPath()` is empty because it targets `shell:AppsFolder\<AUMID>`).
+/// By resolving the target `ITEMIDLIST` directly instead of querying the `.lnk` file, Windows returns
+/// the crisp app logo with NO shortcut arrow overlay.
+fn extract_lnk_pidl_icon_bgra(lnk_path: &str) -> Option<(u32, u32, Vec<u8>)> {
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        let pf: IPersistFile = link.cast().ok()?;
+        let wide: Vec<u16> = lnk_path.encode_utf16().chain(std::iter::once(0)).collect();
+        pf.Load(PCWSTR(wide.as_ptr()), STGM_READ).ok()?;
+
+        let pidl = link.GetIDList().ok()?;
+        if pidl.is_null() {
+            return None;
+        }
+
+        // 1. Prefer IShellItemImageFactory on the resolved target PIDL (crisp 64x64, no arrow overlay)
+        let mut result: Option<(u32, u32, Vec<u8>)> = None;
+        if let Ok(item) = SHCreateItemFromIDList::<IShellItem>(pidl) {
+            if let Ok(factory) = item.cast::<IShellItemImageFactory>() {
+                if let Ok(hbmp) = factory.GetImage(
+                    SIZE { cx: 64, cy: 64 },
+                    SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK,
+                ) {
+                    if !hbmp.is_invalid() {
+                        result = hbitmap_to_bgra(hbmp);
+                        let _ = DeleteObject(hbmp);
+                    }
+                }
+            }
+        }
+
+        // 2. Fallback: SHGetFileInfoW with SHGFI_PIDL on the target PIDL (also no arrow overlay)
+        if result.is_none() {
+            let mut shfi = SHFILEINFOW::default();
+            let res = SHGetFileInfoW(
+                PCWSTR(pidl as *const u16),
+                FILE_ATTRIBUTE_NORMAL,
+                Some(&mut shfi),
+                size_of::<SHFILEINFOW>() as u32,
+                SHGFI_PIDL | SHGFI_ICON | SHGFI_LARGEICON,
+            );
+            if res != 0 && !shfi.hIcon.is_invalid() {
+                result = hicon_to_bgra(shfi.hIcon);
+            }
+        }
+
+        CoTaskMemFree(Some(pidl as *const _));
+        result
+    }
+}
+
 /// Extracts a clean app logo without shortcut arrow overlays for App Vault items.
 fn extract_vault_icon_bgra(path: &str) -> Option<(u32, u32, Vec<u8>)> {
     if path.to_ascii_lowercase().ends_with(".lnk") {
@@ -716,8 +787,105 @@ fn extract_vault_icon_bgra(path: &str) -> Option<(u32, u32, Vec<u8>)> {
                 return Some(icon);
             }
         }
+        if let Some(icon) = extract_lnk_pidl_icon_bgra(path) {
+            return Some(icon);
+        }
     }
     extract_shell_icon_bgra(path)
+}
+
+/// Converts a 32-bit GDI `HBITMAP` into premultiplied BGRA pixels for Direct2D.
+unsafe fn hbitmap_to_bgra(hbmp: HBITMAP) -> Option<(u32, u32, Vec<u8>)> {
+    if hbmp.is_invalid() {
+        return None;
+    }
+    let mut bm = BITMAP::default();
+    let (w, h) = if GetObjectW(
+        hbmp,
+        size_of::<BITMAP>() as i32,
+        Some(&mut bm as *mut _ as *mut _),
+    ) > 0
+        && bm.bmWidth > 0
+        && bm.bmHeight > 0
+    {
+        (bm.bmWidth as u32, bm.bmHeight as u32)
+    } else {
+        return None;
+    };
+
+    let mut bmi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: w as i32,
+            biHeight: -(h as i32), // top-down
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    let mut pixels = vec![0u8; (w * h * 4) as usize];
+    let hdc = CreateCompatibleDC(None);
+    let ok = if !hdc.is_invalid() {
+        GetDIBits(
+            hdc,
+            hbmp,
+            0,
+            h,
+            Some(pixels.as_mut_ptr() as *mut _),
+            &mut bmi,
+            DIB_RGB_COLORS,
+        ) != 0
+    } else {
+        false
+    };
+    if !hdc.is_invalid() {
+        let _ = DeleteDC(hdc);
+    }
+    if !ok {
+        return None;
+    }
+
+    // Some opaque 32-bit GDI bitmaps leave the alpha byte at 0 for all pixels.
+    let has_any_alpha = pixels.chunks_exact(4).any(|px| px[3] != 0);
+    if !has_any_alpha {
+        for px in pixels.chunks_exact_mut(4) {
+            px[3] = 255;
+        }
+    } else {
+        // Premultiply alpha for Direct2D (DXGI_FORMAT_B8G8R8A8_UNORM + D2D1_ALPHA_MODE_PREMULTIPLIED)
+        for px in pixels.chunks_exact_mut(4) {
+            let a = px[3] as u16;
+            px[0] = ((px[0] as u16 * a) / 255) as u8;
+            px[1] = ((px[1] as u16 * a) / 255) as u8;
+            px[2] = ((px[2] as u16 * a) / 255) as u8;
+        }
+    }
+
+    Some((w, h, pixels))
+}
+
+/// Converts a Win32 `HICON` to premultiplied BGRA pixels and destroys the `HICON`.
+unsafe fn hicon_to_bgra(hicon: HICON) -> Option<(u32, u32, Vec<u8>)> {
+    let mut icon_info = ICONINFO::default();
+    if GetIconInfo(hicon, &mut icon_info).is_err() {
+        let _ = DestroyIcon(hicon);
+        return None;
+    }
+
+    let result = hbitmap_to_bgra(icon_info.hbmColor);
+
+    if !icon_info.hbmColor.is_invalid() {
+        let _ = DeleteObject(icon_info.hbmColor);
+    }
+    if !icon_info.hbmMask.is_invalid() {
+        let _ = DeleteObject(icon_info.hbmMask);
+    }
+    let _ = DestroyIcon(hicon);
+
+    result
 }
 
 /// Extracts a native premultiplied BGRA bitmap from the Windows Shell icon of a file/folder/exe.
@@ -735,80 +903,7 @@ pub fn extract_shell_icon_bgra(path: &str) -> Option<(u32, u32, Vec<u8>)> {
         if res == 0 || shfi.hIcon.is_invalid() {
             return None;
         }
-
-        let mut icon_info = ICONINFO::default();
-        if GetIconInfo(shfi.hIcon, &mut icon_info).is_err() {
-            let _ = DestroyIcon(shfi.hIcon);
-            return None;
-        }
-
-        let mut bm = BITMAP::default();
-        let (w, h) = if !icon_info.hbmColor.is_invalid()
-            && GetObjectW(
-                icon_info.hbmColor,
-                size_of::<BITMAP>() as i32,
-                Some(&mut bm as *mut _ as *mut _),
-            ) > 0
-            && bm.bmWidth > 0
-            && bm.bmHeight > 0
-        {
-            (bm.bmWidth as u32, bm.bmHeight as u32)
-        } else {
-            (32u32, 32u32)
-        };
-        let mut bmi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: w as i32,
-                biHeight: -(h as i32), // top-down
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-
-        let mut pixels = vec![0u8; (w * h * 4) as usize];
-        let hdc = CreateCompatibleDC(None);
-        let ok = if !hdc.is_invalid() && !icon_info.hbmColor.is_invalid() {
-            GetDIBits(
-                hdc,
-                icon_info.hbmColor,
-                0,
-                h,
-                Some(pixels.as_mut_ptr() as *mut _),
-                &mut bmi,
-                DIB_RGB_COLORS,
-            ) != 0
-        } else {
-            false
-        };
-
-        if !hdc.is_invalid() {
-            let _ = DeleteDC(hdc);
-        }
-        if !icon_info.hbmColor.is_invalid() {
-            let _ = DeleteObject(icon_info.hbmColor);
-        }
-        if !icon_info.hbmMask.is_invalid() {
-            let _ = DeleteObject(icon_info.hbmMask);
-        }
-        let _ = DestroyIcon(shfi.hIcon);
-
-        if !ok {
-            return None;
-        }
-
-        // Premultiply alpha for Direct2D (DXGI_FORMAT_B8G8R8A8_UNORM + D2D1_ALPHA_MODE_PREMULTIPLIED)
-        for px in pixels.chunks_exact_mut(4) {
-            let a = px[3] as u16;
-            px[0] = ((px[0] as u16 * a) / 255) as u8;
-            px[1] = ((px[1] as u16 * a) / 255) as u8;
-            px[2] = ((px[2] as u16 * a) / 255) as u8;
-        }
-
-        Some((w, h, pixels))
+        hicon_to_bgra(shfi.hIcon)
     }
 }
 

@@ -446,6 +446,7 @@ pub struct IslandRenderer {
     shelf_clear_rect: D2D_RECT_F,
     vault_card_rects: Vec<(D2D_RECT_F, D2D_RECT_F)>,
     vault_clear_rect: D2D_RECT_F,
+    pub vault_drag_index: Option<usize>,
     sys_action_rects: Vec<(D2D_RECT_F, SystemClick)>,
     power_action_rects: Vec<(D2D_RECT_F, PowerAction)>,
     power_confirm: Option<(PowerAction, Instant)>,
@@ -815,6 +816,7 @@ impl IslandRenderer {
                 shelf_clear_rect: D2D_RECT_F::default(),
                 vault_card_rects: Vec::new(),
                 vault_clear_rect: D2D_RECT_F::default(),
+                vault_drag_index: None,
                 sys_action_rects: Vec::new(),
                 power_action_rects: Vec::new(),
                 power_confirm: None,
@@ -1600,6 +1602,29 @@ impl IslandRenderer {
             }
         }
         None
+    }
+
+    /// Maps cursor position inside the App Vault grid to the nearest tile index for drag-reorder.
+    pub fn vault_slot_for_pos(&self, client_x: i32, client_y: i32) -> Option<usize> {
+        if self.vault_card_rects.is_empty() {
+            return None;
+        }
+        let lx = client_x as f32 / self.dpi_scale;
+        let ly = client_y as f32 / self.dpi_scale;
+        let mut best_idx = 0usize;
+        let mut best_d2 = f32::MAX;
+        for (i, &(card, _)) in self.vault_card_rects.iter().enumerate() {
+            let cx = (card.left + card.right) * 0.5;
+            let cy = (card.top + card.bottom) * 0.5;
+            let dx = lx - cx;
+            let dy = ly - cy;
+            let d2 = dx * dx + dy * dy;
+            if d2 < best_d2 {
+                best_d2 = d2;
+                best_idx = i;
+            }
+        }
+        Some(best_idx)
     }
 
     pub fn hit_test_vault_remove(&self, client_x: i32, client_y: i32) -> Option<usize> {
@@ -7529,11 +7554,12 @@ impl IslandRenderer {
             let rm_rect = rect_centered(card_rect.right - 4.0, card_rect.top + 4.0, 6.0);
             self.vault_card_rects.push((card_rect, rm_rect));
 
+            let is_dragged = self.vault_drag_index == Some(i);
             let is_hovered = self
                 .cursor_logical
                 .map(|(mx, my)| point_in_rect(mx, my, card_rect) || point_in_rect(mx, my, rm_rect))
                 .unwrap_or(false);
-            if is_hovered {
+            if is_hovered || is_dragged {
                 hovered_app_name = Some(item.name.as_str());
                 let hover_rr = D2D1_ROUNDED_RECT {
                     rect: card_rect,
@@ -7542,12 +7568,26 @@ impl IslandRenderer {
                 };
                 self.d2d_ctx
                     .FillRoundedRectangle(&hover_rr, &self.btn_hover_brush);
-                self.d2d_ctx
-                    .DrawRoundedRectangle(&hover_rr, &self.border_brush, 0.8, None);
+                self.d2d_ctx.DrawRoundedRectangle(
+                    &hover_rr,
+                    if is_dragged {
+                        &self.accent_brush
+                    } else {
+                        &self.border_brush
+                    },
+                    if is_dragged { 1.5 } else { 0.8 },
+                    None,
+                );
             }
 
             // Crisp compact logo only (no text under icon)
-            let draw_sz = if is_hovered { icon_sz * 1.08 } else { icon_sz };
+            let draw_sz = if is_dragged {
+                icon_sz * 1.12
+            } else if is_hovered {
+                icon_sz * 1.08
+            } else {
+                icon_sz
+            };
             let icon_rect = D2D_RECT_F {
                 left: cx + (tile_sz - draw_sz) * 0.5,
                 top: cy + (tile_sz - draw_sz) * 0.5,
@@ -7573,8 +7613,8 @@ impl IslandRenderer {
                 );
             }
 
-            // Show subtle × remove badge ONLY when hovering that app
-            if is_hovered {
+            // Show subtle × remove badge ONLY when hovering that app (and not dragging)
+            if is_hovered && self.vault_drag_index.is_none() {
                 let rm_rr = D2D1_ROUNDED_RECT {
                     rect: rm_rect,
                     radiusX: 6.0,
@@ -7586,7 +7626,7 @@ impl IslandRenderer {
             }
         }
 
-        // Bottom strip: hovered app name (or drop hint) + Clear
+        // Bottom strip: hovered app name (or drop/reorder hint) + Clear
         let foot_y = top + h - 28.0;
         let hint_r = D2D_RECT_F {
             left: left + pad + 2.0,
@@ -7594,12 +7634,22 @@ impl IslandRenderer {
             right: left + w - pad - 88.0,
             bottom: foot_y + 21.0,
         };
-        let hint_str = match hovered_app_name {
-            Some(name) => format!("{name}  ·  {}", crate::i18n::t("Açmak için tıkla", "Click to launch")),
-            None => String::from(crate::i18n::t(
-                "Açmak için logoya tıkla  ·  Yeni uygulama için sürükle",
-                "Click logo to launch  ·  Drag & drop to add apps",
-            )),
+        let hint_str = if self.vault_drag_index.is_some() {
+            String::from(crate::i18n::t(
+                "Sürükle ve bırak  ·  Yeni sıralama kaydedilecek",
+                "Drag & drop  ·  Release to save new order",
+            ))
+        } else {
+            match hovered_app_name {
+                Some(name) => format!(
+                    "{name}  ·  {}",
+                    crate::i18n::t("Tıkla aç · Sürükle sırala", "Click to launch · Drag to reorder")
+                ),
+                None => String::from(crate::i18n::t(
+                    "Tıkla aç · Sürükle sırala · Yeni uygulama için bırak",
+                    "Click to launch · Drag to reorder · Drop to add",
+                )),
+            }
         };
         let hint_w: Vec<u16> = hint_str.encode_utf16().collect();
         self.d2d_ctx.DrawText(
