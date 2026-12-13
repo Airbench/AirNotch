@@ -74,9 +74,52 @@ pub struct AppAudioSession {
     pub active: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BluetoothDeviceKind {
+    Earbuds,
+    Headphones,
+    Speaker,
+    Generic,
+}
+
+pub fn classify_bt_device(name: &str) -> BluetoothDeviceKind {
+    let l = name.to_lowercase();
+    if [
+        "pods", "buds", "sonic", "tws", "earbud", "freebuds", "liberty", "qcy", "haylou",
+        "enco", "airdots", "wf-", "ear (", "nothing ear", "soundcore", "tune ", "wave ",
+        "tour pro", "kulak içi",
+    ]
+    .iter()
+    .any(|k| l.contains(k))
+    {
+        return BluetoothDeviceKind::Earbuds;
+    }
+    if [
+        "headphone", "headset", "wh-", "quietcomfort", "qc35", "qc45", "studio", "cloud",
+        "arctis", "barracuda", "kraken", "g pro", "major", "momentum", "xm3", "xm4", "xm5",
+        "kulaklık", "jbl live", "jbl ", "stereo", "hands-free",
+    ]
+    .iter()
+    .any(|k| l.contains(k))
+    {
+        return BluetoothDeviceKind::Headphones;
+    }
+    if [
+        "speaker", "flip", "charge", "boom", "soundlink", "hoparlör", "xtreme", "emberton",
+        "go 3", "go 4", "clip ",
+    ]
+    .iter()
+    .any(|k| l.contains(k))
+    {
+        return BluetoothDeviceKind::Speaker;
+    }
+    BluetoothDeviceKind::Generic
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BluetoothDeviceInfo {
     pub name: String,
+    pub kind: BluetoothDeviceKind,
     pub battery: Option<u8>,
 }
 
@@ -123,7 +166,13 @@ pub enum HudKind {
     Mic { muted: bool },
     Screenshot { clip_id: u64, width: u32, height: u32 },
     UsbDrive { letter: char, label: String, connected: bool },
-    BluetoothDevice { name: String, battery: Option<u8>, connected: bool },
+    BluetoothDevice {
+        name: String,
+        kind: BluetoothDeviceKind,
+        battery: Option<u8>,
+        volume: Option<u8>,
+        connected: bool,
+    },
     Notification { app: String, title: String, body: String },
     Toast { title: String, sub: String },
 }
@@ -269,6 +318,22 @@ impl SystemHud {
             .lock()
             .map(|g| g.clone())
             .unwrap_or_default()
+    }
+
+    /// Returns the live Bluetooth battery % matching an audio output device name (e.g. "TECNO Sonic 1").
+    pub fn battery_for_audio_device(&self, dev_name: &str) -> Option<u8> {
+        let dl = dev_name.to_lowercase();
+        let list = self.connected_bt_devices();
+        // 1. Exact or substring match with the specific output device name
+        for d in &list {
+            if let Some(pct) = d.battery {
+                let nl = d.name.to_lowercase();
+                if !nl.is_empty() && (dl.contains(&nl) || nl.contains(&dl)) {
+                    return Some(pct);
+                }
+            }
+        }
+        None
     }
 
     pub fn notifications(&self) -> Vec<NotificationRecord> {
@@ -2370,6 +2435,7 @@ fn run_hud_monitor(
                         .values()
                         .map(|(name, battery)| BluetoothDeviceInfo {
                             name: name.clone(),
+                            kind: classify_bt_device(name),
                             battery: *battery,
                         })
                         .collect();
@@ -2378,31 +2444,96 @@ fn run_hud_monitor(
                 }
                 for (id, (name, battery)) in &cur_bt {
                     if !last_bt.contains_key(id) {
+                        let kind = classify_bt_device(name);
+                        let is_audio = !matches!(kind, BluetoothDeviceKind::Generic);
+                        let vol_now = if is_audio {
+                            master_vol.lock().ok().map(|v| if v.1 { 0 } else { v.0 })
+                        } else {
+                            None
+                        };
                         logger::info(
                             "hud",
-                            format!("Bluetooth cihazı bağlandı: {} (pil: {:?})", name, battery),
+                            format!("Bluetooth cihazı bağlandı: {} ({:?}, pil: {:?}, ses: {:?})", name, kind, battery, vol_now),
                         );
                         push_hud(
                             hwnd_raw,
                             &active,
                             HudKind::BluetoothDevice {
                                 name: name.clone(),
+                                kind,
                                 battery: *battery,
+                                volume: vol_now,
                                 connected: true,
                             },
-                            Duration::from_millis(3800),
+                            Duration::from_millis(4400),
                         );
+                        // Spawn a quick 1.1s follow-up check so late Windows HFP battery & switched endpoint volume update the active HUD live!
+                        if is_audio {
+                            let active_clone = Arc::clone(&active);
+                            let vol_clone = Arc::clone(&master_vol);
+                            let bt_clone = Arc::clone(&bt_devices);
+                            let dev_id = id.clone();
+                            let dev_name = name.clone();
+                            let _ = thread::spawn(move || {
+                                thread::sleep(Duration::from_millis(1100));
+                                let refreshed = read_connected_bluetooth_devices();
+                                if let Some((rname, rbat)) = refreshed.get(&dev_id) {
+                                    let rvol = vol_clone.lock().ok().map(|v| if v.1 { 0 } else { v.0 });
+                                    if let Ok(mut g) = bt_clone.lock() {
+                                        for item in g.iter_mut() {
+                                            if item.name == *rname && rbat.is_some() {
+                                                item.battery = *rbat;
+                                            }
+                                        }
+                                    }
+                                    let mut updated = false;
+                                    if let Ok(mut guard) = active_clone.lock() {
+                                        if let Some(b) = guard.as_mut() {
+                                            if let HudKind::BluetoothDevice {
+                                                name: ref bn,
+                                                battery: ref mut bb,
+                                                volume: ref mut bv,
+                                                connected: true,
+                                                ..
+                                            } = b.kind
+                                            {
+                                                if bn == &dev_name {
+                                                    if rbat.is_some() {
+                                                        *bb = *rbat;
+                                                    }
+                                                    *bv = rvol;
+                                                    updated = true;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if updated {
+                                        unsafe {
+                                            let _ = PostMessageW(
+                                                HWND(hwnd_raw as *mut _),
+                                                WM_APP_HUD_UPDATE,
+                                                WPARAM(0),
+                                                LPARAM(0),
+                                            );
+                                        }
+                                    }
+                                }
+                            });
+                        }
                     }
                 }
                 for (id, (name, _)) in &last_bt {
                     if !cur_bt.contains_key(id) {
+                        let kind = classify_bt_device(name);
                         logger::info("hud", format!("Bluetooth bağlantısı kesildi: {}", name));
                         push_hud(
                             hwnd_raw,
                             &active,
                             HudKind::BluetoothDevice {
                                 name: name.clone(),
+                                kind,
                                 battery: None,
+                                volume: None,
                                 connected: false,
                             },
                             Duration::from_millis(2400),

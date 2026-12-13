@@ -1074,6 +1074,63 @@ pub unsafe fn draw_headphones_icon(
     ctx.FillRoundedRectangle(&right_cup, brush);
 }
 
+/// Crisp AirPods / TWS stemmed earbuds vector silhouette (left + right pair).
+pub unsafe fn draw_earbuds_icon(
+    ctx: &ID2D1DeviceContext,
+    cx: f32,
+    cy: f32,
+    size: f32,
+    brush: &ID2D1SolidColorBrush,
+) {
+    let s = size / 18.0;
+    // Left earbud head + stem
+    let l_head = D2D1_ROUNDED_RECT {
+        rect: D2D_RECT_F {
+            left: cx - 7.6 * s,
+            top: cy - 5.6 * s,
+            right: cx - 1.6 * s,
+            bottom: cy - 0.2 * s,
+        },
+        radiusX: 2.7 * s,
+        radiusY: 2.7 * s,
+    };
+    let l_stem = D2D1_ROUNDED_RECT {
+        rect: D2D_RECT_F {
+            left: cx - 4.0 * s,
+            top: cy - 1.4 * s,
+            right: cx - 1.8 * s,
+            bottom: cy + 6.4 * s,
+        },
+        radiusX: 1.1 * s,
+        radiusY: 1.1 * s,
+    };
+    // Right earbud head + stem (mirrored)
+    let r_head = D2D1_ROUNDED_RECT {
+        rect: D2D_RECT_F {
+            left: cx + 1.6 * s,
+            top: cy - 5.6 * s,
+            right: cx + 7.6 * s,
+            bottom: cy - 0.2 * s,
+        },
+        radiusX: 2.7 * s,
+        radiusY: 2.7 * s,
+    };
+    let r_stem = D2D1_ROUNDED_RECT {
+        rect: D2D_RECT_F {
+            left: cx + 1.8 * s,
+            top: cy - 1.4 * s,
+            right: cx + 4.0 * s,
+            bottom: cy + 6.4 * s,
+        },
+        radiusX: 1.1 * s,
+        radiusY: 1.1 * s,
+    };
+    ctx.FillRoundedRectangle(&l_head, brush);
+    ctx.FillRoundedRectangle(&l_stem, brush);
+    ctx.FillRoundedRectangle(&r_head, brush);
+    ctx.FillRoundedRectangle(&r_stem, brush);
+}
+
 /// Crisp vector Activity / Pulse waveform icon for the System Monitor tab.
 pub unsafe fn draw_activity_icon(
     ctx: &ID2D1DeviceContext,

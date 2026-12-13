@@ -2,6 +2,13 @@
 
 All notable changes to **AirNotch** are documented in this file.
 
+## [v1.5.1] - 2026-12-13
+### Improved
+- **Device-Specific Bluetooth Silhouette, Connect Volume & Audio Tab Name+Battery:**
+  - Added crisp vector **TWS Earbuds** (`draw_earbuds_icon`), **Over-Ear Headphones**, and **Speaker** silhouettes automatically matched to your Bluetooth device (e.g., TECNO Sonic, AirPods, Galaxy Buds, Sony WH/WF, JBL).
+  - The Bluetooth connect HUD now displays the **connected output volume (`Ses %XX` / `Vol XX%`)** with an amber safety highlight above 80% alongside the live circular battery ring (with an automatic 1.1s follow-up refresh once Windows finishes switching the audio endpoint & reading HFP battery).
+  - The **Audio** tab now displays the matching headphone's silhouette and live battery percentage (`%80` / `80%`) directly alongside its name in both the output bar and multi-device picker.
+
 ## [v1.5.0] - 2026-12-13
 ### Added
 - **AirPods-Style Bluetooth Connect/Disconnect HUD & Live Battery Ring (`src/hud.rs`, `src/renderer.rs`):** Added native dynamic `cfgmgr32.dll` PnP battery reading (`DEVPKEY_Bluetooth_Battery`) matched by MAC address & friendly name so Windows Bluetooth headphones, speakers, mice, and controllers display a real-time circular battery ring HUD on connect, a clean bilingual disconnect HUD, and a persistent **`BT XX%`** battery badge inside the **Audio** tab.

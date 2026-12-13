@@ -3647,7 +3647,9 @@ impl IslandRenderer {
             }
             HudKind::BluetoothDevice {
                 name,
+                kind,
                 battery,
+                volume,
                 connected,
             } => {
                 let bt_c = if *connected {
@@ -3665,12 +3667,12 @@ impl IslandRenderer {
                         a: 0.9,
                     }
                 };
-                // Subtle circular halo behind Bluetooth icon (AirPods-style)
+                // Subtle circular halo + device-specific vector silhouette (Earbuds / Headphones / Speaker / BT)
                 let icon_cx = left + 25.0;
                 let halo_el = D2D1_ELLIPSE {
                     point: D2D_POINT_2F { x: icon_cx, y: cy },
-                    radiusX: 13.0,
-                    radiusY: 13.0,
+                    radiusX: 13.5,
+                    radiusY: 13.5,
                 };
                 self.eq_bar_brush.SetColor(&D2D1_COLOR_F {
                     r: bt_c.r,
@@ -3680,20 +3682,36 @@ impl IslandRenderer {
                 });
                 self.d2d_ctx.FillEllipse(&halo_el, &self.eq_bar_brush);
                 self.eq_bar_brush.SetColor(&bt_c);
-                icons::draw_bluetooth_icon(
-                    &self.d2d_ctx,
-                    icon_cx,
-                    cy,
-                    16.5,
-                    &self.eq_bar_brush,
-                );
+                match kind {
+                    crate::hud::BluetoothDeviceKind::Earbuds => {
+                        icons::draw_earbuds_icon(&self.d2d_ctx, icon_cx, cy, 16.5, &self.eq_bar_brush);
+                    }
+                    crate::hud::BluetoothDeviceKind::Headphones => {
+                        icons::draw_headphones_icon(&self.d2d_ctx, icon_cx, cy, 16.5, &self.eq_bar_brush);
+                    }
+                    crate::hud::BluetoothDeviceKind::Speaker => {
+                        icons::draw_volume_icon(
+                            &self.d2d_ctx,
+                            &self.d2d_factory,
+                            icon_cx,
+                            cy,
+                            15.5,
+                            volume.unwrap_or(70),
+                            false,
+                            &self.eq_bar_brush,
+                        );
+                    }
+                    crate::hud::BluetoothDeviceKind::Generic => {
+                        icons::draw_bluetooth_icon(&self.d2d_ctx, icon_cx, cy, 16.5, &self.eq_bar_brush);
+                    }
+                }
 
                 let has_bat = *connected && battery.is_some();
                 let name_r = D2D_RECT_F {
-                    left: left + 44.0,
+                    left: left + 45.0,
                     top: top + 5.0,
                     right: left + w - if has_bat { 46.0 } else { 14.0 },
-                    bottom: top + 24.0,
+                    bottom: top + 23.0,
                 };
                 let name_w: Vec<u16> = name.encode_utf16().collect();
                 self.d2d_ctx.DrawText(
@@ -3705,26 +3723,59 @@ impl IslandRenderer {
                     DWRITE_MEASURING_MODE_NATURAL,
                 );
 
-                let sub_lbl = if *connected {
-                    crate::i18n::t("Bluetooth Bağlandı", "Bluetooth Connected")
+                // Subtitle: Connected output volume % + status (amber warning if > 80%)
+                let (sub_lbl, high_vol) = if *connected {
+                    if let Some(vol) = *volume {
+                        let s = if crate::i18n::is_en() {
+                            format!("Vol {vol}%  ·  Connected")
+                        } else {
+                            format!("Ses %{vol}  ·  Bağlandı")
+                        };
+                        (s, vol > 80)
+                    } else {
+                        (
+                            String::from(crate::i18n::t("Bluetooth Bağlandı", "Bluetooth Connected")),
+                            false,
+                        )
+                    }
                 } else {
-                    crate::i18n::t("Bağlantı Kesildi", "Disconnected")
+                    (
+                        String::from(crate::i18n::t("Bağlantı Kesildi", "Disconnected")),
+                        false,
+                    )
                 };
                 let sub_r = D2D_RECT_F {
-                    left: left + 44.0,
+                    left: left + 45.0,
                     top: top + 23.0,
                     right: left + w - if has_bat { 46.0 } else { 14.0 },
                     bottom: top + h - 4.0,
                 };
                 let sw: Vec<u16> = sub_lbl.encode_utf16().collect();
-                self.d2d_ctx.DrawText(
-                    &sw,
-                    &self.artist_format,
-                    &sub_r,
-                    &self.subtext_brush,
-                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                    DWRITE_MEASURING_MODE_NATURAL,
-                );
+                if high_vol {
+                    self.eq_bar_brush.SetColor(&D2D1_COLOR_F {
+                        r: 1.0,
+                        g: 0.72,
+                        b: 0.24,
+                        a: 1.0,
+                    });
+                    self.d2d_ctx.DrawText(
+                        &sw,
+                        &self.artist_format,
+                        &sub_r,
+                        &self.eq_bar_brush,
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                        DWRITE_MEASURING_MODE_NATURAL,
+                    );
+                } else {
+                    self.d2d_ctx.DrawText(
+                        &sw,
+                        &self.artist_format,
+                        &sub_r,
+                        &self.subtext_brush,
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                        DWRITE_MEASURING_MODE_NATURAL,
+                    );
+                }
 
                 if let Some(pct) = (*battery).filter(|_| *connected) {
                     let bat_c = if pct <= 20 {
@@ -5534,8 +5585,13 @@ impl IslandRenderer {
                     right: pr.right - 8.0,
                     bottom: pr.bottom,
                 };
+                let dev_pill_txt = if let Some(bpct) = hud.battery_for_audio_device(&dev.name) {
+                    format!("{} · %{bpct}", dev.name)
+                } else {
+                    dev.name.clone()
+                };
                 self.draw_glyph_colored(
-                    &dev.name,
+                    &dev_pill_txt,
                     lbl_r,
                     if is_active {
                         &self.text_brush
@@ -5558,7 +5614,16 @@ impl IslandRenderer {
             self.d2d_ctx
                 .DrawRoundedRectangle(&dev_rr, &self.border_brush, 0.65, None);
             let dev_cy = (dev_rect.top + dev_rect.bottom) * 0.5;
-            if dev_hp {
+            let dev_bt_kind = crate::hud::classify_bt_device(&dev_name);
+            if matches!(dev_bt_kind, crate::hud::BluetoothDeviceKind::Earbuds) {
+                icons::draw_earbuds_icon(
+                    &self.d2d_ctx,
+                    dev_rect.left + 16.0,
+                    dev_cy,
+                    13.5,
+                    &self.accent_brush,
+                );
+            } else if dev_hp || matches!(dev_bt_kind, crate::hud::BluetoothDeviceKind::Headphones) {
                 icons::draw_headphones_icon(
                     &self.d2d_ctx,
                     dev_rect.left + 16.0,
@@ -5578,11 +5643,17 @@ impl IslandRenderer {
                     &self.accent_brush,
                 );
             }
-            // Check if any connected Bluetooth device reports battery % to show a live pill badge
-            let bt_bat_badge = hud.connected_bt_devices().into_iter().find_map(|d| {
-                d.battery.map(|pct| (d.name, pct))
+            // Match the active output device's Bluetooth battery % (fallback to any connected BT audio battery if headphone)
+            let active_bt_bat = hud.battery_for_audio_device(&dev_name).or_else(|| {
+                if dev_hp || !matches!(dev_bt_kind, crate::hud::BluetoothDeviceKind::Generic) {
+                    hud.connected_bt_devices()
+                        .into_iter()
+                        .find_map(|d| d.battery)
+                } else {
+                    None
+                }
             });
-            let right_reserve = if bt_bat_badge.is_some() { 154.0 } else { 98.0 };
+            let right_reserve = if active_bt_bat.is_some() { 150.0 } else { 98.0 };
             let dev_lbl_r = D2D_RECT_F {
                 left: dev_rect.left + 30.0,
                 top: dev_rect.top,
@@ -5598,7 +5669,7 @@ impl IslandRenderer {
                 D2D1_DRAW_TEXT_OPTIONS_CLIP,
                 DWRITE_MEASURING_MODE_NATURAL,
             );
-            if let Some((_bt_name, pct)) = bt_bat_badge {
+            if let Some(pct) = active_bt_bat {
                 let bat_c = if pct <= 20 {
                     D2D1_COLOR_F { r: 1.0, g: 0.34, b: 0.30, a: 1.0 }
                 } else if pct <= 50 {
@@ -5607,7 +5678,7 @@ impl IslandRenderer {
                     D2D1_COLOR_F { r: 0.28, g: 0.90, b: 0.54, a: 1.0 }
                 };
                 let badge_r = D2D_RECT_F {
-                    left: dev_rect.right - 148.0,
+                    left: dev_rect.right - 144.0,
                     top: dev_rect.top + 3.0,
                     right: dev_rect.right - 96.0,
                     bottom: dev_rect.bottom - 3.0,
@@ -5626,7 +5697,12 @@ impl IslandRenderer {
                 self.d2d_ctx.FillRoundedRectangle(&badge_rr, &self.eq_bar_brush);
                 self.eq_bar_brush.SetColor(&bat_c);
                 self.d2d_ctx.DrawRoundedRectangle(&badge_rr, &self.eq_bar_brush, 0.75, None);
-                self.draw_glyph_colored(&format!("BT {pct}%"), badge_r, &self.eq_bar_brush);
+                let bat_txt = if crate::i18n::is_en() {
+                    format!("{pct}%")
+                } else {
+                    format!("%{pct}")
+                };
+                self.draw_glyph_colored(&bat_txt, badge_r, &self.eq_bar_brush);
             }
             let switch_lbl = if dev_total >= 2 {
                 format!("({}/{}) {} ▾", dev_idx + 1, dev_total, crate::i18n::t("Seç", "Switch"))
