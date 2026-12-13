@@ -38,8 +38,8 @@
   1. **Media:** Controls Spotify, YouTube Music, Apple Music, VLC, and Windows SMTC sessions with draggable seek bar, +10/-10s skip, optional vinyl cover art, and adaptive album-color theming.
   2. **Clock & Weather:** Live clock, date, and cached weather panel.
   3. **Audio & Equalizer:** Live volume control, audio visualizer, and EQ preset integration.
-  4. **Clipboard History:** Multi-item clipboard manager with live `#HEX` color swatch previews and pinned snippets.
-  5. **File Shelf & Drop Actions:** Drag-and-drop temporary file shelf + one-click **PNG → JPG/WEBP conversion, PDF merge, ZIP archive, and Base64 copy**.
+  4. **Clipboard History:** Multi-item clipboard manager with **instant live search**, **1-click auto-paste (`Ctrl+V`)** into your previous window, `#HEX` color swatch previews, pinned snippets, plus quick **Snip** & **Color Pick** buttons.
+  5. **File Shelf & Drop Actions:** Drag-and-drop temporary file shelf + native **Region Screenshot Snip** & **Color Picker (`#HEX`)** + one-click **PNG → JPG/WEBP conversion, PDF merge, ZIP archive, and Base64 copy**.
   6. **System Monitor:** Real-time CPU, RAM, and multi-disk telemetry.
   7. **App Vault, Power & Notifications:** Quick launcher, power shortcuts, and silent notification history (with DND mode).
   8. **Multi-Engine Quick Console:** Instant in-notch runner supporting `=` (0 ms native Rust math/hex/binary evaluator), `PS` (PowerShell), `PY` (Python), and `JS` (Node.js) with pinned snippets, 15s timeout protection, and Windows Terminal handoff.
@@ -61,10 +61,11 @@ AirNotch includes a native **OLE Drag & Drop File Shelf** inspired by macOS drop
   - `Base64` / `Copy Path`: Copy a file's Base64 payload (≤ 5 MB) or full paths straight to the clipboard
 
 ### App Vault (Quick Launcher)
-Drag and drop any `.exe` or shortcut (`.lnk`) onto the **App Vault** tab to pin your favorite apps directly inside the notch:
-- **Clean Native & Store App Icons:** Automatically extracts crisp native Windows icons—including Microsoft Store / UWP shortcuts (e.g. WhatsApp) via Shell PIDL resolution—with **no Windows shortcut arrow overlay**.
+Drag and drop any `.exe`, folder, or shortcut (`.lnk`) onto the **App Vault** tab—or click **`+ URL`**—to pin your favorite apps, folders, and websites directly inside the notch:
+- **Clean Native & Store App Icons:** Automatically extracts crisp native Windows icons—including Microsoft Store / UWP shortcuts (e.g. WhatsApp) via Shell PIDL resolution—with **no Windows shortcut arrow overlay**, plus crisp vector globe badges for web links.
+- **Right-Click Context Menu:** Right-click any tile to **Run as Administrator**, **Open File Location**, **Copy URL**, or remove it.
 - **Drag-and-Drop Reordering:** Freely drag pinned app tiles across rows to arrange your launcher order with live visual feedback and automatic persistence.
-- **1-Click Launch & Persistent Storage:** Launch apps with a single click from anywhere on your desktop; pinned entries persist across restarts.
+- **1-Click Launch & Persistent Storage:** Launch apps, folders, and URLs with a single click from anywhere on your desktop; pinned entries persist across restarts.
 
 ### Architecture
 
@@ -128,8 +129,8 @@ cargo build --release
   1. **Medya:** Spotify, YouTube Music, Apple Music, VLC ve Windows medya oturumlarını kontrol eder; sürüklenebilir zaman çubuğu, +10/-10 sn atlama, isteğe bağlı dönen plak albüm kapağı ve kapak rengine göre dinamik tema uyumu içerir.
   2. **Saat, Hava Durumu & Pil:** Canlı saat/tarih, hava durumu ve pil/şarj durum şeridi.
   3. **Ses Mikseri & 5-Bant Ekolayzır:** Ana ses kontrolü, çıkış cihazı değiştirici, hazır profiller (`Düz / Bas+ / Vokal / Tiz+`), 5 bant EQ ve uygulama bazlı ses sürgüleri.
-  4. **Akıllı Pano Geçmişi:** Çoklu pano geçmişi, ekran görüntüsü önizleme, sabitleme ve `#HEX` renk kodları için canlı renk kutusu.
-  5. **Dosya Rafı & Sürükle-Bırak İşlemleri:** Geçici OLE dosya rafı + tek tıkla `→ JPG / → PNG / → PDF`, `ZIP Yap`, `Base64` ve `Yol Kopyala`.
+  4. **Akıllı Pano Geçmişi:** **Anında canlı arama**, tıklayınca önceki pencereye **otomatik yapıştırma (`Ctrl+V`)**, ekran görüntüsü önizleme, sabitleme, `#HEX` renk kutusu ve tek tıkla **Ekran Görüntüsü / Renk Seçici**.
+  5. **Dosya Rafı & Sürükle-Bırak İşlemleri:** Geçici OLE dosya rafı + yerel **Bölgesel Ekran Görüntüsü (`Snip`)** ve **Renk Seçici (`#HEX`)** + tek tıkla `→ JPG / → PNG / → PDF`, `ZIP Yap`, `Base64` ve `Yol Kopyala`.
   6. **Canlı Sistem İzleyici:** Anlık CPU, GPU & VRAM, RAM, çoklu disk, pil sağlığı ve güç modları.
   7. **Uygulama Kasası:** `.exe` ve kısayollar için sürükle-bırak hızlı başlatıcı.
   8. **Güç Kontrolü & Zamanlı Kapatma:** Kapat, Yeniden Başlat, Uyku, Kilitle, Ekranı Kapat, Uyanık Tut ve Zamanlı Kapatma.
@@ -152,10 +153,11 @@ AirNotch, yerel **Windows OLE Sürükle-Bırak** destekli bir geçici **Dosya Ra
   - `Base64` / `Yol Kopyala`: Tekil dosyanın Base64 metnini (≤ 5 MB) veya dosya yollarını panoya kopyalama
 
 ### Uygulama Kasası (Hızlı Başlatıcı)
-İstediğin `.exe` veya kısayol (`.lnk`) dosyalarını **Uygulama Kasası** sekmesine sürükleyip bırakarak favori uygulamalarını çentiğe sabitleyebilirsin:
-- **Temiz Yerel & Mağaza Uygulaması İkonları:** Klasik `.exe` ve kısayolların yanı sıra Microsoft Store / UWP kısayollarının (örn. WhatsApp) logolarını da **Windows kısayol oku olmadan** yüksek netlikte çıkarır.
+İstediğin `.exe`, klasör veya kısayol (`.lnk`) dosyalarını **Uygulama Kasası** sekmesine sürükleyip bırakarak—ya da **`+ URL`** butonuyla web sitelerini sabitleyerek—favorilerini çentiğe ekleyebilirsin:
+- **Temiz Yerel & Mağaza Uygulaması İkonları:** Klasik `.exe`, klasör ve kısayolların yanı sıra Microsoft Store / UWP kısayollarının (örn. WhatsApp) logolarını da **Windows kısayol oku olmadan** yüksek netlikte çıkarır; web linkleri için vektörel küre ikonu çizer.
+- **Sağ Tık Menüsü:** Herhangi bir ikona sağ tıklayarak **Yönetici olarak çalıştır**, **Dosya konumunu aç**, **Bağlantıyı kopyala** veya kaldır işlemlerine anında ulaşabilirsin.
 - **Sürükle-Bırak Sıralama:** Sabitlenen uygulama ikonlarını satırlar arasında sürükleyip bırakarak istediğin sıraya kolayca dizebilirsin; yeni sıra otomatik kaydedilir.
-- **Tek Tıkla Başlatma & Kalıcı Kayıt:** Masaüstünün her yerinden tek tıkla uygulama açar; sabitlenen uygulamalar yeniden başlatmalarda korunur.
+- **Tek Tıkla Başlatma & Kalıcı Kayıt:** Masaüstünün her yerinden tek tıkla uygulama, klasör veya site açar; sabitlenen öğeler yeniden başlatmalarda korunur.
 
 ### Mimari
 
