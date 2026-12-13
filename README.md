@@ -63,7 +63,7 @@ AirNotch includes a native **OLE Drag & Drop File Shelf** inspired by macOS drop
 ### App Vault (Quick Launcher)
 Drag and drop any `.exe`, folder, or shortcut (`.lnk`) onto the **App Vault** tab—or click **`+ URL`**—to pin your favorite apps, folders, and websites directly inside the notch:
 - **Clean Native & Store App Icons:** Automatically extracts crisp native Windows icons—including Microsoft Store / UWP shortcuts (e.g. WhatsApp) via Shell PIDL resolution—with **no Windows shortcut arrow overlay**, plus crisp vector globe badges for web links.
-- **Right-Click Context Menu:** Right-click any tile to **Run as Administrator**, **Open File Location**, **Copy URL**, or remove it.
+- **Native Direct2D Right-Click Menu (2 Styles):** Right-click any tile without closing the notch to **Run as Administrator**, **Open File Location**, **Copy URL**, or remove it—switchable in Settings between an **Action Bar** and a **Dark Glass Popover Card**.
 - **Drag-and-Drop Reordering:** Freely drag pinned app tiles across rows to arrange your launcher order with live visual feedback and automatic persistence.
 - **1-Click Launch & Persistent Storage:** Launch apps, folders, and URLs with a single click from anywhere on your desktop; pinned entries persist across restarts.
 
@@ -155,7 +155,7 @@ AirNotch, yerel **Windows OLE Sürükle-Bırak** destekli bir geçici **Dosya Ra
 ### Uygulama Kasası (Hızlı Başlatıcı)
 İstediğin `.exe`, klasör veya kısayol (`.lnk`) dosyalarını **Uygulama Kasası** sekmesine sürükleyip bırakarak—ya da **`+ URL`** butonuyla web sitelerini sabitleyerek—favorilerini çentiğe ekleyebilirsin:
 - **Temiz Yerel & Mağaza Uygulaması İkonları:** Klasik `.exe`, klasör ve kısayolların yanı sıra Microsoft Store / UWP kısayollarının (örn. WhatsApp) logolarını da **Windows kısayol oku olmadan** yüksek netlikte çıkarır; web linkleri için vektörel küre ikonu çizer.
-- **Sağ Tık Menüsü:** Herhangi bir ikona sağ tıklayarak **Yönetici olarak çalıştır**, **Dosya konumunu aç**, **Bağlantıyı kopyala** veya kaldır işlemlerine anında ulaşabilirsin.
+- **Yerel Direct2D Sağ Tık Menüsü (2 Stil):** Herhangi bir ikona çentiği kapatmadan sağ tıklayarak **Yönetici olarak çalıştır**, **Dosya konumunu aç**, **Bağlantıyı kopyala** veya kaldır işlemlerine ulaş; Ayarlar'dan **Aksiyon Şeridi** veya **Koyu Cam Kart** stilini seç.
 - **Sürükle-Bırak Sıralama:** Sabitlenen uygulama ikonlarını satırlar arasında sürükleyip bırakarak istediğin sıraya kolayca dizebilirsin; yeni sıra otomatik kaydedilir.
 - **Tek Tıkla Başlatma & Kalıcı Kayıt:** Masaüstünün her yerinden tek tıkla uygulama, klasör veya site açar; sabitlenen öğeler yeniden başlatmalarda korunur.
 
