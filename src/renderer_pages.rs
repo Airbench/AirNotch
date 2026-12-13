@@ -153,6 +153,46 @@ impl IslandRenderer {
             );
         }
 
+        // 1-Click Update / Version check pill right above language switcher
+        let upd_r = D2D_RECT_F {
+            left: side_x,
+            top: top + h - 49.0,
+            right: side_x + side_w,
+            bottom: top + h - 29.0,
+        };
+        let (upd_lbl, upd_active, upd_click) = match self.update_status.clone() {
+            crate::updater::UpdateStatus::Available(info) => (
+                if crate::i18n::is_en() {
+                    format!("↑ Update {}", info.version)
+                } else {
+                    format!("↑ Güncelle {}", info.version)
+                },
+                true,
+                SettingsClick::InstallUpdate,
+            ),
+            crate::updater::UpdateStatus::Downloading => (
+                String::from(crate::i18n::t("İndiriliyor...", "Updating...")),
+                true,
+                SettingsClick::InstallUpdate,
+            ),
+            crate::updater::UpdateStatus::Checking => (
+                String::from(crate::i18n::t("Kontrol...", "Checking...")),
+                false,
+                SettingsClick::CheckUpdate,
+            ),
+            crate::updater::UpdateStatus::UpToDate => (
+                format!("v{} ✓", env!("CARGO_PKG_VERSION")),
+                false,
+                SettingsClick::CheckUpdate,
+            ),
+            crate::updater::UpdateStatus::Idle | crate::updater::UpdateStatus::Failed(_) => (
+                format!("v{} ↻", env!("CARGO_PKG_VERSION")),
+                false,
+                SettingsClick::CheckUpdate,
+            ),
+        };
+        self.draw_settings_pill(upd_r, &upd_lbl, upd_active, upd_click);
+
         // Language switcher pill at bottom of sidebar (Auto | EN | TR)
         let lang_r = D2D_RECT_F {
             left: side_x,

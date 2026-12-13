@@ -201,6 +201,8 @@ pub enum SettingsClick {
     CycleLanguage,
     ToggleOpenTrigger,
     ToggleVaultMenuStyle,
+    CheckUpdate,
+    InstallUpdate,
     CycleHoverDelay,
     CycleCompactScroll,
     CycleMusicPlayer,
@@ -468,6 +470,7 @@ pub struct IslandRenderer {
     pub vault_ctx_index: Option<usize>,
     vault_ctx_action_rects: Vec<(D2D_RECT_F, u8)>,
     vault_ctx_card_rect: D2D_RECT_F,
+    pub update_status: crate::updater::UpdateStatus,
     sys_action_rects: Vec<(D2D_RECT_F, SystemClick)>,
     power_action_rects: Vec<(D2D_RECT_F, PowerAction)>,
     power_confirm: Option<(PowerAction, Instant)>,
@@ -854,6 +857,7 @@ impl IslandRenderer {
                 vault_ctx_index: None,
                 vault_ctx_action_rects: Vec::new(),
                 vault_ctx_card_rect: D2D_RECT_F::default(),
+                update_status: crate::updater::UpdateStatus::Idle,
                 sys_action_rects: Vec::new(),
                 power_action_rects: Vec::new(),
                 power_confirm: None,
@@ -4691,6 +4695,24 @@ impl IslandRenderer {
         );
         if rot.abs() > 0.05 {
             self.d2d_ctx.SetTransform(&Matrix3x2::identity());
+        }
+        // Glowing emerald badge dot when a newer GitHub release is available
+        if matches!(self.update_status, crate::updater::UpdateStatus::Available(_)) {
+            let dot = D2D1_ELLIPSE {
+                point: D2D_POINT_2F {
+                    x: gear_rect.right - 2.0,
+                    y: gear_rect.top + 2.0,
+                },
+                radiusX: 3.4,
+                radiusY: 3.4,
+            };
+            self.eq_bar_brush.SetColor(&D2D1_COLOR_F {
+                r: 0.13,
+                g: 0.77,
+                b: 0.37,
+                a: 1.0,
+            });
+            self.d2d_ctx.FillEllipse(&dot, &self.eq_bar_brush);
         }
 
         // App exit button cleanly pinned at top-right with vector power symbol

@@ -49,7 +49,10 @@ use tray::{
     TrayIcon, CMD_CLEAR_LOG, CMD_EXIT, CMD_OPEN_LIVE_LOG, CMD_OPEN_LOG_DIR, CMD_OPEN_RELEASES,
     CMD_TOGGLE_AUTOSTART, CMD_TOGGLE_FULLSCREEN_HIDE, WM_APP_TRAY,
 };
-use updater::{UpdateChecker, WM_APP_UPDATE_AVAILABLE};
+use updater::{
+    UpdateChecker, UpdateStatus, UPDATE_RESTART_WPARAM, WM_APP_UPDATE_AVAILABLE,
+    WM_APP_UPDATE_STATUS,
+};
 use windows::core::w;
 use windows::Win32::Foundation::{
     GetLastError, BOOL, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
@@ -152,10 +155,28 @@ fn main() -> windows::core::Result<()> {
         let _ = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
-        let _mutex = CreateMutexW(None, true, w!("Local\\AirNotch.SingleInstance"))?;
+        let is_restarting = std::env::args().any(|a| a == "--updated");
+        let mut _mutex = CreateMutexW(None, true, w!("Local\\AirNotch.SingleInstance"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            logger::info("startup", "Zaten çalışan bir örnek bulundu, çıkılıyor.");
-            return Ok(());
+            if is_restarting {
+                let mut acquired = false;
+                for _ in 0..24 {
+                    let _ = windows::Win32::Foundation::CloseHandle(_mutex);
+                    std::thread::sleep(Duration::from_millis(150));
+                    _mutex = CreateMutexW(None, true, w!("Local\\AirNotch.SingleInstance"))?;
+                    if GetLastError() != ERROR_ALREADY_EXISTS {
+                        acquired = true;
+                        break;
+                    }
+                }
+                if !acquired {
+                    logger::info("startup", "Güncelleme sonrası eski örnek kapanmadı, çıkılıyor.");
+                    return Ok(());
+                }
+            } else {
+                logger::info("startup", "Zaten çalışan bir örnek bulundu, çıkılıyor.");
+                return Ok(());
+            }
         }
 
         let _ = OleInitialize(None);
@@ -1443,6 +1464,18 @@ unsafe extern "system" fn wnd_proc(
                                         s.config.vault_menu_style = if s.config.vault_menu_style == 0 { 1 } else { 0 };
                                         s.config.save();
                                     }
+                                    SettingsClick::CheckUpdate => {
+                                        s.updater.check_now();
+                                        s.renderer.update_status = s.updater.status();
+                                    }
+                                    SettingsClick::InstallUpdate => {
+                                        s.updater.download_and_install();
+                                        s.renderer.update_status = s.updater.status();
+                                        s.hud.push_toast(
+                                            String::from(crate::i18n::t("Güncelleme İndiriliyor...", "Downloading Update...")),
+                                            String::from(crate::i18n::t("SHA-256 doğrulaması ile kurulacak", "Verifying SHA-256 & restarting")),
+                                        );
+                                    }
                                     SettingsClick::CycleHoverDelay => {
                                         s.config.cycle_hover_delay();
                                     }
@@ -2543,6 +2576,7 @@ unsafe extern "system" fn wnd_proc(
             APP_STATE.with(|cell| {
                 if let Ok(mut guard) = cell.try_borrow_mut() {
                     if let Some(s) = guard.as_mut() {
+                        s.renderer.update_status = s.updater.status();
                         if let Some(info) = s.updater.latest_available() {
                             let msg = if i18n::is_en() {
                                 format!("Update available: {}", info.version)
@@ -2550,7 +2584,60 @@ unsafe extern "system" fn wnd_proc(
                                 format!("Yeni sürüm mevcut: {}", info.version)
                             };
                             s.renderer.settings_feedback =
-                                Some((msg, Instant::now() + Duration::from_secs(8)));
+                                Some((msg, Instant::now() + Duration::from_secs(10)));
+                            s.hud.push_toast(
+                                String::from(i18n::t("AirNotch Güncellemesi ✨", "AirNotch Update ✨")),
+                                if i18n::is_en() {
+                                    format!("{} ready · 1-click update in Settings", info.version)
+                                } else {
+                                    format!("{} mevcut · Ayarlar'dan tek tıkla güncelle", info.version)
+                                },
+                            );
+                        }
+                        wake_animation(s);
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_APP_UPDATE_STATUS => {
+            if wparam.0 == UPDATE_RESTART_WPARAM {
+                TrayIcon::request_exit(hwnd);
+                return LRESULT(0);
+            }
+            APP_STATE.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(s) = guard.as_mut() {
+                        let st = s.updater.status();
+                        s.renderer.update_status = st.clone();
+                        match st {
+                            UpdateStatus::Available(info) => {
+                                s.renderer.settings_feedback = Some((
+                                    if i18n::is_en() {
+                                        format!("Update ready: {} (click ↑ to install)", info.version)
+                                    } else {
+                                        format!("Güncelleme hazır: {} (kurmak için ↑ tıkla)", info.version)
+                                    },
+                                    Instant::now() + Duration::from_secs(8),
+                                ));
+                            }
+                            UpdateStatus::UpToDate => {
+                                s.renderer.settings_feedback = Some((
+                                    String::from(i18n::t("AirNotch güncel ✓", "AirNotch is up to date ✓")),
+                                    Instant::now() + Duration::from_secs(4),
+                                ));
+                            }
+                            UpdateStatus::Failed(err) => {
+                                s.renderer.settings_feedback = Some((
+                                    format!("{}: {err}", i18n::t("Güncelleme hatası", "Update error")),
+                                    Instant::now() + Duration::from_secs(6),
+                                ));
+                                s.hud.push_toast(
+                                    String::from(i18n::t("Güncelleme Başarısız", "Update Failed")),
+                                    err,
+                                );
+                            }
+                            _ => {}
                         }
                         wake_animation(s);
                     }
@@ -2706,8 +2793,17 @@ unsafe extern "system" fn wnd_proc(
                             CMD_OPEN_LOG_DIR => logger::open_log_folder(),
                             CMD_CLEAR_LOG => logger::clear_log(),
                             CMD_OPEN_RELEASES => {
-                                let url = s.updater.latest_available().map(|u| u.url);
-                                updater::open_releases_page(url.as_deref());
+                                if s.updater.latest_available().is_some() {
+                                    s.updater.download_and_install();
+                                    s.renderer.update_status = s.updater.status();
+                                    s.hud.push_toast(
+                                        String::from(i18n::t("Güncelleme İndiriliyor...", "Downloading Update...")),
+                                        String::from(i18n::t("SHA-256 doğrulaması ile kurulacak", "Verifying SHA-256 & restarting")),
+                                    );
+                                    wake_animation(s);
+                                } else {
+                                    updater::open_releases_page(None);
+                                }
                             }
                             CMD_EXIT => {
                                 logger::info("lifecycle", "Kullanıcı sistem tepsisinden çıkış istedi.");

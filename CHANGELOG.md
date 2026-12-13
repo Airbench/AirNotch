@@ -2,6 +2,11 @@
 
 All notable changes to **AirNotch** are documented in this file.
 
+## [v1.4.0] - 2026-12-13
+### Added
+- **1-Click SHA-256 Verified Self-Updater (`src/updater.rs`):** AirNotch can now download the latest `airnotch-windows-x64.exe` and `SHA256SUMS.txt` directly from GitHub Releases over native `WinHttp`, verify the binary with a built-in pure-Rust FIPS 180-4 SHA-256 check, safely swap the running executable (`.old` cleanup on next boot), and automatically restart into the new version without opening a browser.
+- **Visible Update Notifications & Manual Check:** Added a glowing emerald notification dot (`●`) on the Settings gear icon, an automatic startup HUD toast when a newer version is detected, and a permanent **Version / 1-Click Update (`↑ Güncelle / ↑ Update`)** pill in the Settings sidebar (with manual refresh).
+
 ## [v1.3.1] - 2026-12-13
 ### Improved
 - **Native Direct2D In-Notch Vault Right-Click Menus:** Replaced the classic white Win32 popup menu with two theme-matched, zero-focus-loss Direct2D in-notch menu styles selectable in **Settings → General (`Kasa Sağ Tık Menüsü / Vault Right-Click Menu`)**:
