@@ -2,6 +2,13 @@
 
 All notable changes to **AirNotch** are documented in this file.
 
+## [v1.2.1] - 2026-12-13
+### Added
+- **App Vault Drag-and-Drop Reordering:** Drag and drop any pinned app icon inside the App Vault (`Uygulama Kasası`) to reorder your shortcuts freely across rows, with live visual feedback and automatic persistence.
+
+### Fixed
+- **Clean UWP / Microsoft Store Shortcut Icons:** Resolved `.lnk` target `ITEMIDLIST` (PIDL) via `IShellItemImageFactory` (64×64, `SIIGBF_ICONONLY`) with `SHGFI_PIDL` fallback so Microsoft Store / UWP shortcuts (e.g. WhatsApp) render crisp native app logos without the Windows shortcut arrow overlay.
+
 ## [v1.2.0] - 2026-12-12
 ### Added
 - **Silent GitHub Releases Update Checker (`src/updater.rs`):** Zero-dependency native `WinHttp` background check (8s after startup, every 12h) with non-intrusive feedback and 1-click Releases link in the system tray menu.
