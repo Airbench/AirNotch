@@ -203,6 +203,8 @@ pub enum SettingsClick {
     ToggleVaultMenuStyle,
     CheckUpdate,
     InstallUpdate,
+    ScrollSidebarDown,
+    ScrollSidebarUp,
     CycleHoverDelay,
     CycleCompactScroll,
     CycleMusicPlayer,
@@ -471,6 +473,9 @@ pub struct IslandRenderer {
     vault_ctx_action_rects: Vec<(D2D_RECT_F, u8)>,
     vault_ctx_card_rect: D2D_RECT_F,
     pub update_status: crate::updater::UpdateStatus,
+    pub settings_sidebar_scroll: f32,
+    settings_sidebar_max_scroll: f32,
+    settings_sidebar_rect: D2D_RECT_F,
     sys_action_rects: Vec<(D2D_RECT_F, SystemClick)>,
     power_action_rects: Vec<(D2D_RECT_F, PowerAction)>,
     power_confirm: Option<(PowerAction, Instant)>,
@@ -858,6 +863,9 @@ impl IslandRenderer {
                 vault_ctx_action_rects: Vec::new(),
                 vault_ctx_card_rect: D2D_RECT_F::default(),
                 update_status: crate::updater::UpdateStatus::Idle,
+                settings_sidebar_scroll: 0.0,
+                settings_sidebar_max_scroll: 0.0,
+                settings_sidebar_rect: D2D_RECT_F::default(),
                 sys_action_rects: Vec::new(),
                 power_action_rects: Vec::new(),
                 power_confirm: None,
@@ -1184,8 +1192,17 @@ impl IslandRenderer {
     }
 
     pub fn scroll_settings(&mut self, delta: i32) {
-        let step = if delta < 0 { 26.0 } else { -26.0 };
-        self.settings_scroll_offset = (self.settings_scroll_offset + step).clamp(0.0, 130.0);
+        let step = if delta < 0 { 28.0 } else { -28.0 };
+        let over_sidebar = self
+            .cursor_logical
+            .map(|(mx, my)| point_in_rect(mx, my, self.settings_sidebar_rect))
+            .unwrap_or(false);
+        if over_sidebar && self.settings_sidebar_max_scroll > 0.5 {
+            self.settings_sidebar_scroll =
+                (self.settings_sidebar_scroll + step).clamp(0.0, self.settings_sidebar_max_scroll);
+        } else {
+            self.settings_scroll_offset = (self.settings_scroll_offset + step).clamp(0.0, 130.0);
+        }
     }
 
     pub fn apply_builder_hsl(&mut self) {

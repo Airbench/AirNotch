@@ -1476,6 +1476,13 @@ unsafe extern "system" fn wnd_proc(
                                             String::from(crate::i18n::t("SHA-256 doğrulaması ile kurulacak", "Verifying SHA-256 & restarting")),
                                         );
                                     }
+                                    SettingsClick::ScrollSidebarDown => {
+                                        s.renderer.settings_sidebar_scroll =
+                                            (s.renderer.settings_sidebar_scroll + 56.0).min(1000.0);
+                                    }
+                                    SettingsClick::ScrollSidebarUp => {
+                                        s.renderer.settings_sidebar_scroll = 0.0;
+                                    }
                                     SettingsClick::CycleHoverDelay => {
                                         s.config.cycle_hover_delay();
                                     }

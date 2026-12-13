@@ -2,6 +2,10 @@
 
 All notable changes to **AirNotch** are documented in this file.
 
+## [v1.4.1] - 2026-12-13
+### Fixed
+- **Scrollable Settings Sidebar:** Added a clipped scrollable viewport, sleek 3px vertical scrollbar thumb, mouse-wheel scrolling, and a clickable `▼ / ▲` scroll bar to the Settings left sidebar so category tabs (`Sekmeler`) never overlap with the `v1.4.x` update pill at the bottom.
+
 ## [v1.4.0] - 2026-12-13
 ### Added
 - **1-Click SHA-256 Verified Self-Updater (`src/updater.rs`):** AirNotch can now download the latest `airnotch-windows-x64.exe` and `SHA256SUMS.txt` directly from GitHub Releases over native `WinHttp`, verify the binary with a built-in pure-Rust FIPS 180-4 SHA-256 check, safely swap the running executable (`.old` cleanup on next boot), and automatically restart into the new version without opening a browser.

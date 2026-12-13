@@ -44,23 +44,80 @@ impl IslandRenderer {
             (SettingsSubTab::Tabs, crate::i18n::t("Sekmeler", "Tabs"), (0.19, 0.78, 0.35)),
         ];
 
-        let item_h = ((h - 38.0 - 5.0 * 2.5) / 6.0).clamp(22.0, 27.0);
+        let item_h = 25.0;
         let item_gap = 2.5;
         let side_top = top + 6.0;
+        // Reserve clean space at the bottom for the scroll arrow (14px), Update pill (20px), and Language pill (20px)
+        let upd_r = D2D_RECT_F {
+            left: side_x,
+            top: top + h - 48.0,
+            right: side_x + side_w,
+            bottom: top + h - 28.0,
+        };
+        let scroll_btn_h = 13.0;
+        let scroll_btn_r = D2D_RECT_F {
+            left: side_x,
+            top: upd_r.top - scroll_btn_h - 3.0,
+            right: side_x + side_w,
+            bottom: upd_r.top - 3.0,
+        };
+        let side_view_bottom = scroll_btn_r.top - 3.0;
+        let view_h = (side_view_bottom - side_top).max(40.0);
+        let total_h = cats.len() as f32 * item_h + (cats.len().saturating_sub(1)) as f32 * item_gap;
+        let max_scroll = (total_h - view_h).max(0.0);
+        self.settings_sidebar_max_scroll = max_scroll;
+        self.settings_sidebar_scroll = self.settings_sidebar_scroll.clamp(0.0, max_scroll);
+        let side_view_rect = D2D_RECT_F {
+            left: side_x - 2.0,
+            top: side_top,
+            right: side_x + side_w + 2.0,
+            bottom: side_view_bottom,
+        };
+        self.settings_sidebar_rect = D2D_RECT_F {
+            left: side_x - 2.0,
+            top: side_top,
+            right: side_x + side_w + 2.0,
+            bottom: upd_r.top,
+        };
+
+        let item_w = if max_scroll > 0.5 { side_w - 6.0 } else { side_w };
+
+        self.d2d_ctx
+            .PushAxisAlignedClip(&side_view_rect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 
         for (i, &(sub, label, (br, bg, bb))) in cats.iter().enumerate() {
-            let iy = side_top + i as f32 * (item_h + item_gap);
+            let iy = side_top + i as f32 * (item_h + item_gap) - self.settings_sidebar_scroll;
             let r = D2D_RECT_F {
                 left: side_x,
                 top: iy,
-                right: side_x + side_w,
+                right: side_x + item_w,
                 bottom: iy + item_h,
             };
-            self.settings_subtab_rects[i] = (r, sub);
+            // Only register hit-test rect clamped to the visible viewport
+            let hit_top = r.top.max(side_top);
+            let hit_bot = r.bottom.min(side_view_bottom);
+            self.settings_subtab_rects[i] = if hit_bot > hit_top + 2.0 {
+                (
+                    D2D_RECT_F {
+                        left: r.left,
+                        top: hit_top,
+                        right: r.right,
+                        bottom: hit_bot,
+                    },
+                    sub,
+                )
+            } else {
+                (D2D_RECT_F::default(), sub)
+            };
+            if r.bottom <= side_top || r.top >= side_view_bottom {
+                continue;
+            }
             let active = self.settings_subtab == sub;
             let hovered = self
                 .cursor_logical
-                .map(|(mx, my)| point_in_rect(mx, my, r))
+                .map(|(mx, my)| {
+                    point_in_rect(mx, my, side_view_rect) && point_in_rect(mx, my, r)
+                })
                 .unwrap_or(false);
 
             let rr = D2D1_ROUNDED_RECT {
@@ -153,13 +210,36 @@ impl IslandRenderer {
             );
         }
 
+        self.d2d_ctx.PopAxisAlignedClip();
+
+        // Sleek 3px scrollbar thumb + clickable ▲ / ▼ bar when sidebar overflows
+        if max_scroll > 0.5 {
+            let track_x = side_x + side_w - 3.0;
+            let thumb_h = ((view_h / total_h) * view_h).clamp(18.0, view_h);
+            let frac = self.settings_sidebar_scroll / max_scroll;
+            let thumb_y = side_top + frac * (view_h - thumb_h);
+            let thumb_rr = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: track_x,
+                    top: thumb_y,
+                    right: track_x + 3.0,
+                    bottom: thumb_y + thumb_h,
+                },
+                radiusX: 1.5,
+                radiusY: 1.5,
+            };
+            self.d2d_ctx.FillRoundedRectangle(&thumb_rr, &self.border_brush);
+
+            let at_bottom = self.settings_sidebar_scroll >= max_scroll - 1.0;
+            let (arrow_lbl, arrow_click) = if at_bottom {
+                ("▲", SettingsClick::ScrollSidebarUp)
+            } else {
+                ("▼", SettingsClick::ScrollSidebarDown)
+            };
+            self.draw_settings_pill(scroll_btn_r, arrow_lbl, false, arrow_click);
+        }
+
         // 1-Click Update / Version check pill right above language switcher
-        let upd_r = D2D_RECT_F {
-            left: side_x,
-            top: top + h - 49.0,
-            right: side_x + side_w,
-            bottom: top + h - 29.0,
-        };
         let (upd_lbl, upd_active, upd_click) = match self.update_status.clone() {
             crate::updater::UpdateStatus::Available(info) => (
                 if crate::i18n::is_en() {
