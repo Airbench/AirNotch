@@ -22,7 +22,7 @@
             "64bit": {
                 "url": "https://github.com/Airbench/AirNotch/releases/download/v$version/airnotch-windows-x64.exe#/airnotch.exe",
                 "hash": {
-                    "url": "$baseurl/SHA256SUMS.txt"
+                    "url": "https://github.com/Airbench/AirNotch/releases/download/v$version/SHA256SUMS.txt"
                 }
             }
         }
