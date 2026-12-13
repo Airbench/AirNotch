@@ -3752,6 +3752,24 @@ impl IslandRenderer {
                                 &self.eq_bar_brush,
                             );
                         }
+                        crate::hud::BluetoothDeviceKind::Mouse => {
+                            icons::draw_mouse_icon(&self.d2d_ctx, stage_cx, icon_cy, 34.0, &self.eq_bar_brush);
+                        }
+                        crate::hud::BluetoothDeviceKind::Keyboard => {
+                            icons::draw_keyboard_icon(&self.d2d_ctx, stage_cx, icon_cy, 34.0, &self.eq_bar_brush);
+                        }
+                        crate::hud::BluetoothDeviceKind::Gamepad => {
+                            icons::draw_gamepad_icon(&self.d2d_ctx, stage_cx, icon_cy, 34.0, &self.eq_bar_brush);
+                        }
+                        crate::hud::BluetoothDeviceKind::Phone => {
+                            icons::draw_phone_icon(&self.d2d_ctx, stage_cx, icon_cy, 34.0, &self.eq_bar_brush);
+                        }
+                        crate::hud::BluetoothDeviceKind::Tablet => {
+                            icons::draw_tablet_icon(&self.d2d_ctx, stage_cx, icon_cy, 34.0, &self.eq_bar_brush);
+                        }
+                        crate::hud::BluetoothDeviceKind::Watch => {
+                            icons::draw_watch_icon(&self.d2d_ctx, stage_cx, icon_cy, 34.0, &self.eq_bar_brush);
+                        }
                         crate::hud::BluetoothDeviceKind::Generic => {
                             icons::draw_bluetooth_icon(&self.d2d_ctx, stage_cx, icon_cy, 32.0, &self.eq_bar_brush);
                         }
@@ -3955,6 +3973,24 @@ impl IslandRenderer {
                         }
                         crate::hud::BluetoothDeviceKind::Headphones => {
                             icons::draw_headphones_icon(&self.d2d_ctx, icon_cx, cy, 16.5, &self.eq_bar_brush);
+                        }
+                        crate::hud::BluetoothDeviceKind::Mouse => {
+                            icons::draw_mouse_icon(&self.d2d_ctx, icon_cx, cy, 16.5, &self.eq_bar_brush);
+                        }
+                        crate::hud::BluetoothDeviceKind::Keyboard => {
+                            icons::draw_keyboard_icon(&self.d2d_ctx, icon_cx, cy, 16.5, &self.eq_bar_brush);
+                        }
+                        crate::hud::BluetoothDeviceKind::Gamepad => {
+                            icons::draw_gamepad_icon(&self.d2d_ctx, icon_cx, cy, 16.5, &self.eq_bar_brush);
+                        }
+                        crate::hud::BluetoothDeviceKind::Phone => {
+                            icons::draw_phone_icon(&self.d2d_ctx, icon_cx, cy, 16.5, &self.eq_bar_brush);
+                        }
+                        crate::hud::BluetoothDeviceKind::Tablet => {
+                            icons::draw_tablet_icon(&self.d2d_ctx, icon_cx, cy, 16.5, &self.eq_bar_brush);
+                        }
+                        crate::hud::BluetoothDeviceKind::Watch => {
+                            icons::draw_watch_icon(&self.d2d_ctx, icon_cx, cy, 16.5, &self.eq_bar_brush);
                         }
                         _ => {
                             icons::draw_bluetooth_icon(&self.d2d_ctx, icon_cx, cy, 16.5, &self.eq_bar_brush);
@@ -6830,16 +6866,98 @@ impl IslandRenderer {
         } else {
             format!("{}: {}", crate::i18n::t("Çalışma", "Uptime"), format_uptime_tr(snap.uptime_secs))
         };
+        // Live Bluetooth device battery pills (up to 2 connected BT devices with battery, e.g. Earbuds + Mouse)
+        let bt_pills: Vec<crate::hud::BluetoothDeviceInfo> = hud
+            .connected_bt_devices()
+            .into_iter()
+            .filter(|d| d.battery.is_some())
+            .take(2)
+            .collect();
+        let mut bt_strip_left = modes_left;
+        if !bt_pills.is_empty() {
+            let pill_w = 88.0;
+            let pill_gap = 5.0;
+            let mut cursor_right = modes_left - 8.0;
+            for dev in bt_pills.iter().rev() {
+                let pct = dev.battery.unwrap_or(0);
+                let pr = D2D_RECT_F {
+                    left: cursor_right - pill_w,
+                    top: row3_top + 1.0,
+                    right: cursor_right,
+                    bottom: row3_top + row3_h - 1.0,
+                };
+                cursor_right = pr.left - pill_gap;
+                bt_strip_left = pr.left;
+
+                let bat_c = if pct <= 20 {
+                    D2D1_COLOR_F { r: 1.0, g: 0.34, b: 0.30, a: 1.0 }
+                } else if pct <= 50 {
+                    D2D1_COLOR_F { r: 1.0, g: 0.76, b: 0.24, a: 1.0 }
+                } else {
+                    D2D1_COLOR_F { r: 0.28, g: 0.90, b: 0.54, a: 1.0 }
+                };
+                let prr = D2D1_ROUNDED_RECT { rect: pr, radiusX: 10.0, radiusY: 10.0 };
+                self.eq_bar_brush.SetColor(&D2D1_COLOR_F {
+                    r: bat_c.r,
+                    g: bat_c.g,
+                    b: bat_c.b,
+                    a: 0.14,
+                });
+                self.d2d_ctx.FillRoundedRectangle(&prr, &self.eq_bar_brush);
+                self.eq_bar_brush.SetColor(&bat_c);
+                self.d2d_ctx.DrawRoundedRectangle(&prr, &self.eq_bar_brush, 0.75, None);
+
+                let icx = pr.left + 11.0;
+                let icy = (pr.top + pr.bottom) * 0.5;
+                match dev.kind {
+                    crate::hud::BluetoothDeviceKind::Earbuds => {
+                        icons::draw_earbuds_icon(&self.d2d_ctx, icx, icy, 11.5, &self.eq_bar_brush);
+                    }
+                    crate::hud::BluetoothDeviceKind::Headphones => {
+                        icons::draw_headphones_icon(&self.d2d_ctx, icx, icy, 11.5, &self.eq_bar_brush);
+                    }
+                    crate::hud::BluetoothDeviceKind::Mouse => {
+                        icons::draw_mouse_icon(&self.d2d_ctx, icx, icy, 11.5, &self.eq_bar_brush);
+                    }
+                    crate::hud::BluetoothDeviceKind::Keyboard => {
+                        icons::draw_keyboard_icon(&self.d2d_ctx, icx, icy, 11.5, &self.eq_bar_brush);
+                    }
+                    crate::hud::BluetoothDeviceKind::Gamepad => {
+                        icons::draw_gamepad_icon(&self.d2d_ctx, icx, icy, 11.5, &self.eq_bar_brush);
+                    }
+                    crate::hud::BluetoothDeviceKind::Watch => {
+                        icons::draw_watch_icon(&self.d2d_ctx, icx, icy, 11.5, &self.eq_bar_brush);
+                    }
+                    _ => {
+                        icons::draw_bluetooth_icon(&self.d2d_ctx, icx, icy, 11.5, &self.eq_bar_brush);
+                    }
+                }
+                let short_name: String = dev.name.chars().take(6).collect();
+                let lbl = if crate::i18n::is_en() {
+                    format!("{short_name} {pct}%")
+                } else {
+                    format!("{short_name} %{pct}")
+                };
+                let tr = D2D_RECT_F {
+                    left: pr.left + 20.0,
+                    top: pr.top,
+                    right: pr.right - 4.0,
+                    bottom: pr.bottom,
+                };
+                self.draw_glyph_colored(&lbl, tr, &self.eq_bar_brush);
+            }
+        }
+
         let status_r = D2D_RECT_F {
             left: bat_text_left,
             top: row3_top,
-            right: modes_left - 8.0,
+            right: bt_strip_left - 8.0,
             bottom: row3_top + row3_h,
         };
         let bat_click_r = D2D_RECT_F {
             left: left + pad,
             top: row3_top,
-            right: modes_left - 8.0,
+            right: bt_strip_left - 8.0,
             bottom: row3_top + row3_h,
         };
         self.sys_action_rects

@@ -2,6 +2,12 @@
 
 All notable changes to **AirNotch** are documented in this file.
 
+## [v1.7.0] - 2026-12-13
+### Added
+- **Full Peripheral Silhouette Suite (`src/icons.rs`, `src/hud.rs`, `src/renderer.rs`):** Added dedicated crisp vector silhouettes for **Wireless Mice** (e.g. Fevell Z1, Logitech MX/G Pro, Razer), **Keyboards** (Keychron, MX Keys, RK), **Gamepads** (Xbox, DualSense, DualShock, 8BitDo), **Smartphones**, **Tablets**, and **Smartwatches** alongside Earbuds, Over-Ear Headphones, and Speakers in the animated Bluetooth pop-up card.
+- **System Tab Live Bluetooth Battery Strip:** Connected Bluetooth devices reporting battery (such as wireless earbuds + wireless mouse simultaneously) now appear as color-coded miniature battery pills (with device-specific icons) right inside the **System** tab footer.
+- **Automated Full Release Notes on GitHub Releases (`.github/workflows/release.yml`):** Every new GitHub Release now automatically extracts and publishes its full structured `CHANGELOG.md` Added / Improved / Fixed notes plus verified `SHA-256` hash.
+
 ## [v1.6.1] - 2026-12-13
 ### Fixed
 - **Instant Bluetooth Headphone Pop-up Card Trigger:** Fixed Windows 11 Bluetooth audio connect detection so switching audio output to any Bluetooth earbuds/headphones (`Ses cihazı değişti`) immediately launches the large animated AirPods/Galaxy Buds pop-up card (with live `cfgmgr32.dll` PnP battery + switched volume % and volume-HUD stomp protection), instead of waiting for WinRT AEP polling or showing the plain `AudioDevice` strip.

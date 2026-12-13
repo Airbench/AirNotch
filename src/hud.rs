@@ -79,7 +79,19 @@ pub enum BluetoothDeviceKind {
     Earbuds,
     Headphones,
     Speaker,
+    Mouse,
+    Keyboard,
+    Gamepad,
+    Phone,
+    Tablet,
+    Watch,
     Generic,
+}
+
+impl BluetoothDeviceKind {
+    pub fn is_audio(self) -> bool {
+        matches!(self, Self::Earbuds | Self::Headphones | Self::Speaker)
+    }
 }
 
 pub fn classify_bt_device(name: &str) -> BluetoothDeviceKind {
@@ -96,8 +108,8 @@ pub fn classify_bt_device(name: &str) -> BluetoothDeviceKind {
     }
     if [
         "headphone", "headset", "wh-", "quietcomfort", "qc35", "qc45", "studio", "cloud",
-        "arctis", "barracuda", "kraken", "g pro", "major", "momentum", "xm3", "xm4", "xm5",
-        "kulaklık", "jbl live", "jbl ", "stereo", "hands-free",
+        "arctis", "barracuda", "kraken", "major", "momentum", "xm3", "xm4", "xm5",
+        "kulaklık", "jbl live", "stereo", "hands-free",
     ]
     .iter()
     .any(|k| l.contains(k))
@@ -112,6 +124,49 @@ pub fn classify_bt_device(name: &str) -> BluetoothDeviceKind {
     .any(|k| l.contains(k))
     {
         return BluetoothDeviceKind::Speaker;
+    }
+    if [
+        "mouse", "fare", "fevell", "mx master", "mx anywhere", "viper", "deathadder",
+        "superlight", "g305", "g502", "g pro", "ajazz", "attack shark", "aerox", "basilisk",
+        "m720", "m650", "pebble", "lamzu", "pulsar",
+    ]
+    .iter()
+    .any(|k| l.contains(k))
+    {
+        return BluetoothDeviceKind::Mouse;
+    }
+    if [
+        "keyboard", "klavye", "keychron", "mx keys", "k380", "rk61", "rk84", "akko",
+        "epomaker", "anne pro", "nuphy", "aula", "wooting",
+    ]
+    .iter()
+    .any(|k| l.contains(k))
+    {
+        return BluetoothDeviceKind::Keyboard;
+    }
+    if [
+        "xbox", "dualsense", "dualshock", "wireless controller", "gamepad", "8bitdo",
+        "pro controller", "joy-con", "gamesir", "f710",
+    ]
+    .iter()
+    .any(|k| l.contains(k))
+    {
+        return BluetoothDeviceKind::Gamepad;
+    }
+    if ["tab ", "ipad", "tablet"].iter().any(|k| l.contains(k)) {
+        return BluetoothDeviceKind::Tablet;
+    }
+    if ["watch", "band", "fit ", "saat"].iter().any(|k| l.contains(k)) {
+        return BluetoothDeviceKind::Watch;
+    }
+    if [
+        "iphone", "galaxy s", "s23", "s24", "s25", "s26", "pixel", "xiaomi", "redmi",
+        "oneplus", "phone", "telefon",
+    ]
+    .iter()
+    .any(|k| l.contains(k))
+    {
+        return BluetoothDeviceKind::Phone;
     }
     BluetoothDeviceKind::Generic
 }
@@ -2599,7 +2654,7 @@ fn run_hud_monitor(
                 for (id, (name, battery)) in &cur_bt {
                     if !last_bt.contains_key(id) {
                         let kind = classify_bt_device(name);
-                        let is_audio = !matches!(kind, BluetoothDeviceKind::Generic);
+                        let is_audio = kind.is_audio();
                         let vol_now = if is_audio {
                             master_vol.lock().ok().map(|v| if v.1 { 0 } else { v.0 })
                         } else {
@@ -2683,7 +2738,7 @@ fn run_hud_monitor(
                         if pct <= 20 && !warned_bt_low.contains(id) {
                             warned_bt_low.insert(id.clone());
                             let kind = classify_bt_device(name);
-                            let vol_now = if !matches!(kind, BluetoothDeviceKind::Generic) {
+                            let vol_now = if kind.is_audio() {
                                 master_vol.lock().ok().map(|v| if v.1 { 0 } else { v.0 })
                             } else {
                                 None

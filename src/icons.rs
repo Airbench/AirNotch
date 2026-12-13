@@ -1131,6 +1131,263 @@ pub unsafe fn draw_earbuds_icon(
     ctx.FillRoundedRectangle(&r_stem, brush);
 }
 
+/// Crisp vector Wireless Mouse icon (body + scroll wheel + button divider).
+pub unsafe fn draw_mouse_icon(
+    ctx: &ID2D1DeviceContext,
+    cx: f32,
+    cy: f32,
+    size: f32,
+    brush: &ID2D1SolidColorBrush,
+) {
+    let s = size / 18.0;
+    let sw = 1.45 * s;
+    let body = D2D1_ROUNDED_RECT {
+        rect: D2D_RECT_F {
+            left: cx - 4.8 * s,
+            top: cy - 7.0 * s,
+            right: cx + 4.8 * s,
+            bottom: cy + 7.0 * s,
+        },
+        radiusX: 4.5 * s,
+        radiusY: 4.5 * s,
+    };
+    ctx.DrawRoundedRectangle(&body, brush, sw, None);
+    ctx.DrawLine(
+        D2D_POINT_2F { x: cx - 4.6 * s, y: cy - 1.2 * s },
+        D2D_POINT_2F { x: cx + 4.6 * s, y: cy - 1.2 * s },
+        brush,
+        1.0 * s,
+        None,
+    );
+    let wheel = D2D1_ROUNDED_RECT {
+        rect: D2D_RECT_F {
+            left: cx - 1.0 * s,
+            top: cy - 5.2 * s,
+            right: cx + 1.0 * s,
+            bottom: cy - 2.0 * s,
+        },
+        radiusX: 0.9 * s,
+        radiusY: 0.9 * s,
+    };
+    ctx.FillRoundedRectangle(&wheel, brush);
+}
+
+/// Crisp vector Wireless Keyboard icon (rounded deck + key rows + spacebar).
+pub unsafe fn draw_keyboard_icon(
+    ctx: &ID2D1DeviceContext,
+    cx: f32,
+    cy: f32,
+    size: f32,
+    brush: &ID2D1SolidColorBrush,
+) {
+    let s = size / 18.0;
+    let sw = 1.4 * s;
+    let deck = D2D1_ROUNDED_RECT {
+        rect: D2D_RECT_F {
+            left: cx - 8.0 * s,
+            top: cy - 4.8 * s,
+            right: cx + 8.0 * s,
+            bottom: cy + 4.8 * s,
+        },
+        radiusX: 2.0 * s,
+        radiusY: 2.0 * s,
+    };
+    ctx.DrawRoundedRectangle(&deck, brush, sw, None);
+    for row in 0..2 {
+        let ky = cy - 2.5 * s + row as f32 * 2.4 * s;
+        for col in 0..5 {
+            let kx = cx - 5.4 * s + col as f32 * 2.7 * s;
+            let k = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: kx - 0.85 * s,
+                    top: ky - 0.65 * s,
+                    right: kx + 0.85 * s,
+                    bottom: ky + 0.65 * s,
+                },
+                radiusX: 0.4 * s,
+                radiusY: 0.4 * s,
+            };
+            ctx.FillRoundedRectangle(&k, brush);
+        }
+    }
+    let space = D2D1_ROUNDED_RECT {
+        rect: D2D_RECT_F {
+            left: cx - 3.6 * s,
+            top: cy + 1.8 * s,
+            right: cx + 3.6 * s,
+            bottom: cy + 3.1 * s,
+        },
+        radiusX: 0.5 * s,
+        radiusY: 0.5 * s,
+    };
+    ctx.FillRoundedRectangle(&space, brush);
+}
+
+/// Crisp vector Gamepad / Controller icon (ergonomic frame + D-pad + AB buttons).
+pub unsafe fn draw_gamepad_icon(
+    ctx: &ID2D1DeviceContext,
+    cx: f32,
+    cy: f32,
+    size: f32,
+    brush: &ID2D1SolidColorBrush,
+) {
+    let s = size / 18.0;
+    let sw = 1.45 * s;
+    let body = D2D1_ROUNDED_RECT {
+        rect: D2D_RECT_F {
+            left: cx - 7.8 * s,
+            top: cy - 4.4 * s,
+            right: cx + 7.8 * s,
+            bottom: cy + 4.6 * s,
+        },
+        radiusX: 4.2 * s,
+        radiusY: 4.2 * s,
+    };
+    ctx.DrawRoundedRectangle(&body, brush, sw, None);
+    // Left D-pad cross
+    ctx.DrawLine(
+        D2D_POINT_2F { x: cx - 5.2 * s, y: cy + 0.1 * s },
+        D2D_POINT_2F { x: cx - 2.2 * s, y: cy + 0.1 * s },
+        brush,
+        1.3 * s,
+        None,
+    );
+    ctx.DrawLine(
+        D2D_POINT_2F { x: cx - 3.7 * s, y: cy - 1.4 * s },
+        D2D_POINT_2F { x: cx - 3.7 * s, y: cy + 1.6 * s },
+        brush,
+        1.3 * s,
+        None,
+    );
+    // Right A/B action dots
+    for (dx, dy) in [(2.8, 1.0), (4.8, -0.8)] {
+        let dot = D2D1_ELLIPSE {
+            point: D2D_POINT_2F { x: cx + dx * s, y: cy + dy * s },
+            radiusX: 1.05 * s,
+            radiusY: 1.05 * s,
+        };
+        ctx.FillEllipse(&dot, brush);
+    }
+}
+
+/// Crisp vector Smartphone icon.
+pub unsafe fn draw_phone_icon(
+    ctx: &ID2D1DeviceContext,
+    cx: f32,
+    cy: f32,
+    size: f32,
+    brush: &ID2D1SolidColorBrush,
+) {
+    let s = size / 18.0;
+    let frame = D2D1_ROUNDED_RECT {
+        rect: D2D_RECT_F {
+            left: cx - 4.4 * s,
+            top: cy - 7.2 * s,
+            right: cx + 4.4 * s,
+            bottom: cy + 7.2 * s,
+        },
+        radiusX: 1.8 * s,
+        radiusY: 1.8 * s,
+    };
+    ctx.DrawRoundedRectangle(&frame, brush, 1.45 * s, None);
+    ctx.DrawLine(
+        D2D_POINT_2F { x: cx - 1.6 * s, y: cy + 5.2 * s },
+        D2D_POINT_2F { x: cx + 1.6 * s, y: cy + 5.2 * s },
+        brush,
+        1.2 * s,
+        None,
+    );
+}
+
+/// Crisp vector Tablet icon.
+pub unsafe fn draw_tablet_icon(
+    ctx: &ID2D1DeviceContext,
+    cx: f32,
+    cy: f32,
+    size: f32,
+    brush: &ID2D1SolidColorBrush,
+) {
+    let s = size / 18.0;
+    let frame = D2D1_ROUNDED_RECT {
+        rect: D2D_RECT_F {
+            left: cx - 7.2 * s,
+            top: cy - 5.2 * s,
+            right: cx + 7.2 * s,
+            bottom: cy + 5.2 * s,
+        },
+        radiusX: 1.8 * s,
+        radiusY: 1.8 * s,
+    };
+    ctx.DrawRoundedRectangle(&frame, brush, 1.45 * s, None);
+    ctx.DrawLine(
+        D2D_POINT_2F { x: cx - 2.0 * s, y: cy + 3.4 * s },
+        D2D_POINT_2F { x: cx + 2.0 * s, y: cy + 3.4 * s },
+        brush,
+        1.1 * s,
+        None,
+    );
+}
+
+/// Crisp vector Smartwatch icon.
+pub unsafe fn draw_watch_icon(
+    ctx: &ID2D1DeviceContext,
+    cx: f32,
+    cy: f32,
+    size: f32,
+    brush: &ID2D1SolidColorBrush,
+) {
+    let s = size / 18.0;
+    let face = D2D1_ROUNDED_RECT {
+        rect: D2D_RECT_F {
+            left: cx - 4.2 * s,
+            top: cy - 4.4 * s,
+            right: cx + 4.2 * s,
+            bottom: cy + 4.4 * s,
+        },
+        radiusX: 2.0 * s,
+        radiusY: 2.0 * s,
+    };
+    ctx.DrawRoundedRectangle(&face, brush, 1.45 * s, None);
+    // Straps
+    let top_s = D2D1_ROUNDED_RECT {
+        rect: D2D_RECT_F {
+            left: cx - 2.2 * s,
+            top: cy - 7.4 * s,
+            right: cx + 2.2 * s,
+            bottom: cy - 4.4 * s,
+        },
+        radiusX: 0.7 * s,
+        radiusY: 0.7 * s,
+    };
+    let bot_s = D2D1_ROUNDED_RECT {
+        rect: D2D_RECT_F {
+            left: cx - 2.2 * s,
+            top: cy + 4.4 * s,
+            right: cx + 2.2 * s,
+            bottom: cy + 7.4 * s,
+        },
+        radiusX: 0.7 * s,
+        radiusY: 0.7 * s,
+    };
+    ctx.FillRoundedRectangle(&top_s, brush);
+    ctx.FillRoundedRectangle(&bot_s, brush);
+    // Tiny clock hands
+    ctx.DrawLine(
+        D2D_POINT_2F { x: cx, y: cy },
+        D2D_POINT_2F { x: cx, y: cy - 2.2 * s },
+        brush,
+        1.1 * s,
+        None,
+    );
+    ctx.DrawLine(
+        D2D_POINT_2F { x: cx, y: cy },
+        D2D_POINT_2F { x: cx + 1.8 * s, y: cy + 0.6 * s },
+        brush,
+        1.1 * s,
+        None,
+    );
+}
+
 /// Crisp vector Activity / Pulse waveform icon for the System Monitor tab.
 pub unsafe fn draw_activity_icon(
     ctx: &ID2D1DeviceContext,
