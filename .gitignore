@@ -17,3 +17,7 @@
 Thumbs.db
 .vscode/
 .idea/
+
+# Local AI agent rules & skills
+AGENTS.md
+.agents/
