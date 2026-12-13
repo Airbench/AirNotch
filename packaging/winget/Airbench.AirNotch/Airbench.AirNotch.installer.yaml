@@ -1,13 +1,13 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
 
 PackageIdentifier: Airbench.AirNotch
-PackageVersion: 1.4.1
+PackageVersion: 1.5.0
 InstallerType: portable
 Commands:
   - airnotch
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/Airbench/AirNotch/releases/download/v1.4.1/airnotch-windows-x64.exe
-    InstallerSha256: 53802DAB27CF87325AE7C4831D3CFA8DA05656E1B4AFB292A2187430D5186364
+    InstallerUrl: https://github.com/Airbench/AirNotch/releases/download/v1.5.0/airnotch-windows-x64.exe
+    InstallerSha256: 957813B19E9F50DE210F07E00A143223BCE410288F92646626339349511913BC
 ManifestType: installer
 ManifestVersion: 1.6.0

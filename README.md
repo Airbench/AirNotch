@@ -43,7 +43,7 @@
   6. **System Monitor:** Real-time CPU, RAM, and multi-disk telemetry.
   7. **App Vault, Power & Notifications:** Quick launcher, power shortcuts, and silent notification history (with DND mode).
   8. **Multi-Engine Quick Console:** Instant in-notch runner supporting `=` (0 ms native Rust math/hex/binary evaluator), `PS` (PowerShell), `PY` (Python), and `JS` (Node.js) with pinned snippets, 15s timeout protection, and Windows Terminal handoff.
-- **Hardware Privacy Dots & Smart HUD:** Live webcam (green) & microphone (orange) detection via Windows ConsentStore registry, draggable volume HUD with high-volume glow, and Caps/Num/Scroll Lock HUD.
+- **Hardware Privacy Dots & Smart HUD:** Live webcam (green) & microphone (orange) detection via Windows ConsentStore registry, **AirPods-style Bluetooth connect/disconnect HUD with live circular battery ring** (`DEVPKEY_Bluetooth_Battery`) & Audio tab `BT %` badge, draggable volume HUD with high-volume glow, and Caps/Num/Scroll Lock HUD.
 - **2-Column In-Notch Settings & Gradient Studio:** 6 built-in themes (`Frosted`, `OLED`, `Clear`, `Nord`, `Obsidian`, `Cyber`), 2-color custom gradient builder, screen eyedropper, attached notch vs. floating pill geometry, and clickable multi-monitor map.
 - **Streamer & Gaming Modes:** `WDA_EXCLUDEFROMCAPTURE` makes AirNotch 100% invisible on screen shares/recordings; Gaming Mode enables full-screen auto-hide or click-through (`HTTRANSPARENT`).
 - **Bilingual UI (English & Turkish):** Auto-detects Windows UI language on startup (`Auto`) with instant zero-restart switching (`Auto / EN / TR`) from Settings.
@@ -136,7 +136,7 @@ cargo build --release
   8. **Güç Kontrolü & Zamanlı Kapatma:** Kapat, Yeniden Başlat, Uyku, Kilitle, Ekranı Kapat, Uyanık Tut ve Zamanlı Kapatma.
   9. **Bildirim Merkezi:** Aranabilir canlı Windows bildirim geçmişi ve Rahatsız Etme (DND) modu.
   10. **Çoklu Motorlu Hızlı Konsol:** Çentik içinden `=` (0 ms saf Rust matematik/hex/binary çözücü), `PS` (PowerShell), `PY` (Python) ve `JS` (Node.js) çalıştırma, sabitlenebilir hızlı komutlar ve Windows Terminal'de açma.
-- **Donanım Gizlilik Noktaları & Akıllı HUD:** Kamera (yeşil) ve mikrofon (turuncu) kullanımını sıfır izinle canlı algılar; sürüklenebilir ses HUD'u (%80+ uyarı parlaması) ve kilit tuşları (`Caps / Num / Scroll Lock`) HUD'u içerir.
+- **Donanım Gizlilik Noktaları & Akıllı HUD:** Kamera (yeşil) ve mikrofon (turuncu) kullanımını sıfır izinle canlı algılar; **AirPods tarzı dairesel pil halkalı Bluetooth bağlantı/kopma HUD'u** ve Ses sekmesinde canlı `BT %` pil rozeti, sürüklenebilir ses HUD'u (%80+ uyarı parlaması) ve kilit tuşları (`Caps / Num / Scroll Lock`) HUD'u içerir.
 - **6 Sayfalık 2 Sütunlu Ayarlar & Gradyan Stüdyosu:** `Genel`, `Görünüm` (6 tema + 2 renkli özel gradyan oluşturucu + ekran damlalığı), `Ekran` (tıklanabilir çoklu monitör haritası + yapışık çentik / yüzen ada + ölçek), `Gizlilik`, `Göz & Medya` (fareyi takip eden canlı gözler) ve `Sekmeler`.
 - **Çift Dilli Arayüz (İngilizce & Türkçe):** Windows sistem dilini otomatik algılar (`Oto`) ve Ayarlar sol altından yeniden başlatma olmadan tek tıkla `EN / TR` geçişi sunar.
 - **Global Kısayol & Tek Tıkla Otomatik Güncelleyici:** Her ekrandan klavye kısayoluyla çentiği aç/kapat (`Alt + Space`, `Alt + Shift + N` veya `Ctrl + Shift + D`). Yeni sürüm çıktığında HUD bildirimi + Ayarlar yeşil rozetiyle haber verir; tek tıkla indirip **SHA-256 doğrulaması** yaparak kendini otomatik günceller ve yeniden başlatır.
