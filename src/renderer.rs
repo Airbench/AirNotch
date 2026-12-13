@@ -6884,7 +6884,7 @@ impl IslandRenderer {
             .collect();
         let mut bt_strip_left = modes_left;
         if !bt_pills.is_empty() {
-            let pill_w = 88.0;
+            let pill_w = 96.0;
             let pill_gap = 5.0;
             let mut cursor_right = modes_left - 8.0;
             for dev in bt_pills.iter().rev() {
@@ -6941,16 +6941,22 @@ impl IslandRenderer {
                         icons::draw_bluetooth_icon(&self.d2d_ctx, icx, icy, 11.5, &self.eq_bar_brush);
                     }
                 }
-                let short_name: String = dev.name.chars().take(6).collect();
+                let first_word = dev.name.split_whitespace().next().unwrap_or(&dev.name);
+                let mut short_name: String = first_word.chars().take(6).collect();
+                if let Some(first_c) = short_name.chars().next() {
+                    if first_c.is_ascii_lowercase() {
+                        short_name = format!("{}{}", first_c.to_ascii_uppercase(), &short_name[1..]);
+                    }
+                }
                 let lbl = if crate::i18n::is_en() {
                     format!("{short_name} {pct}%")
                 } else {
                     format!("{short_name} %{pct}")
                 };
                 let tr = D2D_RECT_F {
-                    left: pr.left + 20.0,
+                    left: pr.left + 18.0,
                     top: pr.top,
-                    right: pr.right - 4.0,
+                    right: pr.right - 3.0,
                     bottom: pr.bottom,
                 };
                 self.draw_glyph_colored(&lbl, tr, &self.eq_bar_brush);
