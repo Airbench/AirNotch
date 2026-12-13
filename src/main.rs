@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod airpods;
 mod audio_viz;
 mod clipboard;
 mod config;

@@ -3666,6 +3666,7 @@ impl IslandRenderer {
                 name,
                 kind,
                 battery,
+                detail_battery,
                 volume,
                 connected,
                 low_battery,
@@ -3809,9 +3810,11 @@ impl IslandRenderer {
                     };
                     self.d2d_ctx.FillEllipse(&st_dot, &self.eq_bar_brush);
                     let st_lbl = if *low_battery {
-                        crate::i18n::t("Kulaklık Pili Düşük", "Low Earbud Battery")
+                        String::from(crate::i18n::t("Kulaklık Pili Düşük", "Low Earbud Battery"))
+                    } else if let Some(ref det) = detail_battery {
+                        det.clone()
                     } else {
-                        crate::i18n::t("Bağlandı", "Connected")
+                        String::from(crate::i18n::t("Bağlandı", "Connected"))
                     };
                     let st_r = D2D_RECT_F {
                         left: info_left + 12.0,
@@ -3824,7 +3827,13 @@ impl IslandRenderer {
                         &st_w,
                         &self.artist_format,
                         &st_r,
-                        if *low_battery { &self.eq_bar_brush } else { &self.subtext_brush },
+                        if *low_battery {
+                            &self.eq_bar_brush
+                        } else if detail_battery.is_some() {
+                            &self.text_brush
+                        } else {
+                            &self.subtext_brush
+                        },
                         D2D1_DRAW_TEXT_OPTIONS_CLIP,
                         DWRITE_MEASURING_MODE_NATURAL,
                     );

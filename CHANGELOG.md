@@ -2,6 +2,10 @@
 
 All notable changes to **AirNotch** are documented in this file.
 
+## [v1.8.0] - 2026-12-13
+### Added
+- **Native Apple AirPods & Beats BLE Battery Decoder (`src/airpods.rs`):** Zero-dependency passive WinRT `BluetoothLEAdvertisementWatcher` that decodes Apple Continuity Proximity Pairing (`CompanyId = 0x004C`, Type `0x07`) packets for AirPods (1/2/3/4), AirPods Pro (1/2/USB-C), AirPods Max, and Beats headphones/earbuds—displaying live **Left (`L %`), Right (`R %`), Charging Case (`Kutu % / Case %`)**, and charging bolt (`⚡`) telemetry right inside the animated AirPods pop-up card as well as the Audio & System tabs.
+
 ## [v1.7.0] - 2026-12-13
 ### Added
 - **Full Peripheral Silhouette Suite (`src/icons.rs`, `src/hud.rs`, `src/renderer.rs`):** Added dedicated crisp vector silhouettes for **Wireless Mice** (e.g. Fevell Z1, Logitech MX/G Pro, Razer), **Keyboards** (Keychron, MX Keys, RK), **Gamepads** (Xbox, DualSense, DualShock, 8BitDo), **Smartphones**, **Tablets**, and **Smartwatches** alongside Earbuds, Over-Ear Headphones, and Speakers in the animated Bluetooth pop-up card.

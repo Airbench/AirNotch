@@ -1,6 +1,6 @@
 [package]
 name = "airnotch"
-version = "1.7.0"
+version = "1.8.0"
 edition = "2021"
 
 [dependencies]
@@ -50,6 +50,7 @@ windows = { version = "0.58", features = [
     "Media_Control",
     "Devices_Radios",
     "Devices_Enumeration",
+    "Devices_Bluetooth_Advertisement",
     "Storage_Streams",
     "Foundation",
     "Foundation_Collections",

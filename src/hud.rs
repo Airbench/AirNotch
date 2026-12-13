@@ -225,6 +225,7 @@ pub enum HudKind {
         name: String,
         kind: BluetoothDeviceKind,
         battery: Option<u8>,
+        detail_battery: Option<String>,
         volume: Option<u8>,
         connected: bool,
         low_battery: bool,
@@ -1654,6 +1655,28 @@ fn extract_bt_mac_hex(id: &str) -> Option<String> {
     None
 }
 
+fn format_airpods_detail(ap: &crate::airpods::AirPodsTelemetry) -> Option<String> {
+    let mut parts = Vec::new();
+    let en = crate::i18n::is_en();
+    if let Some(l) = ap.left {
+        let chg = if ap.left_charging { "⚡" } else { "" };
+        parts.push(if en { format!("L {l}%{chg}") } else { format!("L %{l}{chg}") });
+    }
+    if let Some(r) = ap.right {
+        let chg = if ap.right_charging { "⚡" } else { "" };
+        parts.push(if en { format!("R {r}%{chg}") } else { format!("R %{r}{chg}") });
+    }
+    if let Some(c) = ap.case {
+        let chg = if ap.case_charging { "⚡" } else { "" };
+        parts.push(if en { format!("Case {c}%{chg}") } else { format!("Kutu %{c}{chg}") });
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(" · "))
+    }
+}
+
 /// Cleans Windows Core Audio endpoint prefixes like `"Kulaklıklar (TECNO Sonic 1)"` -> `"TECNO Sonic 1"`.
 fn clean_headphone_display_name(raw: &str) -> String {
     let t = raw.trim();
@@ -2208,6 +2231,7 @@ fn run_hud_monitor(
             .collect();
     }
     let mut warned_bt_low: HashSet<String> = HashSet::new();
+    let airpods_watcher = crate::airpods::AirPodsWatcher::start();
     let mut notif_watcher = NotificationWatcher::new();
     let mut dl_tracker = DownloadTracker::new();
     let init_radio = read_radio_status();
@@ -2398,13 +2422,22 @@ fn run_hud_monitor(
                             let bt_kind = classify_bt_device(&cur.name);
                             let pnp_bats = read_pnp_bluetooth_batteries();
                             let cl = clean_name.to_lowercase();
-                            let bat = pnp_bats
+                            let mut bat = pnp_bats
                                 .iter()
                                 .find(|(k, _)| {
                                     let is_mac = k.len() == 12 && k.chars().all(|c| c.is_ascii_hexdigit());
                                     !is_mac && (k.contains(&cl) || cl.contains(k.as_str()))
                                 })
                                 .map(|(_, &v)| v);
+                            let mut detail_bat: Option<String> = None;
+                            if cl.contains("airpods") || cl.contains("beats") {
+                                if let Some(ap) = airpods_watcher.latest() {
+                                    if bat.is_none() {
+                                        bat = ap.primary_percent();
+                                    }
+                                    detail_bat = format_airpods_detail(&ap);
+                                }
+                            }
 
                             // If switching to headphones/earbuds/Bluetooth audio -> launch the LARGE animated AirPods pop-up card!
                             if cur.is_headphone || bat.is_some() || !matches!(bt_kind, BluetoothDeviceKind::Generic) {
@@ -2435,6 +2468,7 @@ fn run_hud_monitor(
                                         name: clean_name.clone(),
                                         kind: card_kind,
                                         battery: bat,
+                                        detail_battery: detail_bat,
                                         volume: vol_pct,
                                         connected: true,
                                         low_battery: bat.map(|b| b <= 20).unwrap_or(false),
@@ -2638,7 +2672,20 @@ fn run_hud_monitor(
                 if let Ok(mut g) = radio_status.lock() {
                     *g = r_st;
                 }
-                let cur_bt = read_connected_bluetooth_devices();
+                let mut cur_bt = read_connected_bluetooth_devices();
+                // Merge live Apple AirPods / Beats BLE Proximity Pairing battery if nearby
+                if let Some(ap) = airpods_watcher.latest() {
+                    if let Some(pct) = ap.primary_percent() {
+                        let key = format!("airpods:{}", ap.model.to_lowercase());
+                        cur_bt.entry(key).or_insert((ap.model.clone(), Some(pct)));
+                        for (name, bat) in cur_bt.values_mut() {
+                            let nl = name.to_lowercase();
+                            if (nl.contains("airpods") || nl.contains("beats")) && bat.is_none() {
+                                *bat = Some(pct);
+                            }
+                        }
+                    }
+                }
                 if let Ok(mut g) = bt_devices.lock() {
                     let mut list: Vec<BluetoothDeviceInfo> = cur_bt
                         .values()
@@ -2664,6 +2711,11 @@ fn run_hud_monitor(
                             "hud",
                             format!("Bluetooth cihazı bağlandı: {} ({:?}, pil: {:?}, ses: {:?})", name, kind, battery, vol_now),
                         );
+                        let ap_detail = if name.to_lowercase().contains("airpods") || name.to_lowercase().contains("beats") {
+                            airpods_watcher.latest().and_then(|ap| format_airpods_detail(&ap))
+                        } else {
+                            None
+                        };
                         push_hud(
                             hwnd_raw,
                             &active,
@@ -2671,6 +2723,7 @@ fn run_hud_monitor(
                                 name: name.clone(),
                                 kind,
                                 battery: *battery,
+                                detail_battery: ap_detail,
                                 volume: vol_now,
                                 connected: true,
                                 low_battery: battery.map(|b| b <= 20).unwrap_or(false),
@@ -2750,6 +2803,7 @@ fn run_hud_monitor(
                                     name: name.clone(),
                                     kind,
                                     battery: Some(pct),
+                                    detail_battery: None,
                                     volume: vol_now,
                                     connected: true,
                                     low_battery: true,
@@ -2773,6 +2827,7 @@ fn run_hud_monitor(
                                 name: name.clone(),
                                 kind,
                                 battery: None,
+                                detail_battery: None,
                                 volume: None,
                                 connected: false,
                                 low_battery: false,
