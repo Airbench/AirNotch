@@ -47,7 +47,7 @@
 - **2-Column In-Notch Settings & Gradient Studio:** 6 built-in themes (`Frosted`, `OLED`, `Clear`, `Nord`, `Obsidian`, `Cyber`), 2-color custom gradient builder, screen eyedropper, attached notch vs. floating pill geometry, and clickable multi-monitor map.
 - **Streamer & Gaming Modes:** `WDA_EXCLUDEFROMCAPTURE` makes AirNotch 100% invisible on screen shares/recordings; Gaming Mode enables full-screen auto-hide or click-through (`HTTRANSPARENT`).
 - **Bilingual UI (English & Turkish):** Auto-detects Windows UI language on startup (`Auto`) with instant zero-restart switching (`Auto / EN / TR`) from Settings.
-- **Global Hotkey & Silent Update Checker:** Toggle the notch from anywhere (`Alt + Space`, `Alt + Shift + N`, or `Ctrl + Shift + D`) and receive silent notifications in Settings & the system tray when a new GitHub release is available.
+- **Global Hotkey & 1-Click Self-Updater:** Toggle the notch from anywhere (`Alt + Space`, `Alt + Shift + N`, or `Ctrl + Shift + D`). When a new GitHub release drops, AirNotch notifies you with a HUD toast + green Settings badge and updates itself in 1 click with built-in **SHA-256 verification** and automatic restart.
 - **Animated Idle Eyes:** Optional playful eyes that track your cursor when idle.
 
 ### File Shelf & 1-Click Drop Actions
@@ -139,7 +139,7 @@ cargo build --release
 - **Donanım Gizlilik Noktaları & Akıllı HUD:** Kamera (yeşil) ve mikrofon (turuncu) kullanımını sıfır izinle canlı algılar; sürüklenebilir ses HUD'u (%80+ uyarı parlaması) ve kilit tuşları (`Caps / Num / Scroll Lock`) HUD'u içerir.
 - **6 Sayfalık 2 Sütunlu Ayarlar & Gradyan Stüdyosu:** `Genel`, `Görünüm` (6 tema + 2 renkli özel gradyan oluşturucu + ekran damlalığı), `Ekran` (tıklanabilir çoklu monitör haritası + yapışık çentik / yüzen ada + ölçek), `Gizlilik`, `Göz & Medya` (fareyi takip eden canlı gözler) ve `Sekmeler`.
 - **Çift Dilli Arayüz (İngilizce & Türkçe):** Windows sistem dilini otomatik algılar (`Oto`) ve Ayarlar sol altından yeniden başlatma olmadan tek tıkla `EN / TR` geçişi sunar.
-- **Global Kısayol & Sessiz Güncelleme Kontrolü:** Her ekrandan klavye kısayoluyla çentiği aç/kapat (`Alt + Space`, `Alt + Shift + N` veya `Ctrl + Shift + D`) ve yeni GitHub sürümü çıktığında sistem tepsisinden tek tıkla haberdar ol.
+- **Global Kısayol & Tek Tıkla Otomatik Güncelleyici:** Her ekrandan klavye kısayoluyla çentiği aç/kapat (`Alt + Space`, `Alt + Shift + N` veya `Ctrl + Shift + D`). Yeni sürüm çıktığında HUD bildirimi + Ayarlar yeşil rozetiyle haber verir; tek tıkla indirip **SHA-256 doğrulaması** yaparak kendini otomatik günceller ve yeniden başlatır.
 - **Yayıncı & Oyun Modu:** Ekran paylaşımı ve OBS kayıtlarında %100 görünmezlik (`WDA_EXCLUDEFROMCAPTURE`) ve tam ekran oyunlarda tıklama geçirgenliği (`click-through`).
 
 ### Dosya Rafı & Tek Tıkla Sürükle-Bırak İşlemleri (File Shelf & Drop Actions)
