@@ -476,6 +476,7 @@ pub struct IslandRenderer {
     pub settings_sidebar_scroll: f32,
     settings_sidebar_max_scroll: f32,
     settings_sidebar_rect: D2D_RECT_F,
+    hud_bt_card_active: bool,
     sys_action_rects: Vec<(D2D_RECT_F, SystemClick)>,
     power_action_rects: Vec<(D2D_RECT_F, PowerAction)>,
     power_confirm: Option<(PowerAction, Instant)>,
@@ -866,6 +867,7 @@ impl IslandRenderer {
                 settings_sidebar_scroll: 0.0,
                 settings_sidebar_max_scroll: 0.0,
                 settings_sidebar_rect: D2D_RECT_F::default(),
+                hud_bt_card_active: false,
                 sys_action_rects: Vec::new(),
                 power_action_rects: Vec::new(),
                 power_confirm: None,
@@ -935,7 +937,13 @@ impl IslandRenderer {
                 (w, 38.0, 16.0, 0.0)
             }
             IslandMode::TrackToast => (292.0, 46.0, 18.0, 0.0),
-            IslandMode::Hud => (312.0, 46.0, 18.0, 0.0),
+            IslandMode::Hud => {
+                if self.hud_bt_card_active {
+                    (336.0, 108.0, 24.0, 0.0)
+                } else {
+                    (312.0, 46.0, 18.0, 0.0)
+                }
+            }
             IslandMode::Expanded => match tab {
                 IslandTab::Media => {
                     let w = if session_count >= 2 { 610.0 } else { 424.0 };
@@ -1954,6 +1962,15 @@ impl IslandRenderer {
         tab: IslandTab,
     ) -> (bool, bool) {
         let hud_banner = hud.current();
+        let bt_card_now = mode == IslandMode::Hud
+            && matches!(
+                hud_banner.as_ref().map(|b| &b.kind),
+                Some(HudKind::BluetoothDevice { connected: true, .. })
+            );
+        if bt_card_now != self.hud_bt_card_active {
+            self.hud_bt_card_active = bt_card_now;
+            self.set_target_mode(mode, media.sessions.len(), tab, media.any_playing());
+        }
         let copied_id = clipboard.active_copied_id();
         let now = Instant::now();
         let raw_dt = now.duration_since(self.last_frame).as_secs_f32().min(0.05);
@@ -3651,122 +3668,326 @@ impl IslandRenderer {
                 battery,
                 volume,
                 connected,
+                low_battery,
             } => {
-                let bt_c = if *connected {
-                    D2D1_COLOR_F {
-                        r: 0.28,
-                        g: 0.72,
-                        b: 1.0,
-                        a: 1.0,
-                    }
+                let is_large_card = *connected && h >= 72.0;
+                let bt_c = if *low_battery {
+                    D2D1_COLOR_F { r: 1.0, g: 0.34, b: 0.30, a: 1.0 }
+                } else if *connected {
+                    D2D1_COLOR_F { r: 0.28, g: 0.72, b: 1.0, a: 1.0 }
                 } else {
-                    D2D1_COLOR_F {
-                        r: 0.58,
-                        g: 0.62,
-                        b: 0.68,
-                        a: 0.9,
-                    }
+                    D2D1_COLOR_F { r: 0.58, g: 0.62, b: 0.68, a: 0.9 }
                 };
-                // Subtle circular halo + device-specific vector silhouette (Earbuds / Headphones / Speaker / BT)
-                let icon_cx = left + 25.0;
-                let halo_el = D2D1_ELLIPSE {
-                    point: D2D_POINT_2F { x: icon_cx, y: cy },
-                    radiusX: 13.5,
-                    radiusY: 13.5,
-                };
-                self.eq_bar_brush.SetColor(&D2D1_COLOR_F {
-                    r: bt_c.r,
-                    g: bt_c.g,
-                    b: bt_c.b,
-                    a: if *connected { 0.16 } else { 0.10 },
-                });
-                self.d2d_ctx.FillEllipse(&halo_el, &self.eq_bar_brush);
-                self.eq_bar_brush.SetColor(&bt_c);
-                match kind {
-                    crate::hud::BluetoothDeviceKind::Earbuds => {
-                        icons::draw_earbuds_icon(&self.d2d_ctx, icon_cx, cy, 16.5, &self.eq_bar_brush);
-                    }
-                    crate::hud::BluetoothDeviceKind::Headphones => {
-                        icons::draw_headphones_icon(&self.d2d_ctx, icon_cx, cy, 16.5, &self.eq_bar_brush);
-                    }
-                    crate::hud::BluetoothDeviceKind::Speaker => {
-                        icons::draw_volume_icon(
-                            &self.d2d_ctx,
-                            &self.d2d_factory,
-                            icon_cx,
-                            cy,
-                            15.5,
-                            volume.unwrap_or(70),
-                            false,
-                            &self.eq_bar_brush,
-                        );
-                    }
-                    crate::hud::BluetoothDeviceKind::Generic => {
-                        icons::draw_bluetooth_icon(&self.d2d_ctx, icon_cx, cy, 16.5, &self.eq_bar_brush);
-                    }
-                }
 
-                let has_bat = *connected && battery.is_some();
-                let name_r = D2D_RECT_F {
-                    left: left + 45.0,
-                    top: top + 5.0,
-                    right: left + w - if has_bat { 46.0 } else { 14.0 },
-                    bottom: top + 23.0,
-                };
-                let name_w: Vec<u16> = name.encode_utf16().collect();
-                self.d2d_ctx.DrawText(
-                    &name_w,
-                    &self.title_format,
-                    &name_r,
-                    &self.text_brush,
-                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                    DWRITE_MEASURING_MODE_NATURAL,
-                );
+                if is_large_card {
+                    // === AirPods / Galaxy Buds Large Animated Pop-up Card (336 x 108) ===
+                    let t = self.anim_start.elapsed().as_secs_f32();
+                    let float_y = (t * 3.0).sin() * 2.6;
+                    let pulse = 0.5 + 0.5 * (t * 2.6).sin();
 
-                // Subtitle: Connected output volume % + status (amber warning if > 80%)
-                let (sub_lbl, high_vol) = if *connected {
-                    if let Some(vol) = *volume {
-                        let s = if crate::i18n::is_en() {
-                            format!("Vol {vol}%  ·  Connected")
-                        } else {
-                            format!("Ses %{vol}  ·  Bağlandı")
-                        };
-                        (s, vol > 80)
-                    } else {
-                        (
-                            String::from(crate::i18n::t("Bluetooth Bağlandı", "Bluetooth Connected")),
-                            false,
-                        )
-                    }
-                } else {
-                    (
-                        String::from(crate::i18n::t("Bağlantı Kesildi", "Disconnected")),
-                        false,
-                    )
-                };
-                let sub_r = D2D_RECT_F {
-                    left: left + 45.0,
-                    top: top + 23.0,
-                    right: left + w - if has_bat { 46.0 } else { 14.0 },
-                    bottom: top + h - 4.0,
-                };
-                let sw: Vec<u16> = sub_lbl.encode_utf16().collect();
-                if high_vol {
+                    // Left spotlight stage with breathing radial glow + floating hardware silhouette
+                    let stage_cx = left + 52.0;
+                    let stage_cy = top + h * 0.5;
+                    let outer_halo = D2D1_ELLIPSE {
+                        point: D2D_POINT_2F { x: stage_cx, y: stage_cy },
+                        radiusX: 36.0 + pulse * 3.0,
+                        radiusY: 36.0 + pulse * 3.0,
+                    };
                     self.eq_bar_brush.SetColor(&D2D1_COLOR_F {
-                        r: 1.0,
-                        g: 0.72,
-                        b: 0.24,
-                        a: 1.0,
+                        r: bt_c.r,
+                        g: bt_c.g,
+                        b: bt_c.b,
+                        a: 0.08 + pulse * 0.07,
                     });
+                    self.d2d_ctx.FillEllipse(&outer_halo, &self.eq_bar_brush);
+
+                    let stage_disc = D2D1_ELLIPSE {
+                        point: D2D_POINT_2F { x: stage_cx, y: stage_cy },
+                        radiusX: 30.0,
+                        radiusY: 30.0,
+                    };
+                    self.d2d_ctx.FillEllipse(&stage_disc, &self.btn_bg_brush);
+                    self.eq_bar_brush.SetColor(&D2D1_COLOR_F {
+                        r: bt_c.r,
+                        g: bt_c.g,
+                        b: bt_c.b,
+                        a: 0.38 + pulse * 0.25,
+                    });
+                    self.d2d_ctx.DrawEllipse(&stage_disc, &self.eq_bar_brush, 1.2, None);
+
+                    // Draw large floating device silhouette
+                    let icon_cy = stage_cy + float_y - if matches!(kind, crate::hud::BluetoothDeviceKind::Earbuds) { 3.0 } else { 0.0 };
+                    self.eq_bar_brush.SetColor(&D2D1_COLOR_F { r: 0.96, g: 0.97, b: 1.0, a: 1.0 });
+                    match kind {
+                        crate::hud::BluetoothDeviceKind::Earbuds => {
+                            icons::draw_earbuds_icon(&self.d2d_ctx, stage_cx, icon_cy, 34.0, &self.eq_bar_brush);
+                            // Crisp L / R micro labels beneath the floating earbuds
+                            let l_r = D2D_RECT_F {
+                                left: stage_cx - 18.0,
+                                top: stage_cy + 14.0,
+                                right: stage_cx - 2.0,
+                                bottom: stage_cy + 27.0,
+                            };
+                            let r_r = D2D_RECT_F {
+                                left: stage_cx + 2.0,
+                                top: stage_cy + 14.0,
+                                right: stage_cx + 18.0,
+                                bottom: stage_cy + 27.0,
+                            };
+                            self.draw_glyph_colored("L", l_r, &self.subtext_brush);
+                            self.draw_glyph_colored("R", r_r, &self.subtext_brush);
+                        }
+                        crate::hud::BluetoothDeviceKind::Headphones => {
+                            icons::draw_headphones_icon(&self.d2d_ctx, stage_cx, icon_cy, 36.0, &self.eq_bar_brush);
+                        }
+                        crate::hud::BluetoothDeviceKind::Speaker => {
+                            icons::draw_volume_icon(
+                                &self.d2d_ctx,
+                                &self.d2d_factory,
+                                stage_cx,
+                                icon_cy,
+                                32.0,
+                                volume.unwrap_or(70),
+                                false,
+                                &self.eq_bar_brush,
+                            );
+                        }
+                        crate::hud::BluetoothDeviceKind::Generic => {
+                            icons::draw_bluetooth_icon(&self.d2d_ctx, stage_cx, icon_cy, 32.0, &self.eq_bar_brush);
+                        }
+                    }
+
+                    // Center info column
+                    let info_left = left + 98.0;
+                    let info_right = left + w - if battery.is_some() { 76.0 } else { 16.0 };
+
+                    let name_r = D2D_RECT_F {
+                        left: info_left,
+                        top: top + 14.0,
+                        right: info_right,
+                        bottom: top + 34.0,
+                    };
+                    let name_w: Vec<u16> = name.encode_utf16().collect();
                     self.d2d_ctx.DrawText(
-                        &sw,
-                        &self.artist_format,
-                        &sub_r,
-                        &self.eq_bar_brush,
+                        &name_w,
+                        &self.title_format,
+                        &name_r,
+                        &self.text_brush,
                         D2D1_DRAW_TEXT_OPTIONS_CLIP,
                         DWRITE_MEASURING_MODE_NATURAL,
                     );
+
+                    // Live green/red status dot + status caption
+                    let dot_c = if *low_battery {
+                        D2D1_COLOR_F { r: 1.0, g: 0.34, b: 0.30, a: 1.0 }
+                    } else {
+                        D2D1_COLOR_F { r: 0.28, g: 0.90, b: 0.54, a: 1.0 }
+                    };
+                    self.eq_bar_brush.SetColor(&dot_c);
+                    let st_dot = D2D1_ELLIPSE {
+                        point: D2D_POINT_2F { x: info_left + 4.0, y: top + 44.0 },
+                        radiusX: 3.3,
+                        radiusY: 3.3,
+                    };
+                    self.d2d_ctx.FillEllipse(&st_dot, &self.eq_bar_brush);
+                    let st_lbl = if *low_battery {
+                        crate::i18n::t("Kulaklık Pili Düşük", "Low Earbud Battery")
+                    } else {
+                        crate::i18n::t("Bağlandı", "Connected")
+                    };
+                    let st_r = D2D_RECT_F {
+                        left: info_left + 12.0,
+                        top: top + 35.0,
+                        right: info_right,
+                        bottom: top + 53.0,
+                    };
+                    let st_w: Vec<u16> = st_lbl.encode_utf16().collect();
+                    self.d2d_ctx.DrawText(
+                        &st_w,
+                        &self.artist_format,
+                        &st_r,
+                        if *low_battery { &self.eq_bar_brush } else { &self.subtext_brush },
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                        DWRITE_MEASURING_MODE_NATURAL,
+                    );
+
+                    // Bottom-center Connected Output Volume mini card
+                    if let Some(vol) = *volume {
+                        let vol_card = D2D_RECT_F {
+                            left: info_left,
+                            top: top + 60.0,
+                            right: info_right - 4.0,
+                            bottom: top + 92.0,
+                        };
+                        let vol_rr = D2D1_ROUNDED_RECT {
+                            rect: vol_card,
+                            radiusX: 9.0,
+                            radiusY: 9.0,
+                        };
+                        self.d2d_ctx.FillRoundedRectangle(&vol_rr, &self.btn_bg_brush);
+                        self.d2d_ctx.DrawRoundedRectangle(&vol_rr, &self.border_brush, 0.65, None);
+
+                        let vol_c = if vol > 80 {
+                            D2D1_COLOR_F { r: 1.0, g: 0.72, b: 0.24, a: 1.0 }
+                        } else {
+                            D2D1_COLOR_F { r: 0.28, g: 0.72, b: 1.0, a: 1.0 }
+                        };
+                        let vol_txt = if crate::i18n::is_en() {
+                            format!("Volume  {vol}%")
+                        } else {
+                            format!("Ses Seviyesi  %{vol}")
+                        };
+                        let vt_r = D2D_RECT_F {
+                            left: vol_card.left + 8.0,
+                            top: vol_card.top + 3.0,
+                            right: vol_card.right - 8.0,
+                            bottom: vol_card.top + 19.0,
+                        };
+                        let vt_w: Vec<u16> = vol_txt.encode_utf16().collect();
+                        self.eq_bar_brush.SetColor(&vol_c);
+                        self.d2d_ctx.DrawText(
+                            &vt_w,
+                            &self.artist_format,
+                            &vt_r,
+                            if vol > 80 { &self.eq_bar_brush } else { &self.text_brush },
+                            D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                            DWRITE_MEASURING_MODE_NATURAL,
+                        );
+                        self.draw_mini_bar(
+                            D2D_RECT_F {
+                                left: vol_card.left + 8.0,
+                                top: vol_card.bottom - 9.0,
+                                right: vol_card.right - 8.0,
+                                bottom: vol_card.bottom - 5.0,
+                            },
+                            (vol as f32 / 100.0).clamp(0.0, 1.0),
+                            vol_c,
+                        );
+                    }
+
+                    // Right column: Large AirPods-style Circular Battery Ring (44px)
+                    if let Some(pct) = *battery {
+                        let bat_c = if pct <= 20 {
+                            D2D1_COLOR_F { r: 1.0, g: 0.34, b: 0.30, a: 1.0 }
+                        } else if pct <= 50 {
+                            D2D1_COLOR_F { r: 1.0, g: 0.76, b: 0.24, a: 1.0 }
+                        } else {
+                            D2D1_COLOR_F { r: 0.28, g: 0.90, b: 0.54, a: 1.0 }
+                        };
+                        let rx = left + w - 40.0;
+                        let ry = top + h * 0.5 - 6.0;
+                        let ring_r = 21.0;
+                        let track_el = D2D1_ELLIPSE {
+                            point: D2D_POINT_2F { x: rx, y: ry },
+                            radiusX: ring_r,
+                            radiusY: ring_r,
+                        };
+                        self.d2d_ctx
+                            .DrawEllipse(&track_el, &self.border_brush, 3.2, None);
+
+                        let frac = (pct as f32 / 100.0).clamp(0.02, 1.0);
+                        let segs = 36usize;
+                        let active_segs = ((frac * segs as f32).round() as usize).max(1);
+                        self.eq_bar_brush.SetColor(&bat_c);
+                        for si in 0..active_segs {
+                            let a0 = -std::f32::consts::FRAC_PI_2
+                                + (si as f32 / segs as f32) * std::f32::consts::TAU;
+                            let a1 = -std::f32::consts::FRAC_PI_2
+                                + ((si + 1) as f32 / segs as f32) * std::f32::consts::TAU;
+                            self.d2d_ctx.DrawLine(
+                                D2D_POINT_2F {
+                                    x: rx + ring_r * a0.cos(),
+                                    y: ry + ring_r * a0.sin(),
+                                },
+                                D2D_POINT_2F {
+                                    x: rx + ring_r * a1.cos(),
+                                    y: ry + ring_r * a1.sin(),
+                                },
+                                &self.eq_bar_brush,
+                                3.4,
+                                None,
+                            );
+                        }
+                        let pct_txt = if crate::i18n::is_en() {
+                            format!("{pct}%")
+                        } else {
+                            format!("%{pct}")
+                        };
+                        let pct_r = D2D_RECT_F {
+                            left: rx - 20.0,
+                            top: ry - 9.0,
+                            right: rx + 20.0,
+                            bottom: ry + 9.0,
+                        };
+                        self.draw_glyph_colored(&pct_txt, pct_r, &self.eq_bar_brush);
+
+                        let cap_r = D2D_RECT_F {
+                            left: rx - 24.0,
+                            top: ry + ring_r + 3.0,
+                            right: rx + 24.0,
+                            bottom: ry + ring_r + 17.0,
+                        };
+                        self.draw_glyph_colored(
+                            crate::i18n::t("Şarj", "Battery"),
+                            cap_r,
+                            &self.subtext_brush,
+                        );
+                    }
                 } else {
+                    // Compact strip (disconnect or spring-in transition)
+                    let icon_cx = left + 25.0;
+                    let halo_el = D2D1_ELLIPSE {
+                        point: D2D_POINT_2F { x: icon_cx, y: cy },
+                        radiusX: 13.5,
+                        radiusY: 13.5,
+                    };
+                    self.eq_bar_brush.SetColor(&D2D1_COLOR_F {
+                        r: bt_c.r,
+                        g: bt_c.g,
+                        b: bt_c.b,
+                        a: 0.12,
+                    });
+                    self.d2d_ctx.FillEllipse(&halo_el, &self.eq_bar_brush);
+                    self.eq_bar_brush.SetColor(&bt_c);
+                    match kind {
+                        crate::hud::BluetoothDeviceKind::Earbuds => {
+                            icons::draw_earbuds_icon(&self.d2d_ctx, icon_cx, cy, 16.5, &self.eq_bar_brush);
+                        }
+                        crate::hud::BluetoothDeviceKind::Headphones => {
+                            icons::draw_headphones_icon(&self.d2d_ctx, icon_cx, cy, 16.5, &self.eq_bar_brush);
+                        }
+                        _ => {
+                            icons::draw_bluetooth_icon(&self.d2d_ctx, icon_cx, cy, 16.5, &self.eq_bar_brush);
+                        }
+                    }
+
+                    let name_r = D2D_RECT_F {
+                        left: left + 45.0,
+                        top: top + 5.0,
+                        right: left + w - 14.0,
+                        bottom: top + 23.0,
+                    };
+                    let name_w: Vec<u16> = name.encode_utf16().collect();
+                    self.d2d_ctx.DrawText(
+                        &name_w,
+                        &self.title_format,
+                        &name_r,
+                        &self.text_brush,
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                        DWRITE_MEASURING_MODE_NATURAL,
+                    );
+                    let sub_lbl = if *connected {
+                        crate::i18n::t("Bağlandı", "Connected")
+                    } else {
+                        crate::i18n::t("Bağlantı Kesildi", "Disconnected")
+                    };
+                    let sub_r = D2D_RECT_F {
+                        left: left + 45.0,
+                        top: top + 23.0,
+                        right: left + w - 14.0,
+                        bottom: top + h - 4.0,
+                    };
+                    let sw: Vec<u16> = sub_lbl.encode_utf16().collect();
                     self.d2d_ctx.DrawText(
                         &sw,
                         &self.artist_format,
@@ -3775,57 +3996,6 @@ impl IslandRenderer {
                         D2D1_DRAW_TEXT_OPTIONS_CLIP,
                         DWRITE_MEASURING_MODE_NATURAL,
                     );
-                }
-
-                if let Some(pct) = (*battery).filter(|_| *connected) {
-                    let bat_c = if pct <= 20 {
-                        D2D1_COLOR_F { r: 1.0, g: 0.34, b: 0.30, a: 1.0 }
-                    } else if pct <= 50 {
-                        D2D1_COLOR_F { r: 1.0, g: 0.76, b: 0.24, a: 1.0 }
-                    } else {
-                        D2D1_COLOR_F { r: 0.28, g: 0.90, b: 0.54, a: 1.0 }
-                    };
-                    // AirPods-style circular battery ring on the right
-                    let rx = left + w - 24.0;
-                    let ring_r = 13.5;
-                    let track_el = D2D1_ELLIPSE {
-                        point: D2D_POINT_2F { x: rx, y: cy },
-                        radiusX: ring_r,
-                        radiusY: ring_r,
-                    };
-                    self.d2d_ctx
-                        .DrawEllipse(&track_el, &self.border_brush, 2.2, None);
-
-                    let frac = (pct as f32 / 100.0).clamp(0.02, 1.0);
-                    let segs = 28usize;
-                    let active_segs = ((frac * segs as f32).round() as usize).max(1);
-                    self.eq_bar_brush.SetColor(&bat_c);
-                    for si in 0..active_segs {
-                        let a0 = -std::f32::consts::FRAC_PI_2
-                            + (si as f32 / segs as f32) * std::f32::consts::TAU;
-                        let a1 = -std::f32::consts::FRAC_PI_2
-                            + ((si + 1) as f32 / segs as f32) * std::f32::consts::TAU;
-                        self.d2d_ctx.DrawLine(
-                            D2D_POINT_2F {
-                                x: rx + ring_r * a0.cos(),
-                                y: cy + ring_r * a0.sin(),
-                            },
-                            D2D_POINT_2F {
-                                x: rx + ring_r * a1.cos(),
-                                y: cy + ring_r * a1.sin(),
-                            },
-                            &self.eq_bar_brush,
-                            2.4,
-                            None,
-                        );
-                    }
-                    let pct_r = D2D_RECT_F {
-                        left: rx - 14.0,
-                        top: cy - 8.0,
-                        right: rx + 14.0,
-                        bottom: cy + 8.0,
-                    };
-                    self.draw_glyph_colored(&format!("{pct}"), pct_r, &self.eq_bar_brush);
                 }
             }
             HudKind::Notification { app, title, body } => {

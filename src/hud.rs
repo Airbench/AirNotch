@@ -172,6 +172,7 @@ pub enum HudKind {
         battery: Option<u8>,
         volume: Option<u8>,
         connected: bool,
+        low_battery: bool,
     },
     Notification { app: String, title: String, body: String },
     Toast { title: String, sub: String },
@@ -2107,6 +2108,7 @@ fn run_hud_monitor(
     let mut last_drive_mask: u32 = unsafe { GetLogicalDrives() };
     let mut last_usb = read_removable_drives();
     let mut last_bt = read_connected_bluetooth_devices();
+    let mut warned_bt_low: HashSet<String> = HashSet::new();
     let mut notif_watcher = NotificationWatcher::new();
     let mut dl_tracker = DownloadTracker::new();
     let init_radio = read_radio_status();
@@ -2464,8 +2466,9 @@ fn run_hud_monitor(
                                 battery: *battery,
                                 volume: vol_now,
                                 connected: true,
+                                low_battery: battery.map(|b| b <= 20).unwrap_or(false),
                             },
-                            Duration::from_millis(4400),
+                            Duration::from_millis(4800),
                         );
                         // Spawn a quick 1.1s follow-up check so late Windows HFP battery & switched endpoint volume update the active HUD live!
                         if is_audio {
@@ -2522,8 +2525,38 @@ fn run_hud_monitor(
                         }
                     }
                 }
+                // Trigger a coral-red low-battery card once when a connected BT device drops to <= 20%
+                for (id, (name, battery)) in &cur_bt {
+                    if let Some(pct) = *battery {
+                        if pct <= 20 && !warned_bt_low.contains(id) {
+                            warned_bt_low.insert(id.clone());
+                            let kind = classify_bt_device(name);
+                            let vol_now = if !matches!(kind, BluetoothDeviceKind::Generic) {
+                                master_vol.lock().ok().map(|v| if v.1 { 0 } else { v.0 })
+                            } else {
+                                None
+                            };
+                            push_hud(
+                                hwnd_raw,
+                                &active,
+                                HudKind::BluetoothDevice {
+                                    name: name.clone(),
+                                    kind,
+                                    battery: Some(pct),
+                                    volume: vol_now,
+                                    connected: true,
+                                    low_battery: true,
+                                },
+                                Duration::from_millis(4600),
+                            );
+                        } else if pct >= 30 {
+                            warned_bt_low.remove(id);
+                        }
+                    }
+                }
                 for (id, (name, _)) in &last_bt {
                     if !cur_bt.contains_key(id) {
+                        warned_bt_low.remove(id);
                         let kind = classify_bt_device(name);
                         logger::info("hud", format!("Bluetooth bağlantısı kesildi: {}", name));
                         push_hud(
@@ -2535,6 +2568,7 @@ fn run_hud_monitor(
                                 battery: None,
                                 volume: None,
                                 connected: false,
+                                low_battery: false,
                             },
                             Duration::from_millis(2400),
                         );

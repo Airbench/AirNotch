@@ -2,6 +2,11 @@
 
 All notable changes to **AirNotch** are documented in this file.
 
+## [v1.6.0] - 2026-12-13
+### Added
+- **Large Animated AirPods / Galaxy Buds Pop-up Card (`336 × 108`):** When a Bluetooth headset/earbuds connects, the notch smoothly expands into an animated connection card featuring a gently levitating hardware silhouette (TWS Earbuds with `L / R` badges, Over-Ear Headphones, or Speaker) inside a breathing spotlight halo, a live connected **Volume %** mini-bar (amber warning above 80%), and a large 44 px circular **Battery Ring** (`%70` / `70%`).
+- **Automatic Bluetooth Low-Battery Alert (`≤ 20%`):** Automatically pops a coral-red low-battery card once per session when your connected Bluetooth earbuds or headset drops to 20% or below.
+
 ## [v1.5.1] - 2026-12-13
 ### Improved
 - **Device-Specific Bluetooth Silhouette, Connect Volume & Audio Tab Name+Battery:**
