@@ -1599,10 +1599,42 @@ fn extract_bt_mac_hex(id: &str) -> Option<String> {
     None
 }
 
+/// Cleans Windows Core Audio endpoint prefixes like `"Kulaklıklar (TECNO Sonic 1)"` -> `"TECNO Sonic 1"`.
+fn clean_headphone_display_name(raw: &str) -> String {
+    let t = raw.trim();
+    if let (Some(l), Some(r)) = (t.find('('), t.rfind(')')) {
+        if r > l + 1 {
+            let inner = t[l + 1..r].trim();
+            let stripped = inner
+                .trim_end_matches(" Stereo")
+                .trim_end_matches(" Hands-Free AG Audio")
+                .trim_end_matches(" Hands-Free")
+                .trim();
+            if !stripped.is_empty() {
+                return stripped.to_string();
+            }
+        }
+    }
+    t.trim_end_matches(" Hands-Free AG")
+        .trim_end_matches(" Hands-Free")
+        .trim()
+        .to_string()
+}
+
 fn read_connected_bluetooth_devices() -> HashMap<String, (String, Option<u8>)> {
     let mut out = HashMap::new();
     let pnp_bats = read_pnp_bluetooth_batteries();
-    // Query connected classic Bluetooth & BLE paired devices
+    // 1. Direct cfgmgr32 PnP Bluetooth devices that report DEVPKEY_Bluetooth_Battery (100% reliable on Win10/11!)
+    //    `pnp_bats` contains both 12-hex MAC keys and lowercase friendly name keys; keep friendly names.
+    for (k, &bat) in &pnp_bats {
+        let is_mac = k.len() == 12 && k.chars().all(|c| c.is_ascii_hexdigit());
+        if !is_mac && !k.is_empty() {
+            let clean = clean_headphone_display_name(k);
+            // Preserve nice casing if possible (fallback to title-like clean name)
+            out.insert(format!("pnp:{}", clean.to_lowercase()), (clean, Some(bat)));
+        }
+    }
+    // 2. Also merge WinRT DeviceInformation AEP query (for devices with nicer display casing or without battery)
     let aqs = HSTRING::from(
         "(System.Devices.Aep.ProtocolId:=\"{e0cbf06c-cd8b-4647-bb8a-263b43f0f974}\" OR System.Devices.Aep.ProtocolId:=\"{bb7bb05e-5972-42b5-94fc-76eaa7084d49}\") AND System.Devices.Aep.IsConnected:=System.StructuredQueryType.Boolean#True",
     );
@@ -1631,7 +1663,6 @@ fn read_connected_bluetooth_devices() -> HashMap<String, (String, Option<u8>)> {
                         }
                     }
                 }
-                // Match against native cfgmgr32 DEVPKEY_Bluetooth_Battery by MAC or friendly name
                 if battery.is_none() {
                     if let Some(mac) = extract_bt_mac_hex(&id) {
                         battery = pnp_bats.get(&mac).copied();
@@ -1644,7 +1675,10 @@ fn read_connected_bluetooth_devices() -> HashMap<String, (String, Option<u8>)> {
                         .find(|(k, _)| k.contains(&lname) || lname.contains(k.as_str()))
                         .map(|(_, &v)| v);
                 }
-                out.insert(id, (shorten_device_name(&name), battery));
+                let clean = shorten_device_name(&name);
+                // Remove duplicate pnp: entry if WinRT gave us the nicer cased name
+                out.remove(&format!("pnp:{}", clean.to_lowercase()));
+                out.insert(id, (clean, battery));
             }
         }
     }
@@ -2108,6 +2142,16 @@ fn run_hud_monitor(
     let mut last_drive_mask: u32 = unsafe { GetLogicalDrives() };
     let mut last_usb = read_removable_drives();
     let mut last_bt = read_connected_bluetooth_devices();
+    if let Ok(mut g) = bt_devices.lock() {
+        *g = last_bt
+            .values()
+            .map(|(name, battery)| BluetoothDeviceInfo {
+                name: name.clone(),
+                kind: classify_bt_device(name),
+                battery: *battery,
+            })
+            .collect();
+    }
     let mut warned_bt_low: HashSet<String> = HashSet::new();
     let mut notif_watcher = NotificationWatcher::new();
     let mut dl_tracker = DownloadTracker::new();
@@ -2279,22 +2323,130 @@ fn run_hud_monitor(
             let sys_open = system_panel_open.load(Ordering::Relaxed);
 
             // Audio output device list: every ~640ms when Audio tab is open, ~2.5s when closed
-            if audio_open || tick % 32 == 0 {
+            // Output devices: every ~0.95s (and live when Audio panel is open) for instant headphone pop-up!
+            if audio_open || tick % 12 == 0 {
                 let (devs, def_dev) = enumerate_output_devices();
                 if let Some(ref cur) = def_dev {
                     if let Some(ref prev_id) = last_audio_dev_id {
                         if *prev_id != cur.id {
                             vol_if = None;
+                            // Immediately read the newly switched device's volume AND sync last_vol so Volume HUD never stomps on the headphone pop-up!
+                            let new_vol = read_master_volume(&mut vol_if);
+                            if let Some(v) = new_vol {
+                                last_vol = Some(v);
+                                if let Ok(mut g) = master_vol.lock() {
+                                    *g = v;
+                                }
+                            }
                             logger::info("hud", format!("Ses cihazı değişti: {}", cur.name));
-                            push_hud(
-                                hwnd_raw,
-                                &active,
-                                HudKind::AudioDevice {
-                                    name: cur.name.clone(),
-                                    is_headphone: cur.is_headphone,
-                                },
-                                Duration::from_millis(2400),
-                            );
+                            let clean_name = clean_headphone_display_name(&cur.name);
+                            let bt_kind = classify_bt_device(&cur.name);
+                            let pnp_bats = read_pnp_bluetooth_batteries();
+                            let cl = clean_name.to_lowercase();
+                            let bat = pnp_bats
+                                .iter()
+                                .find(|(k, _)| {
+                                    let is_mac = k.len() == 12 && k.chars().all(|c| c.is_ascii_hexdigit());
+                                    !is_mac && (k.contains(&cl) || cl.contains(k.as_str()))
+                                })
+                                .map(|(_, &v)| v);
+
+                            // If switching to headphones/earbuds/Bluetooth audio -> launch the LARGE animated AirPods pop-up card!
+                            if cur.is_headphone || bat.is_some() || !matches!(bt_kind, BluetoothDeviceKind::Generic) {
+                                let card_kind = if !matches!(bt_kind, BluetoothDeviceKind::Generic) {
+                                    bt_kind
+                                } else {
+                                    BluetoothDeviceKind::Headphones
+                                };
+                                let vol_pct = new_vol.map(|(p, m)| if m { 0 } else { p });
+                                // Also refresh bt_devices cache immediately
+                                if let Some(bpct) = bat {
+                                    if let Ok(mut g) = bt_devices.lock() {
+                                        if let Some(existing) = g.iter_mut().find(|d| d.name.eq_ignore_ascii_case(&clean_name)) {
+                                            existing.battery = Some(bpct);
+                                        } else {
+                                            g.insert(0, BluetoothDeviceInfo {
+                                                name: clean_name.clone(),
+                                                kind: card_kind,
+                                                battery: Some(bpct),
+                                            });
+                                        }
+                                    }
+                                }
+                                push_hud(
+                                    hwnd_raw,
+                                    &active,
+                                    HudKind::BluetoothDevice {
+                                        name: clean_name.clone(),
+                                        kind: card_kind,
+                                        battery: bat,
+                                        volume: vol_pct,
+                                        connected: true,
+                                        low_battery: bat.map(|b| b <= 20).unwrap_or(false),
+                                    },
+                                    Duration::from_millis(4800),
+                                );
+                                // 1.1s follow-up check in case Windows HFP battery arrives slightly after audio endpoint switch
+                                let active_clone = Arc::clone(&active);
+                                let bt_clone = Arc::clone(&bt_devices);
+                                let cname_bg = clean_name;
+                                let _ = thread::spawn(move || {
+                                    thread::sleep(Duration::from_millis(1100));
+                                    let bats2 = read_pnp_bluetooth_batteries();
+                                    let cl2 = cname_bg.to_lowercase();
+                                    let b2 = bats2
+                                        .iter()
+                                        .find(|(k, _)| {
+                                            let is_mac = k.len() == 12 && k.chars().all(|c| c.is_ascii_hexdigit());
+                                            !is_mac && (k.contains(&cl2) || cl2.contains(k.as_str()))
+                                        })
+                                        .map(|(_, &v)| v);
+                                    if let Some(bpct) = b2 {
+                                        if let Ok(mut g) = bt_clone.lock() {
+                                            for item in g.iter_mut() {
+                                                if item.name.eq_ignore_ascii_case(&cname_bg) {
+                                                    item.battery = Some(bpct);
+                                                }
+                                            }
+                                        }
+                                        if let Ok(mut guard) = active_clone.lock() {
+                                            if let Some(b) = guard.as_mut() {
+                                                if let HudKind::BluetoothDevice {
+                                                    name: ref bn,
+                                                    battery: ref mut bb,
+                                                    low_battery: ref mut lb,
+                                                    connected: true,
+                                                    ..
+                                                } = b.kind
+                                                {
+                                                    if bn == &cname_bg {
+                                                        *bb = Some(bpct);
+                                                        *lb = bpct <= 20;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        unsafe {
+                                            let _ = PostMessageW(
+                                                HWND(hwnd_raw as *mut _),
+                                                WM_APP_HUD_UPDATE,
+                                                WPARAM(0),
+                                                LPARAM(0),
+                                            );
+                                        }
+                                    }
+                                });
+                            } else {
+                                push_hud(
+                                    hwnd_raw,
+                                    &active,
+                                    HudKind::AudioDevice {
+                                        name: cur.name.clone(),
+                                        is_headphone: cur.is_headphone,
+                                    },
+                                    Duration::from_millis(2400),
+                                );
+                            }
                         }
                     }
                     last_audio_dev_id = Some(cur.id.clone());

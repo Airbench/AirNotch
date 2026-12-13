@@ -2,6 +2,10 @@
 
 All notable changes to **AirNotch** are documented in this file.
 
+## [v1.6.1] - 2026-12-13
+### Fixed
+- **Instant Bluetooth Headphone Pop-up Card Trigger:** Fixed Windows 11 Bluetooth audio connect detection so switching audio output to any Bluetooth earbuds/headphones (`Ses cihazı değişti`) immediately launches the large animated AirPods/Galaxy Buds pop-up card (with live `cfgmgr32.dll` PnP battery + switched volume % and volume-HUD stomp protection), instead of waiting for WinRT AEP polling or showing the plain `AudioDevice` strip.
+
 ## [v1.6.0] - 2026-12-13
 ### Added
 - **Large Animated AirPods / Galaxy Buds Pop-up Card (`336 × 108`):** When a Bluetooth headset/earbuds connects, the notch smoothly expands into an animated connection card featuring a gently levitating hardware silhouette (TWS Earbuds with `L / R` badges, Over-Ear Headphones, or Speaker) inside a breathing spotlight halo, a live connected **Volume %** mini-bar (amber warning above 80%), and a large 44 px circular **Battery Ring** (`%70` / `70%`).
