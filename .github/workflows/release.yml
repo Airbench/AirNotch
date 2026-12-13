@@ -53,7 +53,7 @@ jobs:
           } else {
             $notes = "Release $tag"
           }
-          $notes += "`n`n---`n**SHA-256 (`airnotch-windows-x64.exe`):** ``$hash``"
+          $notes += "`n`n---`n" + '**SHA-256 (`airnotch-windows-x64.exe`):** `' + $hash + '`'
           $notes | Out-File -Encoding utf8 release_out\RELEASE_NOTES.md
 
       - name: Publish GitHub Release
