@@ -965,9 +965,13 @@ unsafe extern "system" fn wnd_proc(
                             return;
                         }
                         if s.active_tab == IslandTab::Vault {
-                            if let Some(idx) = s.renderer.hit_test_vault_launch(x, y) {
-                                s.dragging_vault_slot = Some((idx, x, y, false));
-                                captured = true;
+                            if s.renderer.vault_ctx_index.is_none()
+                                && !s.renderer.vault_url_input_active
+                            {
+                                if let Some(idx) = s.renderer.hit_test_vault_launch(x, y) {
+                                    s.dragging_vault_slot = Some((idx, x, y, false));
+                                    captured = true;
+                                }
                             }
                             return;
                         }
@@ -1435,6 +1439,10 @@ unsafe extern "system" fn wnd_proc(
                                         s.config.open_trigger = if s.config.open_trigger == 0 { 1 } else { 0 };
                                         s.config.save();
                                     }
+                                    SettingsClick::ToggleVaultMenuStyle => {
+                                        s.config.vault_menu_style = if s.config.vault_menu_style == 0 { 1 } else { 0 };
+                                        s.config.save();
+                                    }
                                     SettingsClick::CycleHoverDelay => {
                                         s.config.cycle_hover_delay();
                                     }
@@ -1787,7 +1795,34 @@ unsafe extern "system" fn wnd_proc(
                                 }
                             }
                         } else if s.active_tab == IslandTab::Vault {
-                            if s.renderer.hit_test_vault_url_save(x, y) {
+                            if let Some(ctx_idx) = s.renderer.vault_ctx_index {
+                                if let Some(cmd) = s.renderer.hit_test_vault_ctx_action(x, y) {
+                                    let kind = s.shelf.vault_item_kind(ctx_idx);
+                                    s.renderer.vault_ctx_index = None;
+                                    if let Some(kind) = kind {
+                                        match (kind, cmd) {
+                                            (shelf::VaultItemKind::App, 1) => s.shelf.launch_vault_item_admin(ctx_idx),
+                                            (shelf::VaultItemKind::App, 2) => s.shelf.open_vault_item_location(ctx_idx),
+                                            (shelf::VaultItemKind::Folder, 1) => s.shelf.launch_vault_item(ctx_idx),
+                                            (shelf::VaultItemKind::Folder, 2) => s.shelf.open_vault_item_location(ctx_idx),
+                                            (shelf::VaultItemKind::Url, 1) => s.shelf.launch_vault_item(ctx_idx),
+                                            (shelf::VaultItemKind::Url, 2) => {
+                                                if let Some(url) = s.shelf.vault_item_path_str(ctx_idx) {
+                                                    s.clipboard.set_plain_text(&url);
+                                                    s.hud.push_toast(
+                                                        String::from(crate::i18n::t("Bağlantı Kopyalandı ✓", "URL Copied ✓")),
+                                                        url,
+                                                    );
+                                                }
+                                            }
+                                            (_, 3) => s.shelf.remove_vault_item(ctx_idx),
+                                            _ => {}
+                                        }
+                                    }
+                                } else if !s.renderer.hit_test_vault_ctx_card(x, y) {
+                                    s.renderer.vault_ctx_index = None;
+                                }
+                            } else if s.renderer.hit_test_vault_url_save(x, y) {
                                 let raw = s.renderer.vault_url_query.clone();
                                 if let Some(name) = s.shelf.add_vault_url(&raw) {
                                     s.renderer.vault_url_input_active = false;
@@ -2064,7 +2099,12 @@ unsafe extern "system" fn wnd_proc(
             APP_STATE.with(|cell| {
                 if let Ok(mut guard) = cell.try_borrow_mut() {
                     if let Some(s) = guard.as_mut() {
-                        // Cancel Eyedropper with ESC
+                        // Cancel Eyedropper or Vault context menu with ESC
+                        if vk == 0x1B && s.renderer.vault_ctx_index.is_some() {
+                            s.renderer.vault_ctx_index = None;
+                            wake_animation(s);
+                            return;
+                        }
                         if vk == 0x1B && s.renderer.eyedropper_active {
                             s.renderer.eyedropper_active = false;
                             let _ = ReleaseCapture();
@@ -2325,50 +2365,31 @@ unsafe extern "system" fn wnd_proc(
         WM_RBUTTONUP => {
             let x = (lparam.0 & 0xffff) as i16 as i32;
             let y = ((lparam.0 >> 16) & 0xffff) as i16 as i32;
-            let vault_target: Option<(usize, shelf::VaultItemKind)> = APP_STATE.with(|cell| {
-                if let Ok(guard) = cell.try_borrow() {
-                    if let Some(s) = guard.as_ref() {
+            let mut handled_vault = false;
+            APP_STATE.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(s) = guard.as_mut() {
                         if s.active_tab == IslandTab::Vault {
                             if let Some(idx) = s.renderer.hit_test_vault_launch(x, y) {
-                                if let Some(kind) = s.shelf.vault_item_kind(idx) {
-                                    return Some((idx, kind));
-                                }
+                                s.renderer.vault_ctx_index = if s.renderer.vault_ctx_index == Some(idx) {
+                                    None
+                                } else {
+                                    Some(idx)
+                                };
+                                s.renderer.vault_url_input_active = false;
+                                s.pinned_expanded = true;
+                                wake_animation(s);
+                                handled_vault = true;
+                            } else if s.renderer.vault_ctx_index.is_some() {
+                                s.renderer.vault_ctx_index = None;
+                                wake_animation(s);
+                                handled_vault = true;
                             }
                         }
                     }
                 }
-                None
             });
-
-            if let Some((idx, kind)) = vault_target {
-                let cmd = show_vault_context_menu(hwnd, kind);
-                if cmd != 0 {
-                    APP_STATE.with(|cell| {
-                        if let Ok(mut guard) = cell.try_borrow_mut() {
-                            if let Some(s) = guard.as_mut() {
-                                match (kind, cmd) {
-                                    (shelf::VaultItemKind::App, 1) => s.shelf.launch_vault_item_admin(idx),
-                                    (shelf::VaultItemKind::App, 2) => s.shelf.open_vault_item_location(idx),
-                                    (shelf::VaultItemKind::Folder, 1) => s.shelf.launch_vault_item(idx),
-                                    (shelf::VaultItemKind::Folder, 2) => s.shelf.open_vault_item_location(idx),
-                                    (shelf::VaultItemKind::Url, 1) => s.shelf.launch_vault_item(idx),
-                                    (shelf::VaultItemKind::Url, 2) => {
-                                        if let Some(url) = s.shelf.vault_item_path_str(idx) {
-                                            s.clipboard.set_plain_text(&url);
-                                            s.hud.push_toast(
-                                                String::from(crate::i18n::t("Bağlantı Kopyalandı ✓", "URL Copied ✓")),
-                                                url,
-                                            );
-                                        }
-                                    }
-                                    (_, 3) => s.shelf.remove_vault_item(idx),
-                                    _ => {}
-                                }
-                                wake_animation(s);
-                            }
-                        }
-                    });
-                }
+            if handled_vault {
                 return LRESULT(0);
             }
 
@@ -3418,58 +3439,4 @@ fn auto_paste_to_window(target: HWND) {
             let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
         }
     });
-}
-
-/// Shows a native bilingual Win32 popup context menu for an App Vault item.
-/// Returns `1` (Admin/Open), `2` (Location/Copy URL), `3` (Remove), or `0` (cancelled).
-fn show_vault_context_menu(hwnd: HWND, kind: shelf::VaultItemKind) -> u32 {
-    use windows::core::HSTRING;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreatePopupMenu, DestroyMenu, SetForegroundWindow, TrackPopupMenu,
-        MF_SEPARATOR, MF_STRING, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD,
-    };
-
-    unsafe {
-        let Ok(menu) = CreatePopupMenu() else {
-            return 0;
-        };
-        let (lbl1, lbl2) = match kind {
-            shelf::VaultItemKind::App => (
-                crate::i18n::t("Yönetici olarak çalıştır", "Run as Administrator"),
-                crate::i18n::t("Dosya konumunu aç", "Open File Location"),
-            ),
-            shelf::VaultItemKind::Folder => (
-                crate::i18n::t("Klasörü aç", "Open Folder"),
-                crate::i18n::t("Üst klasörde göster", "Show in Explorer"),
-            ),
-            shelf::VaultItemKind::Url => (
-                crate::i18n::t("Tarayıcıda aç", "Open in Browser"),
-                crate::i18n::t("Bağlantıyı kopyala", "Copy URL"),
-            ),
-        };
-        let lbl3 = crate::i18n::t("Kasadan kaldır", "Remove from Vault");
-
-        let s1 = HSTRING::from(lbl1);
-        let s2 = HSTRING::from(lbl2);
-        let s3 = HSTRING::from(lbl3);
-        let _ = AppendMenuW(menu, MF_STRING, 1, &s1);
-        let _ = AppendMenuW(menu, MF_STRING, 2, &s2);
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        let _ = AppendMenuW(menu, MF_STRING, 3, &s3);
-
-        let mut pt = POINT::default();
-        let _ = GetCursorPos(&mut pt);
-        let _ = SetForegroundWindow(hwnd);
-        let cmd = TrackPopupMenu(
-            menu,
-            TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD,
-            pt.x,
-            pt.y,
-            0,
-            hwnd,
-            None,
-        );
-        let _ = DestroyMenu(menu);
-        cmd.0 as u32
-    }
 }

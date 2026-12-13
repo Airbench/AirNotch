@@ -197,8 +197,8 @@ impl IslandRenderer {
         rw: f32,
         rh: f32,
     ) {
-        let row_h = 26.5;
-        let gap = 4.5;
+        let row_h = 22.8;
+        let gap = 3.2;
 
         // Row 0: Windows ile Başlat (Toggle)
         self.draw_settings_toggle_row(
@@ -299,6 +299,24 @@ impl IslandRenderer {
             crate::i18n::t("Hızlı Yay Animasyonu (1.35×)", "Fast Spring Animation (1.35×)"),
             config.fast_animation,
             SettingsClick::ToggleFastAnimation,
+        );
+
+        // Row 5: Uygulama Kasası Sağ Tık Menüsü (Aksiyon Şeridi / Koyu Cam Kart)
+        let y5 = ry_top + 5.0 * (row_h + gap);
+        let vm_lbl = if config.vault_menu_style == 0 {
+            crate::i18n::t("Aksiyon Şeridi", "Action Bar")
+        } else {
+            crate::i18n::t("Koyu Cam Kart", "Glass Card")
+        };
+        self.draw_settings_pill_row(
+            rx,
+            y5,
+            rw,
+            row_h,
+            crate::i18n::t("Kasa Sağ Tık Menüsü", "Vault Right-Click Menu"),
+            vm_lbl,
+            true,
+            SettingsClick::ToggleVaultMenuStyle,
         );
 
         // Bottom Strip: Export | Import | Folder | Reset All (or transient feedback)
@@ -2179,7 +2197,7 @@ impl IslandRenderer {
     // Compact Shared UI Helpers for Settings & Console
     // ========================================================================
 
-    unsafe fn draw_left_text(&self, text: &str, rect: D2D_RECT_F, brush: &ID2D1SolidColorBrush) {
+    pub(super) unsafe fn draw_left_text(&self, text: &str, rect: D2D_RECT_F, brush: &ID2D1SolidColorBrush) {
         let w: Vec<u16> = text.encode_utf16().collect();
         self.d2d_ctx.DrawText(
             &w,

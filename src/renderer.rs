@@ -200,6 +200,7 @@ pub enum SettingsClick {
     ToggleAutostart,
     CycleLanguage,
     ToggleOpenTrigger,
+    ToggleVaultMenuStyle,
     CycleHoverDelay,
     CycleCompactScroll,
     CycleMusicPlayer,
@@ -464,6 +465,9 @@ pub struct IslandRenderer {
     pub vault_url_input_active: bool,
     pub vault_url_query: String,
     pub vault_drag_index: Option<usize>,
+    pub vault_ctx_index: Option<usize>,
+    vault_ctx_action_rects: Vec<(D2D_RECT_F, u8)>,
+    vault_ctx_card_rect: D2D_RECT_F,
     sys_action_rects: Vec<(D2D_RECT_F, SystemClick)>,
     power_action_rects: Vec<(D2D_RECT_F, PowerAction)>,
     power_confirm: Option<(PowerAction, Instant)>,
@@ -847,6 +851,9 @@ impl IslandRenderer {
                 vault_url_input_active: false,
                 vault_url_query: String::new(),
                 vault_drag_index: None,
+                vault_ctx_index: None,
+                vault_ctx_action_rects: Vec::new(),
+                vault_ctx_card_rect: D2D_RECT_F::default(),
                 sys_action_rects: Vec::new(),
                 power_action_rects: Vec::new(),
                 power_confirm: None,
@@ -1703,6 +1710,30 @@ impl IslandRenderer {
             }
         }
         None
+    }
+
+    pub fn hit_test_vault_ctx_action(&self, client_x: i32, client_y: i32) -> Option<u8> {
+        if self.expand_spring.value < 0.6 || self.vault_ctx_index.is_none() {
+            return None;
+        }
+        let lx = client_x as f32 / self.dpi_scale;
+        let ly = client_y as f32 / self.dpi_scale;
+        for &(r, cmd) in &self.vault_ctx_action_rects {
+            if point_in_rect(lx, ly, r) {
+                return Some(cmd);
+            }
+        }
+        None
+    }
+
+    pub fn hit_test_vault_ctx_card(&self, client_x: i32, client_y: i32) -> bool {
+        if self.expand_spring.value < 0.6 || self.vault_ctx_index.is_none() {
+            return false;
+        }
+        let lx = client_x as f32 / self.dpi_scale;
+        let ly = client_y as f32 / self.dpi_scale;
+        (self.vault_ctx_card_rect.right - self.vault_ctx_card_rect.left) > 1.0
+            && point_in_rect(lx, ly, self.vault_ctx_card_rect)
     }
 
     pub fn hit_test_vault_clear(&self, client_x: i32, client_y: i32) -> bool {
@@ -4779,7 +4810,15 @@ impl IslandRenderer {
             IslandTab::Vault => {
                 self.active_btn_groups = 0;
                 self.swap_btn_rect = D2D_RECT_F::default();
-                self.draw_vault_page(vault_items, shelf_drag_over, left, body_top, w, body_h);
+                self.draw_vault_page(
+                    vault_items,
+                    shelf_drag_over,
+                    config.vault_menu_style,
+                    left,
+                    body_top,
+                    w,
+                    body_h,
+                );
                 return;
             }
             IslandTab::Power => {
@@ -7728,6 +7767,7 @@ impl IslandRenderer {
         &mut self,
         items: &[ShelfItem],
         drag_over: bool,
+        vault_menu_style: u8,
         left: f32,
         top: f32,
         w: f32,
@@ -7738,6 +7778,13 @@ impl IslandRenderer {
         self.vault_add_url_rect = D2D_RECT_F::default();
         self.vault_url_box_rect = D2D_RECT_F::default();
         self.vault_url_save_rect = D2D_RECT_F::default();
+        self.vault_ctx_action_rects.clear();
+        self.vault_ctx_card_rect = D2D_RECT_F::default();
+        if let Some(ci) = self.vault_ctx_index {
+            if ci >= items.len() {
+                self.vault_ctx_index = None;
+            }
+        }
 
         let pad = 16.0;
         let foot_y = top + h - 28.0;
@@ -7807,11 +7854,12 @@ impl IslandRenderer {
                 self.vault_card_rects.push((card_rect, rm_rect));
 
                 let is_dragged = self.vault_drag_index == Some(i);
+                let is_ctx_selected = self.vault_ctx_index == Some(i);
                 let is_hovered = self
                     .cursor_logical
                     .map(|(mx, my)| point_in_rect(mx, my, card_rect) || point_in_rect(mx, my, rm_rect))
                     .unwrap_or(false);
-                if is_hovered || is_dragged {
+                if is_hovered || is_dragged || is_ctx_selected {
                     hovered_app_name = Some(item.name.as_str());
                     let hover_rr = D2D1_ROUNDED_RECT {
                         rect: card_rect,
@@ -7822,12 +7870,12 @@ impl IslandRenderer {
                         .FillRoundedRectangle(&hover_rr, &self.btn_hover_brush);
                     self.d2d_ctx.DrawRoundedRectangle(
                         &hover_rr,
-                        if is_dragged {
+                        if is_dragged || is_ctx_selected {
                             &self.accent_brush
                         } else {
                             &self.border_brush
                         },
-                        if is_dragged { 1.5 } else { 0.8 },
+                        if is_dragged || is_ctx_selected { 1.5 } else { 0.8 },
                         None,
                     );
                 }
@@ -7908,7 +7956,9 @@ impl IslandRenderer {
                 }
             }
 
-            if !self.vault_url_input_active {
+            if !self.vault_url_input_active
+                && !(self.vault_ctx_index.is_some() && vault_menu_style == 0)
+            {
                 let hint_r = D2D_RECT_F {
                     left: left + pad + 2.0,
                     top: foot_y,
@@ -7948,8 +7998,102 @@ impl IslandRenderer {
             }
         }
 
-        // Bottom strip: either inline URL input box OR (+ URL & Clear pills)
-        if self.vault_url_input_active {
+        // Bottom strip: Style 0 Action Bar OR inline URL input box OR (+ URL & Clear pills)
+        let active_ctx = self.vault_ctx_index.and_then(|ci| items.get(ci).map(|it| (ci, it)));
+        if let Some((_ci, ctx_item)) = active_ctx.filter(|_| vault_menu_style == 0) {
+            // Style 0: In-Notch Frosted Action Bar
+            let raw = ctx_item.path.to_string_lossy();
+            let is_url = crate::shelf::is_web_url(&raw);
+            let is_dir = !is_url && ctx_item.path.is_dir();
+            let (lbl1, lbl2) = if is_url {
+                (crate::i18n::t("Aç", "Open"), crate::i18n::t("Kopyala", "Copy"))
+            } else if is_dir {
+                (crate::i18n::t("Aç", "Open"), crate::i18n::t("Göster", "Reveal"))
+            } else {
+                (crate::i18n::t("Yönetici", "Admin"), crate::i18n::t("Konum", "Folder"))
+            };
+            let lbl3 = crate::i18n::t("Kaldır", "Remove");
+
+            let close_w = 24.0;
+            let rm_w = 64.0;
+            let b2_w = 68.0;
+            let b1_w = 72.0;
+            let gap = 5.0;
+
+            let r_close = D2D_RECT_F {
+                left: left + w - pad - close_w,
+                top: foot_y,
+                right: left + w - pad,
+                bottom: foot_y + 22.0,
+            };
+            let r_rm = D2D_RECT_F {
+                left: r_close.left - gap - rm_w,
+                top: foot_y,
+                right: r_close.left - gap,
+                bottom: foot_y + 22.0,
+            };
+            let r_b2 = D2D_RECT_F {
+                left: r_rm.left - gap - b2_w,
+                top: foot_y,
+                right: r_rm.left - gap,
+                bottom: foot_y + 22.0,
+            };
+            let r_b1 = D2D_RECT_F {
+                left: r_b2.left - gap - b1_w,
+                top: foot_y,
+                right: r_b2.left - gap,
+                bottom: foot_y + 22.0,
+            };
+
+            let name_r = D2D_RECT_F {
+                left: left + pad + 2.0,
+                top: foot_y + 1.0,
+                right: r_b1.left - 8.0,
+                bottom: foot_y + 21.0,
+            };
+            let name_w: Vec<u16> = ctx_item.name.encode_utf16().collect();
+            self.d2d_ctx.DrawText(
+                &name_w,
+                &self.artist_format,
+                &name_r,
+                &self.accent_brush,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+
+            self.vault_ctx_action_rects.push((r_b1, 1));
+            self.vault_ctx_action_rects.push((r_b2, 2));
+            self.vault_ctx_action_rects.push((r_rm, 3));
+            self.vault_ctx_action_rects.push((r_close, 4));
+
+            for (rect, lbl, is_accent, is_danger) in [
+                (r_b1, lbl1, true, false),
+                (r_b2, lbl2, false, false),
+                (r_rm, lbl3, false, true),
+                (r_close, "×", false, false),
+            ] {
+                let rr = D2D1_ROUNDED_RECT { rect, radiusX: 11.0, radiusY: 11.0 };
+                self.d2d_ctx.FillRoundedRectangle(&rr, self.brush_for_btn(rect));
+                if is_danger {
+                    let red_c = D2D1_COLOR_F { r: 0.97, g: 0.44, b: 0.44, a: 0.95 };
+                    self.eq_bar_brush.SetColor(&red_c);
+                    self.d2d_ctx.DrawRoundedRectangle(&rr, &self.eq_bar_brush, 0.85, None);
+                    self.draw_glyph_colored(lbl, rect, &self.eq_bar_brush);
+                } else {
+                    self.d2d_ctx.DrawRoundedRectangle(
+                        &rr,
+                        if is_accent { &self.accent_brush } else { &self.border_brush },
+                        if is_accent { 0.95 } else { 0.75 },
+                        None,
+                    );
+                    self.draw_glyph_colored(
+                        lbl,
+                        rect,
+                        if is_accent { &self.accent_brush } else { &self.text_brush },
+                    );
+                }
+            }
+        } else if self.vault_url_input_active {
             let save_w = 64.0;
             let save_rect = D2D_RECT_F {
                 left: left + w - pad - save_w,
@@ -8050,6 +8194,132 @@ impl IslandRenderer {
                 self.d2d_ctx
                     .FillRoundedRectangle(&clear_rr, self.brush_for_btn(clear_rect));
                 self.draw_glyph_colored(crate::i18n::t("Temizle", "Clear"), clear_rect, &self.subtext_brush);
+            }
+        }
+
+        // Style 1: In-Notch Dark Glass Popover Card (clamped inside notch bounds)
+        if vault_menu_style == 1 {
+            if let Some((ci, ctx_item)) = self.vault_ctx_index.and_then(|ci| items.get(ci).map(|it| (ci, it))) {
+                let anchor = self
+                    .vault_card_rects
+                    .get(ci)
+                    .map(|&(r, _)| r)
+                    .unwrap_or(D2D_RECT_F {
+                        left: left + pad,
+                        top: top + 12.0,
+                        right: left + pad + 42.0,
+                        bottom: top + 54.0,
+                    });
+                let card_w = 188.0;
+                let row_h = 25.0;
+                let card_h = row_h * 3.0 + 13.0;
+                let mut px = anchor.right + 6.0;
+                if px + card_w > left + w - pad {
+                    px = (anchor.left - card_w - 6.0).max(left + pad);
+                }
+                let py = anchor.top.clamp(top + 4.0, (top + h - card_h - 4.0).max(top + 4.0));
+                let card_r = D2D_RECT_F {
+                    left: px,
+                    top: py,
+                    right: px + card_w,
+                    bottom: py + card_h,
+                };
+                self.vault_ctx_card_rect = card_r;
+
+                // Soft shadow behind popover card
+                let sh_r = D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        left: card_r.left + 2.0,
+                        top: card_r.top + 3.0,
+                        right: card_r.right + 2.0,
+                        bottom: card_r.bottom + 3.0,
+                    },
+                    radiusX: 12.0,
+                    radiusY: 12.0,
+                };
+                self.eq_bar_brush.SetColor(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.48 });
+                self.d2d_ctx.FillRoundedRectangle(&sh_r, &self.eq_bar_brush);
+
+                // Dark frosted glass card body
+                let card_rr = D2D1_ROUNDED_RECT { rect: card_r, radiusX: 11.0, radiusY: 11.0 };
+                self.eq_bar_brush.SetColor(&D2D1_COLOR_F { r: 0.075, g: 0.085, b: 0.115, a: 0.96 });
+                self.d2d_ctx.FillRoundedRectangle(&card_rr, &self.eq_bar_brush);
+                self.d2d_ctx.DrawRoundedRectangle(&card_rr, &self.border_brush, 1.0, None);
+
+                let raw = ctx_item.path.to_string_lossy();
+                let is_url = crate::shelf::is_web_url(&raw);
+                let is_dir = !is_url && ctx_item.path.is_dir();
+                let (lbl1, lbl2) = if is_url {
+                    (
+                        crate::i18n::t("Tarayıcıda aç", "Open in Browser"),
+                        crate::i18n::t("Bağlantıyı kopyala", "Copy URL"),
+                    )
+                } else if is_dir {
+                    (
+                        crate::i18n::t("Klasörü aç", "Open Folder"),
+                        crate::i18n::t("Üst klasörde göster", "Show in Explorer"),
+                    )
+                } else {
+                    (
+                        crate::i18n::t("Yönetici olarak çalıştır", "Run as Administrator"),
+                        crate::i18n::t("Dosya konumunu aç", "Open File Location"),
+                    )
+                };
+                let lbl3 = crate::i18n::t("Kasadan kaldır", "Remove from Vault");
+
+                let r1 = D2D_RECT_F {
+                    left: px + 5.0,
+                    top: py + 4.0,
+                    right: px + card_w - 5.0,
+                    bottom: py + 4.0 + row_h,
+                };
+                let r2 = D2D_RECT_F {
+                    left: px + 5.0,
+                    top: r1.bottom + 1.0,
+                    right: px + card_w - 5.0,
+                    bottom: r1.bottom + 1.0 + row_h,
+                };
+                let div_y = r2.bottom + 2.5;
+                self.d2d_ctx.DrawLine(
+                    D2D_POINT_2F { x: px + 10.0, y: div_y },
+                    D2D_POINT_2F { x: px + card_w - 10.0, y: div_y },
+                    &self.border_brush,
+                    0.7,
+                    None,
+                );
+                let r3 = D2D_RECT_F {
+                    left: px + 5.0,
+                    top: div_y + 2.5,
+                    right: px + card_w - 5.0,
+                    bottom: div_y + 2.5 + row_h,
+                };
+
+                self.vault_ctx_action_rects.push((r1, 1));
+                self.vault_ctx_action_rects.push((r2, 2));
+                self.vault_ctx_action_rects.push((r3, 3));
+
+                for (rect, lbl, is_danger) in [(r1, lbl1, false), (r2, lbl2, false), (r3, lbl3, true)] {
+                    let hovered = self
+                        .cursor_logical
+                        .map(|(mx, my)| point_in_rect(mx, my, rect))
+                        .unwrap_or(false);
+                    if hovered {
+                        let hrr = D2D1_ROUNDED_RECT { rect, radiusX: 7.0, radiusY: 7.0 };
+                        self.d2d_ctx.FillRoundedRectangle(&hrr, &self.btn_hover_brush);
+                    }
+                    let txt_r = D2D_RECT_F {
+                        left: rect.left + 8.0,
+                        top: rect.top,
+                        right: rect.right - 6.0,
+                        bottom: rect.bottom,
+                    };
+                    if is_danger {
+                        self.eq_bar_brush.SetColor(&D2D1_COLOR_F { r: 0.97, g: 0.44, b: 0.44, a: 1.0 });
+                        self.draw_left_text(lbl, txt_r, &self.eq_bar_brush);
+                    } else {
+                        self.draw_left_text(lbl, txt_r, &self.text_brush);
+                    }
+                }
             }
         }
     }

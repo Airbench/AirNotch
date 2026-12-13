@@ -2,6 +2,12 @@
 
 All notable changes to **AirNotch** are documented in this file.
 
+## [v1.3.1] - 2026-12-13
+### Improved
+- **Native Direct2D In-Notch Vault Right-Click Menus:** Replaced the classic white Win32 popup menu with two theme-matched, zero-focus-loss Direct2D in-notch menu styles selectable in **Settings → General (`Kasa Sağ Tık Menüsü / Vault Right-Click Menu`)**:
+  - **Action Bar (`Aksiyon Şeridi`):** Highlights the selected icon and transforms the Vault footer into frosted glass action pills (`Admin / Folder / Remove / ×`).
+  - **Glass Card (`Koyu Cam Kart`):** Renders a dark frosted floating popover card clamped neatly inside the notch bounds with hover highlights and coral-red remove action.
+
 ## [v1.3.0] - 2026-12-13
 ### Added
 - **App Vault Right-Click Menu, Folders & Web Links:** Right-click any App Vault item for context actions (*Run as Administrator*, *Open File Location*, *Copy URL*, *Remove*); drop folders directly onto the Vault, or click **`+ URL`** to pin any website (auto-detects URLs in clipboard or opens an inline input bar with vector globe badge).
