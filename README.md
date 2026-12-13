@@ -62,7 +62,8 @@ AirNotch includes a native **OLE Drag & Drop File Shelf** inspired by macOS drop
 
 ### App Vault (Quick Launcher)
 Drag and drop any `.exe` or shortcut (`.lnk`) onto the **App Vault** tab to pin your favorite apps directly inside the notch:
-- **Native Icon Extraction:** Automatically renders crisp native Windows icons for each pinned app.
+- **Clean Native & Store App Icons:** Automatically extracts crisp native Windows icons—including Microsoft Store / UWP shortcuts (e.g. WhatsApp) via Shell PIDL resolution—with **no Windows shortcut arrow overlay**.
+- **Drag-and-Drop Reordering:** Freely drag pinned app tiles across rows to arrange your launcher order with live visual feedback and automatic persistence.
 - **1-Click Launch & Persistent Storage:** Launch apps with a single click from anywhere on your desktop; pinned entries persist across restarts.
 
 ### Architecture
@@ -152,7 +153,8 @@ AirNotch, yerel **Windows OLE Sürükle-Bırak** destekli bir geçici **Dosya Ra
 
 ### Uygulama Kasası (Hızlı Başlatıcı)
 İstediğin `.exe` veya kısayol (`.lnk`) dosyalarını **Uygulama Kasası** sekmesine sürükleyip bırakarak favori uygulamalarını çentiğe sabitleyebilirsin:
-- **Otomatik İkon Çıkarma:** Eklenen her uygulamanın gerçek Windows ikonunu otomatik olarak net biçimde çizer.
+- **Temiz Yerel & Mağaza Uygulaması İkonları:** Klasik `.exe` ve kısayolların yanı sıra Microsoft Store / UWP kısayollarının (örn. WhatsApp) logolarını da **Windows kısayol oku olmadan** yüksek netlikte çıkarır.
+- **Sürükle-Bırak Sıralama:** Sabitlenen uygulama ikonlarını satırlar arasında sürükleyip bırakarak istediğin sıraya kolayca dizebilirsin; yeni sıra otomatik kaydedilir.
 - **Tek Tıkla Başlatma & Kalıcı Kayıt:** Masaüstünün her yerinden tek tıkla uygulama açar; sabitlenen uygulamalar yeniden başlatmalarda korunur.
 
 ### Mimari
