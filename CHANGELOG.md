@@ -2,6 +2,12 @@
 
 All notable changes to **AirNotch** are documented in this file.
 
+## [v1.3.0] - 2026-12-13
+### Added
+- **App Vault Right-Click Menu, Folders & Web Links:** Right-click any App Vault item for context actions (*Run as Administrator*, *Open File Location*, *Copy URL*, *Remove*); drop folders directly onto the Vault, or click **`+ URL`** to pin any website (auto-detects URLs in clipboard or opens an inline input bar with vector globe badge).
+- **Clipboard Instant Search & Auto-Paste:** Added a live search bar inside the Clipboard tab to filter copied text & `#HEX` entries in real time; clicking any entry copies it and automatically restores focus & pastes (`Ctrl+V`) into your previous active window.
+- **Native Region Screenshot (`Snip`) & Quick Color Picker (`Pick`):** Added 1-click **Capture Region Snip** (`src/snip.rs` — fullscreen dimmed Win32 overlay with live `W × H` pixel badge, `Esc` cancel, automatic `CF_DIB` clipboard copy + lossless PNG staged straight into File Shelf) and 1-click **Color Picker (`#HEX`)** shortcuts in both the Clipboard and File Shelf tabs.
+
 ## [v1.2.1] - 2026-12-13
 ### Added
 - **App Vault Drag-and-Drop Reordering:** Drag and drop any pinned app icon inside the App Vault (`Uygulama Kasası`) to reorder your shortcuts freely across rows, with live visual feedback and automatic persistence.

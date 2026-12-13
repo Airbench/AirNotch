@@ -41,6 +41,44 @@ pub const WM_APP_VAULT_UPDATED: u32 = WM_APP + 13;
 
 static NEXT_SHELF_ID: AtomicU64 = AtomicU64::new(1);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum VaultItemKind {
+    App,
+    Folder,
+    Url,
+}
+
+pub fn is_web_url(s: &str) -> bool {
+    let lower = s.trim().to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
+/// Normalizes a user-supplied URL or bare domain (e.g. `github.com`) into `https://...`.
+pub fn normalize_web_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains(' ') || trimmed.contains('\n') || trimmed.contains('\r') {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        let rest = &trimmed[trimmed.find("://")? + 3..];
+        if rest.is_empty() || !rest.contains('.') {
+            return None;
+        }
+        return Some(trimmed.to_string());
+    }
+    // Accept bare domains like "github.com" or "youtube.com/watch?v=..."
+    if trimmed.contains('.') && !trimmed.contains('\\') && !trimmed.starts_with('.') {
+        let host = trimmed.split('/').next().unwrap_or("");
+        if host.len() >= 4
+            && host.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == ':')
+        {
+            return Some(format!("https://{trimmed}"));
+        }
+    }
+    None
+}
+
 #[derive(Clone)]
 pub struct ShelfItem {
     pub id: u64,
@@ -180,6 +218,52 @@ impl FileShelf {
         }
     }
 
+    pub fn vault_item_kind(&self, index: usize) -> Option<VaultItemKind> {
+        let path = self
+            .store
+            .lock()
+            .ok()
+            .and_then(|g| g.vault_items.get(index).map(|it| it.path.clone()))?;
+        let s = path.to_string_lossy();
+        if is_web_url(&s) {
+            Some(VaultItemKind::Url)
+        } else if path.is_dir() {
+            Some(VaultItemKind::Folder)
+        } else {
+            Some(VaultItemKind::App)
+        }
+    }
+
+    pub fn vault_item_path_str(&self, index: usize) -> Option<String> {
+        self.store
+            .lock()
+            .ok()
+            .and_then(|g| g.vault_items.get(index).map(|it| it.path.to_string_lossy().to_string()))
+    }
+
+    pub fn add_vault_url(&self, raw: &str) -> Option<String> {
+        let url = normalize_web_url(raw)?;
+        let path = PathBuf::from(&url);
+        let name = display_app_name(&path);
+        if let Ok(mut guard) = self.store.lock() {
+            if guard.vault_items.iter().any(|it| it.path == path) {
+                return Some(name);
+            }
+            guard.vault_items.push(ShelfItem {
+                id: NEXT_SHELF_ID.fetch_add(1, Ordering::Relaxed),
+                path,
+                name: name.clone(),
+                icon_bgra: None,
+            });
+            save_vault_items(&guard.vault_items);
+            logger::info("vault", format!("Web bağlantısı kasaya eklendi: {}", url));
+        }
+        unsafe {
+            let _ = PostMessageW(self.hwnd, WM_APP_VAULT_UPDATED, WPARAM(0), LPARAM(0));
+        }
+        Some(name)
+    }
+
     pub fn launch_vault_item(&self, index: usize) {
         let path_opt = self
             .store
@@ -189,8 +273,13 @@ impl FileShelf {
         let Some(path) = path_opt else {
             return;
         };
+        let path_str = path.to_string_lossy();
         let path_h = HSTRING::from(path.as_os_str());
-        let dir_h = path.parent().map(|p| HSTRING::from(p.as_os_str()));
+        let dir_h = if is_web_url(&path_str) {
+            None
+        } else {
+            path.parent().map(|p| HSTRING::from(p.as_os_str()))
+        };
         logger::info("vault", format!("Uygulama başlatılıyor: {}", path.display()));
         unsafe {
             ShellExecuteW(
@@ -201,6 +290,61 @@ impl FileShelf {
                 dir_h.as_ref().map(|d| PCWSTR(d.as_ptr())).unwrap_or(PCWSTR::null()),
                 SW_SHOWNORMAL,
             );
+        }
+    }
+
+    pub fn launch_vault_item_admin(&self, index: usize) {
+        let path_opt = self
+            .store
+            .lock()
+            .ok()
+            .and_then(|g| g.vault_items.get(index).map(|it| it.path.clone()));
+        let Some(path) = path_opt else {
+            return;
+        };
+        if is_web_url(&path.to_string_lossy()) || path.is_dir() {
+            self.launch_vault_item(index);
+            return;
+        }
+        let path_h = HSTRING::from(path.as_os_str());
+        let dir_h = path.parent().map(|p| HSTRING::from(p.as_os_str()));
+        logger::info("vault", format!("Yönetici olarak başlatılıyor: {}", path.display()));
+        unsafe {
+            ShellExecuteW(
+                None,
+                w!("runas"),
+                &path_h,
+                None,
+                dir_h.as_ref().map(|d| PCWSTR(d.as_ptr())).unwrap_or(PCWSTR::null()),
+                SW_SHOWNORMAL,
+            );
+        }
+    }
+
+    pub fn open_vault_item_location(&self, index: usize) {
+        let path_opt = self
+            .store
+            .lock()
+            .ok()
+            .and_then(|g| g.vault_items.get(index).map(|it| it.path.clone()));
+        let Some(path) = path_opt else {
+            return;
+        };
+        let raw = path.to_string_lossy().to_string();
+        if is_web_url(&raw) {
+            self.launch_vault_item(index);
+            return;
+        }
+        // For .lnk files, prefer revealing the resolved target .exe if it exists
+        let target_str = if raw.to_ascii_lowercase().ends_with(".lnk") {
+            resolve_lnk_icon_source(&raw).unwrap_or(raw)
+        } else {
+            raw
+        };
+        let arg = HSTRING::from(format!("/select,\"{}\"", target_str));
+        logger::info("vault", format!("Dosya konumu açılıyor: {}", target_str));
+        unsafe {
+            ShellExecuteW(None, w!("open"), w!("explorer.exe"), &arg, None, SW_SHOWNORMAL);
         }
     }
 
@@ -252,6 +396,17 @@ fn vault_config_path() -> PathBuf {
 }
 
 fn display_app_name(path: &std::path::Path) -> String {
+    let raw = path.to_string_lossy();
+    if is_web_url(&raw) {
+        if let Some(pos) = raw.find("://") {
+            let after = &raw[pos + 3..];
+            let host = after.split('/').next().unwrap_or(after);
+            let clean = host.strip_prefix("www.").unwrap_or(host);
+            if !clean.is_empty() {
+                return clean.to_string();
+            }
+        }
+    }
     let stem = path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -271,10 +426,15 @@ fn load_vault_items() -> Vec<ShelfItem> {
             continue;
         }
         let path = PathBuf::from(trimmed);
-        if !path.exists() {
+        let is_url = is_web_url(trimmed);
+        if !is_url && !path.exists() {
             continue;
         }
-        let icon_bgra = extract_vault_icon_bgra(trimmed);
+        let icon_bgra = if is_url {
+            None
+        } else {
+            extract_vault_icon_bgra(trimmed)
+        };
         out.push(ShelfItem {
             id: NEXT_SHELF_ID.fetch_add(1, Ordering::Relaxed),
             name: display_app_name(&path),

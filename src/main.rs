@@ -15,6 +15,7 @@ mod logger;
 mod media;
 mod renderer;
 mod shelf;
+mod snip;
 mod sysmon;
 mod tray;
 mod updater;
@@ -128,6 +129,7 @@ struct AppState {
     dragging_tab_slot: Option<(usize, i32, bool)>,
     dragging_vault_slot: Option<(usize, i32, i32, bool)>,
     shelf_drag_candidate: Option<(Option<usize>, i32, i32)>,
+    last_external_hwnd: Option<HWND>,
     last_clock_minute: u16,
     last_rgn_rect: RECT,
     last_track_key: Option<String>,
@@ -269,6 +271,7 @@ fn main() -> windows::core::Result<()> {
                 dragging_tab_slot: None,
                 dragging_vault_slot: None,
                 shelf_drag_candidate: None,
+                last_external_hwnd: None,
                 last_clock_minute: GetLocalTime().wMinute,
                 last_rgn_rect: RECT::default(),
                 last_track_key: None,
@@ -762,7 +765,20 @@ unsafe extern "system" fn wnd_proc(
                             return;
                         }
                         if s.active_tab == IslandTab::Clipboard {
-                            s.clipboard.scroll(delta as i32);
+                            let q = s.renderer.clip_search_query.trim().to_lowercase();
+                            let filtered_len = if q.is_empty() {
+                                s.clipboard.entries().len()
+                            } else {
+                                s.clipboard
+                                    .entries()
+                                    .iter()
+                                    .filter(|e| {
+                                        e.preview.to_lowercase().contains(&q)
+                                            || matches!(&e.content, clipboard::ClipContent::Text(raw) if raw.to_lowercase().contains(&q))
+                                    })
+                                    .count()
+                            };
+                            s.clipboard.scroll(delta as i32, filtered_len);
                             let snap = s.media.snapshot();
                             let mode = compute_mode(s, &snap);
                             let _ = s.renderer.render(
@@ -877,6 +893,10 @@ unsafe extern "system" fn wnd_proc(
             APP_STATE.with(|cell| {
                 if let Ok(mut guard) = cell.try_borrow_mut() {
                     if let Some(s) = guard.as_mut() {
+                        let fg = windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow();
+                        if !fg.is_invalid() && fg != hwnd {
+                            s.last_external_hwnd = Some(fg);
+                        }
                         s.renderer.set_cursor_down(true);
                         if s.renderer.eyedropper_active {
                             s.renderer.eyedropper_active = false;
@@ -889,6 +909,10 @@ unsafe extern "system" fn wnd_proc(
                                     format!("{}: {hex}", crate::i18n::t("Renk Seçildi ve Kopyalandı", "Color Picked & Copied")),
                                     Instant::now() + Duration::from_millis(2600),
                                 ));
+                                s.hud.push_toast(
+                                    String::from(crate::i18n::t("Renk Kopyalandı ✓", "Color Copied ✓")),
+                                    hex,
+                                );
                                 wake_animation(s);
                             }
                             return;
@@ -1586,7 +1610,13 @@ unsafe extern "system" fn wnd_proc(
                             if let Some(act) = s.renderer.hit_test_clip_action(x, y) {
                                 match act {
                                     ClipClick::Copy(idx) => {
+                                        s.renderer.clip_search_focused = false;
                                         s.clipboard.copy_back(idx);
+                                        if let Some(target) = s.last_external_hwnd {
+                                            s.pinned_expanded = false;
+                                            s.hovered = false;
+                                            auto_paste_to_window(target);
+                                        }
                                     }
                                     ClipClick::Pin(idx) => {
                                         s.clipboard.toggle_pin(idx);
@@ -1597,12 +1627,38 @@ unsafe extern "system" fn wnd_proc(
                                     ClipClick::Clear => {
                                         s.clipboard.clear_unpinned();
                                     }
+                                    ClipClick::FocusSearch => {
+                                        s.renderer.clip_search_focused = true;
+                                        s.pinned_expanded = true;
+                                        let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
+                                        let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(hwnd);
+                                    }
+                                    ClipClick::ClearSearch => {
+                                        s.renderer.clip_search_query.clear();
+                                        s.clipboard.scroll_offset = 0;
+                                    }
+                                    ClipClick::QuickSnip => {
+                                        s.renderer.clip_search_focused = false;
+                                        snip::start_region_snip(hwnd);
+                                    }
+                                    ClipClick::QuickColorPick => {
+                                        s.renderer.clip_search_focused = false;
+                                        s.renderer.eyedropper_active = true;
+                                        SetCapture(hwnd);
+                                    }
                                 }
+                            } else {
+                                s.renderer.clip_search_focused = false;
                             }
                         } else if s.active_tab == IslandTab::Clock {
                             // No-op click inside Clock page (keeps expanded)
                         } else if s.active_tab == IslandTab::Shelf {
-                            if let Some(kind) = s.renderer.hit_test_shelf_drop_action(x, y) {
+                            if s.renderer.hit_test_shelf_snip(x, y) {
+                                snip::start_region_snip(hwnd);
+                            } else if s.renderer.hit_test_shelf_pick(x, y) {
+                                s.renderer.eyedropper_active = true;
+                                SetCapture(hwnd);
+                            } else if let Some(kind) = s.renderer.hit_test_shelf_drop_action(x, y) {
                                 let paths = s.shelf.paths_for_index(None);
                                 match kind {
                                     drop_actions::DropActionKind::ToJpg => {
@@ -1731,12 +1787,49 @@ unsafe extern "system" fn wnd_proc(
                                 }
                             }
                         } else if s.active_tab == IslandTab::Vault {
-                            if let Some(idx) = s.renderer.hit_test_vault_remove(x, y) {
+                            if s.renderer.hit_test_vault_url_save(x, y) {
+                                let raw = s.renderer.vault_url_query.clone();
+                                if let Some(name) = s.shelf.add_vault_url(&raw) {
+                                    s.renderer.vault_url_input_active = false;
+                                    s.renderer.vault_url_query.clear();
+                                    s.hud.push_toast(
+                                        String::from(crate::i18n::t("Web Bağlantısı Eklendi ✓", "Web Link Pinned ✓")),
+                                        name,
+                                    );
+                                }
+                            } else if s.renderer.hit_test_vault_url_box(x, y) {
+                                s.pinned_expanded = true;
+                                let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
+                                let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(hwnd);
+                            } else if s.renderer.hit_test_vault_add_url(x, y) {
+                                // Smart 1-click: if clipboard already has a valid URL, pin it immediately!
+                                let clip_url = s
+                                    .clipboard
+                                    .get_plain_text()
+                                    .and_then(|t| shelf::normalize_web_url(&t));
+                                if let Some(url) = clip_url {
+                                    if let Some(name) = s.shelf.add_vault_url(&url) {
+                                        s.hud.push_toast(
+                                            String::from(crate::i18n::t("Web Bağlantısı Eklendi ✓", "Web Link Pinned ✓")),
+                                            name,
+                                        );
+                                    }
+                                } else {
+                                    s.renderer.vault_url_input_active = true;
+                                    s.renderer.vault_url_query.clear();
+                                    s.pinned_expanded = true;
+                                    let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
+                                    let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(hwnd);
+                                }
+                            } else if let Some(idx) = s.renderer.hit_test_vault_remove(x, y) {
                                 s.shelf.remove_vault_item(idx);
                             } else if s.renderer.hit_test_vault_clear(x, y) {
                                 s.shelf.clear_vault();
                             } else if let Some(idx) = s.renderer.hit_test_vault_launch(x, y) {
+                                s.renderer.vault_url_input_active = false;
                                 s.shelf.launch_vault_item(idx);
+                            } else {
+                                s.renderer.vault_url_input_active = false;
                             }
                         } else if s.active_tab == IslandTab::System {
                             if let Some(click) = s.renderer.hit_test_system_click(x, y) {
@@ -2038,6 +2131,53 @@ unsafe extern "system" fn wnd_proc(
                                     }
                                 }
                             }
+                        } else if s.active_tab == IslandTab::Clipboard
+                            && s.renderer.clip_search_focused
+                        {
+                            if vk == 0x1B {
+                                s.renderer.clip_search_focused = false;
+                                wake_animation(s);
+                            } else if vk == 0x56 && ctrl {
+                                if let Some(txt) = s.clipboard.get_plain_text() {
+                                    let one_line = txt.replace(['\r', '\n'], " ");
+                                    for ch in one_line.chars() {
+                                        if s.renderer.clip_search_query.chars().count() < 48 {
+                                            s.renderer.clip_search_query.push(ch);
+                                        }
+                                    }
+                                    s.clipboard.scroll_offset = 0;
+                                    wake_animation(s);
+                                }
+                            }
+                        } else if s.active_tab == IslandTab::Vault
+                            && s.renderer.vault_url_input_active
+                        {
+                            if vk == 0x0D {
+                                let raw = s.renderer.vault_url_query.clone();
+                                if let Some(name) = s.shelf.add_vault_url(&raw) {
+                                    s.renderer.vault_url_input_active = false;
+                                    s.renderer.vault_url_query.clear();
+                                    s.hud.push_toast(
+                                        String::from(crate::i18n::t("Web Bağlantısı Eklendi ✓", "Web Link Pinned ✓")),
+                                        name,
+                                    );
+                                    wake_animation(s);
+                                }
+                            } else if vk == 0x1B {
+                                s.renderer.vault_url_input_active = false;
+                                s.renderer.vault_url_query.clear();
+                                wake_animation(s);
+                            } else if vk == 0x56 && ctrl {
+                                if let Some(txt) = s.clipboard.get_plain_text() {
+                                    let trimmed = txt.trim().replace(['\r', '\n'], "");
+                                    for ch in trimmed.chars() {
+                                        if s.renderer.vault_url_query.chars().count() < 160 {
+                                            s.renderer.vault_url_query.push(ch);
+                                        }
+                                    }
+                                    wake_animation(s);
+                                }
+                            }
                         }
                     }
                 }
@@ -2109,6 +2249,43 @@ unsafe extern "system" fn wnd_proc(
                                     }
                                 }
                             }
+                        } else if s.active_tab == IslandTab::Clipboard
+                            && s.renderer.clip_search_focused
+                        {
+                            if code == 8 {
+                                s.renderer.clip_search_query.pop();
+                                s.clipboard.scroll_offset = 0;
+                                wake_animation(s);
+                            } else if code == 27 {
+                                s.renderer.clip_search_focused = false;
+                                wake_animation(s);
+                            } else if code >= 32 {
+                                if let Some(ch) = char::from_u32(code) {
+                                    if s.renderer.clip_search_query.chars().count() < 48 {
+                                        s.renderer.clip_search_query.push(ch);
+                                        s.clipboard.scroll_offset = 0;
+                                        wake_animation(s);
+                                    }
+                                }
+                            }
+                        } else if s.active_tab == IslandTab::Vault
+                            && s.renderer.vault_url_input_active
+                        {
+                            if code == 8 {
+                                s.renderer.vault_url_query.pop();
+                                wake_animation(s);
+                            } else if code == 27 {
+                                s.renderer.vault_url_input_active = false;
+                                s.renderer.vault_url_query.clear();
+                                wake_animation(s);
+                            } else if code >= 32 {
+                                if let Some(ch) = char::from_u32(code) {
+                                    if s.renderer.vault_url_query.chars().count() < 160 {
+                                        s.renderer.vault_url_query.push(ch);
+                                        wake_animation(s);
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -2125,7 +2302,98 @@ unsafe extern "system" fn wnd_proc(
             });
             LRESULT(0)
         }
-        WM_RBUTTONUP | WM_MBUTTONUP => {
+        snip::WM_APP_SNIP_DONE => {
+            let captured = wparam.0 != 0;
+            APP_STATE.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(s) = guard.as_mut() {
+                        if captured {
+                            if let Some(path) = snip::take_last_snip_path() {
+                                s.shelf.add_file_path(path);
+                                s.hud.push_toast(
+                                    String::from(crate::i18n::t("Ekran Görüntüsü Hazır ✓", "Screenshot Ready ✓")),
+                                    String::from(crate::i18n::t("Panoda + Dosya Rafında", "In Clipboard + File Shelf")),
+                                );
+                            }
+                        }
+                        wake_animation(s);
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_RBUTTONUP => {
+            let x = (lparam.0 & 0xffff) as i16 as i32;
+            let y = ((lparam.0 >> 16) & 0xffff) as i16 as i32;
+            let vault_target: Option<(usize, shelf::VaultItemKind)> = APP_STATE.with(|cell| {
+                if let Ok(guard) = cell.try_borrow() {
+                    if let Some(s) = guard.as_ref() {
+                        if s.active_tab == IslandTab::Vault {
+                            if let Some(idx) = s.renderer.hit_test_vault_launch(x, y) {
+                                if let Some(kind) = s.shelf.vault_item_kind(idx) {
+                                    return Some((idx, kind));
+                                }
+                            }
+                        }
+                    }
+                }
+                None
+            });
+
+            if let Some((idx, kind)) = vault_target {
+                let cmd = show_vault_context_menu(hwnd, kind);
+                if cmd != 0 {
+                    APP_STATE.with(|cell| {
+                        if let Ok(mut guard) = cell.try_borrow_mut() {
+                            if let Some(s) = guard.as_mut() {
+                                match (kind, cmd) {
+                                    (shelf::VaultItemKind::App, 1) => s.shelf.launch_vault_item_admin(idx),
+                                    (shelf::VaultItemKind::App, 2) => s.shelf.open_vault_item_location(idx),
+                                    (shelf::VaultItemKind::Folder, 1) => s.shelf.launch_vault_item(idx),
+                                    (shelf::VaultItemKind::Folder, 2) => s.shelf.open_vault_item_location(idx),
+                                    (shelf::VaultItemKind::Url, 1) => s.shelf.launch_vault_item(idx),
+                                    (shelf::VaultItemKind::Url, 2) => {
+                                        if let Some(url) = s.shelf.vault_item_path_str(idx) {
+                                            s.clipboard.set_plain_text(&url);
+                                            s.hud.push_toast(
+                                                String::from(crate::i18n::t("Bağlantı Kopyalandı ✓", "URL Copied ✓")),
+                                                url,
+                                            );
+                                        }
+                                    }
+                                    (_, 3) => s.shelf.remove_vault_item(idx),
+                                    _ => {}
+                                }
+                                wake_animation(s);
+                            }
+                        }
+                    });
+                }
+                return LRESULT(0);
+            }
+
+            APP_STATE.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(s) = guard.as_mut() {
+                        let snap = s.media.snapshot();
+                        if snap.has_session() {
+                            let idx = snap
+                                .sessions
+                                .iter()
+                                .position(|sess| sess.is_playing)
+                                .unwrap_or(0);
+                            s.media.send(MediaCommand {
+                                session_index: idx,
+                                action: MediaAction::TogglePlayPause,
+                            });
+                            wake_animation(s);
+                        }
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_MBUTTONUP => {
             // Quick Play/Pause toggle without needing to open the Media page
             APP_STATE.with(|cell| {
                 if let Ok(mut guard) = cell.try_borrow_mut() {
@@ -3105,5 +3373,103 @@ fn open_notification_app(app_name: &str) {
             None,
             windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
         );
+    }
+}
+
+/// Restores focus to the previously active external window and dispatches Ctrl+V for instant paste.
+fn auto_paste_to_window(target: HWND) {
+    let raw = target.0 as usize;
+    std::thread::spawn(move || {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
+            VK_CONTROL,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{IsWindow, SetForegroundWindow};
+
+        let hwnd = HWND(raw as *mut _);
+        unsafe {
+            if !IsWindow(hwnd).as_bool() {
+                return;
+            }
+            let _ = SetForegroundWindow(hwnd);
+        }
+        std::thread::sleep(Duration::from_millis(75));
+        unsafe {
+            let make_key = |vk: VIRTUAL_KEY, up: bool| INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: vk,
+                        dwFlags: if up {
+                            KEYEVENTF_KEYUP
+                        } else {
+                            Default::default()
+                        },
+                        ..Default::default()
+                    },
+                },
+            };
+            let inputs = [
+                make_key(VK_CONTROL, false),
+                make_key(VIRTUAL_KEY(0x56), false), // 'V'
+                make_key(VIRTUAL_KEY(0x56), true),
+                make_key(VK_CONTROL, true),
+            ];
+            let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        }
+    });
+}
+
+/// Shows a native bilingual Win32 popup context menu for an App Vault item.
+/// Returns `1` (Admin/Open), `2` (Location/Copy URL), `3` (Remove), or `0` (cancelled).
+fn show_vault_context_menu(hwnd: HWND, kind: shelf::VaultItemKind) -> u32 {
+    use windows::core::HSTRING;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        AppendMenuW, CreatePopupMenu, DestroyMenu, SetForegroundWindow, TrackPopupMenu,
+        MF_SEPARATOR, MF_STRING, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD,
+    };
+
+    unsafe {
+        let Ok(menu) = CreatePopupMenu() else {
+            return 0;
+        };
+        let (lbl1, lbl2) = match kind {
+            shelf::VaultItemKind::App => (
+                crate::i18n::t("Yönetici olarak çalıştır", "Run as Administrator"),
+                crate::i18n::t("Dosya konumunu aç", "Open File Location"),
+            ),
+            shelf::VaultItemKind::Folder => (
+                crate::i18n::t("Klasörü aç", "Open Folder"),
+                crate::i18n::t("Üst klasörde göster", "Show in Explorer"),
+            ),
+            shelf::VaultItemKind::Url => (
+                crate::i18n::t("Tarayıcıda aç", "Open in Browser"),
+                crate::i18n::t("Bağlantıyı kopyala", "Copy URL"),
+            ),
+        };
+        let lbl3 = crate::i18n::t("Kasadan kaldır", "Remove from Vault");
+
+        let s1 = HSTRING::from(lbl1);
+        let s2 = HSTRING::from(lbl2);
+        let s3 = HSTRING::from(lbl3);
+        let _ = AppendMenuW(menu, MF_STRING, 1, &s1);
+        let _ = AppendMenuW(menu, MF_STRING, 2, &s2);
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+        let _ = AppendMenuW(menu, MF_STRING, 3, &s3);
+
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let _ = SetForegroundWindow(hwnd);
+        let cmd = TrackPopupMenu(
+            menu,
+            TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD,
+            pt.x,
+            pt.y,
+            0,
+            hwnd,
+            None,
+        );
+        let _ = DestroyMenu(menu);
+        cmd.0 as u32
     }
 }

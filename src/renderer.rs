@@ -223,6 +223,10 @@ pub enum ClipClick {
     Pin(usize),
     Delete(usize),
     Clear,
+    FocusSearch,
+    ClearSearch,
+    QuickSnip,
+    QuickColorPick,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -439,13 +443,26 @@ pub struct IslandRenderer {
     pub eq: AudioEq,
     clip_row_rects: Vec<(usize, D2D_RECT_F, D2D_RECT_F, D2D_RECT_F)>,
     clip_clear_rect: D2D_RECT_F,
+    pub clip_search_query: String,
+    pub clip_search_focused: bool,
+    clip_search_rect: D2D_RECT_F,
+    clip_search_clear_rect: D2D_RECT_F,
+    clip_snip_rect: D2D_RECT_F,
+    clip_pick_rect: D2D_RECT_F,
     launch_spotify_rect: D2D_RECT_F,
     shelf_card_rects: Vec<(D2D_RECT_F, D2D_RECT_F)>,
     shelf_drop_action_rects: Vec<(D2D_RECT_F, DropActionKind)>,
     shelf_drag_all_rect: D2D_RECT_F,
     shelf_clear_rect: D2D_RECT_F,
+    shelf_snip_rect: D2D_RECT_F,
+    shelf_pick_rect: D2D_RECT_F,
     vault_card_rects: Vec<(D2D_RECT_F, D2D_RECT_F)>,
     vault_clear_rect: D2D_RECT_F,
+    vault_add_url_rect: D2D_RECT_F,
+    vault_url_box_rect: D2D_RECT_F,
+    vault_url_save_rect: D2D_RECT_F,
+    pub vault_url_input_active: bool,
+    pub vault_url_query: String,
     pub vault_drag_index: Option<usize>,
     sys_action_rects: Vec<(D2D_RECT_F, SystemClick)>,
     power_action_rects: Vec<(D2D_RECT_F, PowerAction)>,
@@ -809,13 +826,26 @@ impl IslandRenderer {
                 eq: AudioEq::load(),
                 clip_row_rects: Vec::new(),
                 clip_clear_rect: D2D_RECT_F::default(),
+                clip_search_query: String::new(),
+                clip_search_focused: false,
+                clip_search_rect: D2D_RECT_F::default(),
+                clip_search_clear_rect: D2D_RECT_F::default(),
+                clip_snip_rect: D2D_RECT_F::default(),
+                clip_pick_rect: D2D_RECT_F::default(),
                 launch_spotify_rect: D2D_RECT_F::default(),
                 shelf_card_rects: Vec::new(),
                 shelf_drop_action_rects: Vec::new(),
                 shelf_drag_all_rect: D2D_RECT_F::default(),
                 shelf_clear_rect: D2D_RECT_F::default(),
+                shelf_snip_rect: D2D_RECT_F::default(),
+                shelf_pick_rect: D2D_RECT_F::default(),
                 vault_card_rects: Vec::new(),
                 vault_clear_rect: D2D_RECT_F::default(),
+                vault_add_url_rect: D2D_RECT_F::default(),
+                vault_url_box_rect: D2D_RECT_F::default(),
+                vault_url_save_rect: D2D_RECT_F::default(),
+                vault_url_input_active: false,
+                vault_url_query: String::new(),
                 vault_drag_index: None,
                 sys_action_rects: Vec::new(),
                 power_action_rects: Vec::new(),
@@ -1350,6 +1380,26 @@ impl IslandRenderer {
         }
         let lx = client_x as f32 / self.dpi_scale;
         let ly = client_y as f32 / self.dpi_scale;
+        if (self.clip_snip_rect.right - self.clip_snip_rect.left) > 1.0
+            && point_in_rect(lx, ly, self.clip_snip_rect)
+        {
+            return Some(ClipClick::QuickSnip);
+        }
+        if (self.clip_pick_rect.right - self.clip_pick_rect.left) > 1.0
+            && point_in_rect(lx, ly, self.clip_pick_rect)
+        {
+            return Some(ClipClick::QuickColorPick);
+        }
+        if (self.clip_search_clear_rect.right - self.clip_search_clear_rect.left) > 1.0
+            && point_in_rect(lx, ly, self.clip_search_clear_rect)
+        {
+            return Some(ClipClick::ClearSearch);
+        }
+        if (self.clip_search_rect.right - self.clip_search_rect.left) > 1.0
+            && point_in_rect(lx, ly, self.clip_search_rect)
+        {
+            return Some(ClipClick::FocusSearch);
+        }
         if (self.clip_clear_rect.right - self.clip_clear_rect.left) > 1.0
             && point_in_rect(lx, ly, self.clip_clear_rect)
         {
@@ -1663,6 +1713,56 @@ impl IslandRenderer {
         let ly = client_y as f32 / self.dpi_scale;
         (self.vault_clear_rect.right - self.vault_clear_rect.left) > 1.0
             && point_in_rect(lx, ly, self.vault_clear_rect)
+    }
+
+    pub fn hit_test_vault_add_url(&self, client_x: i32, client_y: i32) -> bool {
+        if self.expand_spring.value < 0.6 {
+            return false;
+        }
+        let lx = client_x as f32 / self.dpi_scale;
+        let ly = client_y as f32 / self.dpi_scale;
+        (self.vault_add_url_rect.right - self.vault_add_url_rect.left) > 1.0
+            && point_in_rect(lx, ly, self.vault_add_url_rect)
+    }
+
+    pub fn hit_test_vault_url_save(&self, client_x: i32, client_y: i32) -> bool {
+        if self.expand_spring.value < 0.6 || !self.vault_url_input_active {
+            return false;
+        }
+        let lx = client_x as f32 / self.dpi_scale;
+        let ly = client_y as f32 / self.dpi_scale;
+        (self.vault_url_save_rect.right - self.vault_url_save_rect.left) > 1.0
+            && point_in_rect(lx, ly, self.vault_url_save_rect)
+    }
+
+    pub fn hit_test_vault_url_box(&self, client_x: i32, client_y: i32) -> bool {
+        if self.expand_spring.value < 0.6 || !self.vault_url_input_active {
+            return false;
+        }
+        let lx = client_x as f32 / self.dpi_scale;
+        let ly = client_y as f32 / self.dpi_scale;
+        (self.vault_url_box_rect.right - self.vault_url_box_rect.left) > 1.0
+            && point_in_rect(lx, ly, self.vault_url_box_rect)
+    }
+
+    pub fn hit_test_shelf_snip(&self, client_x: i32, client_y: i32) -> bool {
+        if self.expand_spring.value < 0.6 {
+            return false;
+        }
+        let lx = client_x as f32 / self.dpi_scale;
+        let ly = client_y as f32 / self.dpi_scale;
+        (self.shelf_snip_rect.right - self.shelf_snip_rect.left) > 1.0
+            && point_in_rect(lx, ly, self.shelf_snip_rect)
+    }
+
+    pub fn hit_test_shelf_pick(&self, client_x: i32, client_y: i32) -> bool {
+        if self.expand_spring.value < 0.6 {
+            return false;
+        }
+        let lx = client_x as f32 / self.dpi_scale;
+        let ly = client_y as f32 / self.dpi_scale;
+        (self.shelf_pick_rect.right - self.shelf_pick_rect.left) > 1.0
+            && point_in_rect(lx, ly, self.shelf_pick_rect)
     }
 
     pub fn hit_test_shelf_remove(&self, client_x: i32, client_y: i32) -> Option<usize> {
@@ -7250,14 +7350,163 @@ impl IslandRenderer {
         w: f32,
         h: f32,
     ) {
+        self.clip_search_rect = D2D_RECT_F::default();
+        self.clip_search_clear_rect = D2D_RECT_F::default();
+        self.clip_snip_rect = D2D_RECT_F::default();
+        self.clip_pick_rect = D2D_RECT_F::default();
+        self.clip_clear_rect = D2D_RECT_F::default();
+
         let pad = 16.0;
         let entries = clipboard.entries();
 
-        if entries.is_empty() {
+        // Top utility strip: Instant Search Box + Quick Snip + Quick Color Picker
+        let bar_y = top + 6.0;
+        let bar_h = 24.0;
+        let pick_w = 58.0;
+        let snip_w = 64.0;
+        let gap = 6.0;
+        let pick_rect = D2D_RECT_F {
+            left: left + w - pad - pick_w,
+            top: bar_y,
+            right: left + w - pad,
+            bottom: bar_y + bar_h,
+        };
+        let snip_rect = D2D_RECT_F {
+            left: pick_rect.left - gap - snip_w,
+            top: bar_y,
+            right: pick_rect.left - gap,
+            bottom: bar_y + bar_h,
+        };
+        let search_rect = D2D_RECT_F {
+            left: left + pad,
+            top: bar_y,
+            right: snip_rect.left - gap,
+            bottom: bar_y + bar_h,
+        };
+        self.clip_search_rect = search_rect;
+        self.clip_snip_rect = snip_rect;
+        self.clip_pick_rect = pick_rect;
+
+        // Draw search box
+        let search_rr = D2D1_ROUNDED_RECT {
+            rect: search_rect,
+            radiusX: 11.0,
+            radiusY: 11.0,
+        };
+        self.d2d_ctx
+            .FillRoundedRectangle(&search_rr, self.brush_for_btn(search_rect));
+        self.d2d_ctx.DrawRoundedRectangle(
+            &search_rr,
+            if self.clip_search_focused {
+                &self.accent_brush
+            } else {
+                &self.border_brush
+            },
+            if self.clip_search_focused { 1.2 } else { 0.7 },
+            None,
+        );
+        let search_txt_r = D2D_RECT_F {
+            left: search_rect.left + 10.0,
+            top: search_rect.top + 1.0,
+            right: search_rect.right - if self.clip_search_query.is_empty() { 8.0 } else { 24.0 },
+            bottom: search_rect.bottom - 1.0,
+        };
+        let search_display = if self.clip_search_query.is_empty() {
+            if self.clip_search_focused {
+                String::from("|")
+            } else {
+                String::from(crate::i18n::t("Panoda ara...", "Search clipboard..."))
+            }
+        } else if self.clip_search_focused {
+            format!("{}|", self.clip_search_query)
+        } else {
+            self.clip_search_query.clone()
+        };
+        let search_w: Vec<u16> = search_display.encode_utf16().collect();
+        self.d2d_ctx.DrawText(
+            &search_w,
+            &self.artist_format,
+            &search_txt_r,
+            if self.clip_search_query.is_empty() && !self.clip_search_focused {
+                &self.subtext_brush
+            } else {
+                &self.text_brush
+            },
+            D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            DWRITE_MEASURING_MODE_NATURAL,
+        );
+        if !self.clip_search_query.is_empty() {
+            let clr_r = rect_centered(search_rect.right - 12.0, bar_y + bar_h * 0.5, 8.0);
+            self.clip_search_clear_rect = clr_r;
+            self.draw_glyph_colored("×", clr_r, &self.subtext_brush);
+        }
+
+        // Draw Quick Snip pill
+        let snip_rr = D2D1_ROUNDED_RECT {
+            rect: snip_rect,
+            radiusX: 11.0,
+            radiusY: 11.0,
+        };
+        self.d2d_ctx
+            .FillRoundedRectangle(&snip_rr, self.brush_for_btn(snip_rect));
+        self.d2d_ctx
+            .DrawRoundedRectangle(&snip_rr, &self.border_brush, 0.75, None);
+        self.draw_glyph_colored(crate::i18n::t("Ekran", "Snip"), snip_rect, &self.text_brush);
+
+        // Draw Quick Color Picker pill
+        let pick_rr = D2D1_ROUNDED_RECT {
+            rect: pick_rect,
+            radiusX: 11.0,
+            radiusY: 11.0,
+        };
+        self.d2d_ctx
+            .FillRoundedRectangle(&pick_rr, self.brush_for_btn(pick_rect));
+        self.d2d_ctx.DrawRoundedRectangle(
+            &pick_rr,
+            if self.eyedropper_active {
+                &self.accent_brush
+            } else {
+                &self.border_brush
+            },
+            if self.eyedropper_active { 1.3 } else { 0.75 },
+            None,
+        );
+        self.draw_glyph_colored(
+            crate::i18n::t("Renk", "Pick"),
+            pick_rect,
+            if self.eyedropper_active {
+                &self.accent_brush
+            } else {
+                &self.text_brush
+            },
+        );
+
+        let list_top = bar_y + bar_h + 6.0;
+        let q = self.clip_search_query.trim().to_lowercase();
+        let filtered: Vec<(usize, &crate::clipboard::ClipEntry)> = entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| {
+                if q.is_empty() {
+                    return true;
+                }
+                if e.preview.to_lowercase().contains(&q) {
+                    return true;
+                }
+                if let ClipContent::Text(ref raw) = e.content {
+                    if raw.to_lowercase().contains(&q) {
+                        return true;
+                    }
+                }
+                false
+            })
+            .collect();
+
+        if filtered.is_empty() {
             let zone = D2D1_ROUNDED_RECT {
                 rect: D2D_RECT_F {
                     left: left + pad,
-                    top: top + 12.0,
+                    top: list_top + 2.0,
                     right: left + w - pad,
                     bottom: top + h - 14.0,
                 },
@@ -7265,23 +7514,23 @@ impl IslandRenderer {
                 radiusY: 14.0,
             };
             self.d2d_ctx.FillRoundedRectangle(&zone, &self.btn_bg_brush);
-            self.draw_glyph_colored(
+            let empty_msg = if entries.is_empty() {
                 crate::i18n::t(
-                "Metin veya ekran görüntüsü kopyaladığında burada görünür",
-                "Copied text and screenshots will appear here",
-            ),
-                zone.rect,
-                &self.subtext_brush,
-            );
+                    "Metin veya ekran görüntüsü kopyaladığında burada görünür",
+                    "Copied text and screenshots will appear here",
+                )
+            } else {
+                crate::i18n::t("Eşleşen pano kaydı bulunamadı", "No matching clipboard entries")
+            };
+            self.draw_glyph_colored(empty_msg, zone.rect, &self.subtext_brush);
             return;
         }
 
-        let start = clipboard.scroll_offset.min(entries.len().saturating_sub(1));
-        let row_h = 38.0;
-        let row_gap = 6.0;
-        let list_top = top + 10.0;
+        let start = clipboard.scroll_offset.min(filtered.len().saturating_sub(1));
+        let row_h = 33.0;
+        let row_gap = 5.0;
 
-        for (slot, (idx, entry)) in entries.iter().enumerate().skip(start).take(3).enumerate() {
+        for (slot, &(idx, entry)) in filtered.iter().skip(start).take(3).enumerate() {
             let ry = list_top + slot as f32 * (row_h + row_gap);
             let row_rect = D2D_RECT_F {
                 left: left + pad,
@@ -7297,8 +7546,8 @@ impl IslandRenderer {
             let is_copied = copied_id == Some(entry.id);
             let rr = D2D1_ROUNDED_RECT {
                 rect: row_rect,
-                radiusX: 11.0,
-                radiusY: 11.0,
+                radiusX: 10.0,
+                radiusY: 10.0,
             };
             self.d2d_ctx
                 .FillRoundedRectangle(&rr, self.brush_for_btn(row_rect));
@@ -7319,9 +7568,9 @@ impl IslandRenderer {
             if let ClipContent::Image { .. } = entry.content {
                 let thumb_rect = D2D_RECT_F {
                     left: row_rect.left + 8.0,
-                    top: ry + 7.0,
+                    top: ry + 5.0,
                     right: row_rect.left + 44.0,
-                    bottom: ry + 31.0,
+                    bottom: ry + row_h - 5.0,
                 };
                 if let Some(bmp) = self.clip_thumb_cache.get(&entry.id) {
                     self.d2d_ctx.DrawBitmap(
@@ -7338,9 +7587,9 @@ impl IslandRenderer {
                 if let Some((r, g, b)) = parse_hex_rgb(raw_txt.trim()) {
                     let sw_r = D2D_RECT_F {
                         left: row_rect.left + 10.0,
-                        top: ry + 8.0,
-                        right: row_rect.left + 32.0,
-                        bottom: ry + 30.0,
+                        top: ry + 6.0,
+                        right: row_rect.left + 30.0,
+                        bottom: ry + row_h - 6.0,
                     };
                     let sw_rr = D2D1_ROUNDED_RECT {
                         rect: sw_r,
@@ -7363,7 +7612,7 @@ impl IslandRenderer {
 
             let text_right = pin_rect.left - 44.0;
             let label = if is_copied {
-                crate::i18n::t("Kopyalandı ✓", "Copied ✓")
+                crate::i18n::t("Yapıştırıldı ✓", "Pasted ✓")
             } else {
                 entry.preview.as_str()
             };
@@ -7429,24 +7678,24 @@ impl IslandRenderer {
         }
 
         // Bottom strip: count/scroll indicator + Clear unpinned button
-        let foot_y = top + h - 30.0;
-        let end = (start + 3).min(entries.len());
-        let info_text = if entries.len() > 3 {
+        let foot_y = top + h - 27.0;
+        let end = (start + 3).min(filtered.len());
+        let info_text = if filtered.len() > 3 {
             if crate::i18n::is_en() {
-                format!("{}–{} / {}  (scroll with wheel)", start + 1, end, entries.len())
+                format!("{}–{} / {}  ·  click to paste", start + 1, end, filtered.len())
             } else {
-                format!("{}–{} / {}  (tekerlekle kaydır)", start + 1, end, entries.len())
+                format!("{}–{} / {}  ·  tıkla yapıştır", start + 1, end, filtered.len())
             }
         } else if crate::i18n::is_en() {
-            format!("{} items  ·  click to copy", entries.len())
+            format!("{} items  ·  click to paste", filtered.len())
         } else {
-            format!("{} kayıt  ·  tıkla kopyala", entries.len())
+            format!("{} kayıt  ·  tıkla yapıştır", filtered.len())
         };
         let info_rect = D2D_RECT_F {
             left: left + pad,
             top: foot_y,
             right: left + w - pad - 88.0,
-            bottom: foot_y + 22.0,
+            bottom: foot_y + 21.0,
         };
         let info_w: Vec<u16> = info_text.encode_utf16().collect();
         self.d2d_ctx.DrawText(
@@ -7462,13 +7711,13 @@ impl IslandRenderer {
             left: left + w - pad - 80.0,
             top: foot_y,
             right: left + w - pad,
-            bottom: foot_y + 22.0,
+            bottom: foot_y + 21.0,
         };
         self.clip_clear_rect = clear_rect;
         let clear_rr = D2D1_ROUNDED_RECT {
             rect: clear_rect,
-            radiusX: 11.0,
-            radiusY: 11.0,
+            radiusX: 10.5,
+            radiusY: 10.5,
         };
         self.d2d_ctx
             .FillRoundedRectangle(&clear_rr, self.brush_for_btn(clear_rect));
@@ -7486,15 +7735,20 @@ impl IslandRenderer {
     ) {
         self.vault_card_rects.clear();
         self.vault_clear_rect = D2D_RECT_F::default();
+        self.vault_add_url_rect = D2D_RECT_F::default();
+        self.vault_url_box_rect = D2D_RECT_F::default();
+        self.vault_url_save_rect = D2D_RECT_F::default();
 
         let pad = 16.0;
+        let foot_y = top + h - 28.0;
+
         if items.is_empty() || drag_over {
             let zone = D2D1_ROUNDED_RECT {
                 rect: D2D_RECT_F {
                     left: left + pad,
                     top: top + 10.0,
                     right: left + w - pad,
-                    bottom: top + h - 14.0,
+                    bottom: foot_y - 8.0,
                 },
                 radiusX: 14.0,
                 radiusY: 14.0,
@@ -7512,9 +7766,9 @@ impl IslandRenderer {
                 crate::i18n::t("Bırakarak Uygulama Kasasına Ekle", "Drop to Add to App Vault")
             } else {
                 crate::i18n::t(
-                "İstediğin .exe veya kısayolu buraya sürükleyip bırak",
-                "Drag & drop any .exe or shortcut here",
-            )
+                    "İstediğin .exe, klasör veya kısayolu buraya bırak",
+                    "Drag & drop any .exe, folder, or shortcut here",
+                )
             };
             let text_brush = if drag_over {
                 &self.accent_brush
@@ -7522,164 +7776,282 @@ impl IslandRenderer {
                 &self.subtext_brush
             };
             self.draw_glyph_colored(label, zone.rect, text_brush);
-            return;
-        }
-
-        // Top-left aligned compact icon-only app grid (up to 27 apps: 9 cols x 3 rows)
-        let tile_sz = 42.0;
-        let icon_sz = 30.0;
-        let gap_x = 9.0;
-        let gap_y = 8.0;
-        let avail_w = w - pad * 2.0;
-        let cols = (((avail_w + gap_x) / (tile_sz + gap_x)).floor() as usize).max(1);
-        let max_rows = 3usize;
-        let max_show = items.len().min(cols * max_rows);
-        let start_x = left + pad + 2.0;
-        let start_y = top + 10.0;
-
-        let mut hovered_app_name: Option<&str> = None;
-
-        for (i, item) in items.iter().take(max_show).enumerate() {
-            let row = i / cols;
-            let col = i % cols;
-            let cx = start_x + col as f32 * (tile_sz + gap_x);
-            let cy = start_y + row as f32 * (tile_sz + gap_y);
-
-            let card_rect = D2D_RECT_F {
-                left: cx,
-                top: cy,
-                right: cx + tile_sz,
-                bottom: cy + tile_sz,
-            };
-            let rm_rect = rect_centered(card_rect.right - 4.0, card_rect.top + 4.0, 6.0);
-            self.vault_card_rects.push((card_rect, rm_rect));
-
-            let is_dragged = self.vault_drag_index == Some(i);
-            let is_hovered = self
-                .cursor_logical
-                .map(|(mx, my)| point_in_rect(mx, my, card_rect) || point_in_rect(mx, my, rm_rect))
-                .unwrap_or(false);
-            if is_hovered || is_dragged {
-                hovered_app_name = Some(item.name.as_str());
-                let hover_rr = D2D1_ROUNDED_RECT {
-                    rect: card_rect,
-                    radiusX: 10.0,
-                    radiusY: 10.0,
-                };
-                self.d2d_ctx
-                    .FillRoundedRectangle(&hover_rr, &self.btn_hover_brush);
-                self.d2d_ctx.DrawRoundedRectangle(
-                    &hover_rr,
-                    if is_dragged {
-                        &self.accent_brush
-                    } else {
-                        &self.border_brush
-                    },
-                    if is_dragged { 1.5 } else { 0.8 },
-                    None,
-                );
-            }
-
-            // Crisp compact logo only (no text under icon)
-            let draw_sz = if is_dragged {
-                icon_sz * 1.12
-            } else if is_hovered {
-                icon_sz * 1.08
-            } else {
-                icon_sz
-            };
-            let icon_rect = D2D_RECT_F {
-                left: cx + (tile_sz - draw_sz) * 0.5,
-                top: cy + (tile_sz - draw_sz) * 0.5,
-                right: cx + (tile_sz + draw_sz) * 0.5,
-                bottom: cy + (tile_sz + draw_sz) * 0.5,
-            };
-            if let Some(bmp) = self.shelf_icon_cache.get(&item.id) {
-                self.d2d_ctx.DrawBitmap(
-                    bmp,
-                    Some(&icon_rect),
-                    1.0,
-                    D2D1_INTERPOLATION_MODE_LINEAR,
-                    None,
-                    None,
-                );
-            } else {
-                icons::draw_apps_grid_icon(
-                    &self.d2d_ctx,
-                    (icon_rect.left + icon_rect.right) * 0.5,
-                    (icon_rect.top + icon_rect.bottom) * 0.5,
-                    18.0,
-                    &self.text_brush,
-                );
-            }
-
-            // Show subtle × remove badge ONLY when hovering that app (and not dragging)
-            if is_hovered && self.vault_drag_index.is_none() {
-                let rm_rr = D2D1_ROUNDED_RECT {
-                    rect: rm_rect,
-                    radiusX: 6.0,
-                    radiusY: 6.0,
-                };
-                self.d2d_ctx
-                    .FillRoundedRectangle(&rm_rr, self.brush_for_btn(rm_rect));
-                self.draw_glyph_colored("×", rm_rect, &self.text_brush);
-            }
-        }
-
-        // Bottom strip: hovered app name (or drop/reorder hint) + Clear
-        let foot_y = top + h - 28.0;
-        let hint_r = D2D_RECT_F {
-            left: left + pad + 2.0,
-            top: foot_y,
-            right: left + w - pad - 88.0,
-            bottom: foot_y + 21.0,
-        };
-        let hint_str = if self.vault_drag_index.is_some() {
-            String::from(crate::i18n::t(
-                "Sürükle ve bırak  ·  Yeni sıralama kaydedilecek",
-                "Drag & drop  ·  Release to save new order",
-            ))
         } else {
-            match hovered_app_name {
-                Some(name) => format!(
-                    "{name}  ·  {}",
-                    crate::i18n::t("Tıkla aç · Sürükle sırala", "Click to launch · Drag to reorder")
-                ),
-                None => String::from(crate::i18n::t(
-                    "Tıkla aç · Sürükle sırala · Yeni uygulama için bırak",
-                    "Click to launch · Drag to reorder · Drop to add",
-                )),
-            }
-        };
-        let hint_w: Vec<u16> = hint_str.encode_utf16().collect();
-        self.d2d_ctx.DrawText(
-            &hint_w,
-            &self.artist_format,
-            &hint_r,
-            if hovered_app_name.is_some() {
-                &self.text_brush
-            } else {
-                &self.subtext_brush
-            },
-            D2D1_DRAW_TEXT_OPTIONS_CLIP,
-            DWRITE_MEASURING_MODE_NATURAL,
-        );
+            // Top-left aligned compact icon-only app grid (up to 27 apps: 9 cols x 3 rows)
+            let tile_sz = 42.0;
+            let icon_sz = 30.0;
+            let gap_x = 9.0;
+            let gap_y = 8.0;
+            let avail_w = w - pad * 2.0;
+            let cols = (((avail_w + gap_x) / (tile_sz + gap_x)).floor() as usize).max(1);
+            let max_rows = 3usize;
+            let max_show = items.len().min(cols * max_rows);
+            let start_x = left + pad + 2.0;
+            let start_y = top + 10.0;
 
-        let clear_rect = D2D_RECT_F {
-            left: left + w - pad - 78.0,
-            top: foot_y,
-            right: left + w - pad,
-            bottom: foot_y + 21.0,
-        };
-        self.vault_clear_rect = clear_rect;
-        let clear_rr = D2D1_ROUNDED_RECT {
-            rect: clear_rect,
-            radiusX: 10.5,
-            radiusY: 10.5,
-        };
-        self.d2d_ctx
-            .FillRoundedRectangle(&clear_rr, self.brush_for_btn(clear_rect));
-        self.draw_glyph_colored(crate::i18n::t("Temizle", "Clear"), clear_rect, &self.subtext_brush);
+            let mut hovered_app_name: Option<&str> = None;
+
+            for (i, item) in items.iter().take(max_show).enumerate() {
+                let row = i / cols;
+                let col = i % cols;
+                let cx = start_x + col as f32 * (tile_sz + gap_x);
+                let cy = start_y + row as f32 * (tile_sz + gap_y);
+
+                let card_rect = D2D_RECT_F {
+                    left: cx,
+                    top: cy,
+                    right: cx + tile_sz,
+                    bottom: cy + tile_sz,
+                };
+                let rm_rect = rect_centered(card_rect.right - 4.0, card_rect.top + 4.0, 6.0);
+                self.vault_card_rects.push((card_rect, rm_rect));
+
+                let is_dragged = self.vault_drag_index == Some(i);
+                let is_hovered = self
+                    .cursor_logical
+                    .map(|(mx, my)| point_in_rect(mx, my, card_rect) || point_in_rect(mx, my, rm_rect))
+                    .unwrap_or(false);
+                if is_hovered || is_dragged {
+                    hovered_app_name = Some(item.name.as_str());
+                    let hover_rr = D2D1_ROUNDED_RECT {
+                        rect: card_rect,
+                        radiusX: 10.0,
+                        radiusY: 10.0,
+                    };
+                    self.d2d_ctx
+                        .FillRoundedRectangle(&hover_rr, &self.btn_hover_brush);
+                    self.d2d_ctx.DrawRoundedRectangle(
+                        &hover_rr,
+                        if is_dragged {
+                            &self.accent_brush
+                        } else {
+                            &self.border_brush
+                        },
+                        if is_dragged { 1.5 } else { 0.8 },
+                        None,
+                    );
+                }
+
+                // Crisp compact logo only (no text under icon)
+                let draw_sz = if is_dragged {
+                    icon_sz * 1.12
+                } else if is_hovered {
+                    icon_sz * 1.08
+                } else {
+                    icon_sz
+                };
+                let icon_rect = D2D_RECT_F {
+                    left: cx + (tile_sz - draw_sz) * 0.5,
+                    top: cy + (tile_sz - draw_sz) * 0.5,
+                    right: cx + (tile_sz + draw_sz) * 0.5,
+                    bottom: cy + (tile_sz + draw_sz) * 0.5,
+                };
+                if let Some(bmp) = self.shelf_icon_cache.get(&item.id) {
+                    self.d2d_ctx.DrawBitmap(
+                        bmp,
+                        Some(&icon_rect),
+                        1.0,
+                        D2D1_INTERPOLATION_MODE_LINEAR,
+                        None,
+                        None,
+                    );
+                } else if crate::shelf::is_web_url(&item.path.to_string_lossy()) {
+                    // Crisp vector globe badge for pinned web links
+                    let gx = (icon_rect.left + icon_rect.right) * 0.5;
+                    let gy = (icon_rect.top + icon_rect.bottom) * 0.5;
+                    let r = draw_sz * 0.42;
+                    let bg_el = D2D1_ELLIPSE {
+                        point: D2D_POINT_2F { x: gx, y: gy },
+                        radiusX: r + 2.0,
+                        radiusY: r + 2.0,
+                    };
+                    self.d2d_ctx.FillEllipse(&bg_el, &self.btn_bg_brush);
+                    let outer = D2D1_ELLIPSE {
+                        point: D2D_POINT_2F { x: gx, y: gy },
+                        radiusX: r,
+                        radiusY: r,
+                    };
+                    let inner = D2D1_ELLIPSE {
+                        point: D2D_POINT_2F { x: gx, y: gy },
+                        radiusX: r * 0.48,
+                        radiusY: r,
+                    };
+                    self.d2d_ctx.DrawEllipse(&outer, &self.accent_brush, 1.4, None);
+                    self.d2d_ctx.DrawEllipse(&inner, &self.accent_brush, 1.1, None);
+                    self.d2d_ctx.DrawLine(
+                        D2D_POINT_2F { x: gx - r, y: gy },
+                        D2D_POINT_2F { x: gx + r, y: gy },
+                        &self.accent_brush,
+                        1.1,
+                        None,
+                    );
+                } else {
+                    icons::draw_apps_grid_icon(
+                        &self.d2d_ctx,
+                        (icon_rect.left + icon_rect.right) * 0.5,
+                        (icon_rect.top + icon_rect.bottom) * 0.5,
+                        18.0,
+                        &self.text_brush,
+                    );
+                }
+
+                // Show subtle × remove badge ONLY when hovering that app (and not dragging)
+                if is_hovered && self.vault_drag_index.is_none() {
+                    let rm_rr = D2D1_ROUNDED_RECT {
+                        rect: rm_rect,
+                        radiusX: 6.0,
+                        radiusY: 6.0,
+                    };
+                    self.d2d_ctx
+                        .FillRoundedRectangle(&rm_rr, self.brush_for_btn(rm_rect));
+                    self.draw_glyph_colored("×", rm_rect, &self.text_brush);
+                }
+            }
+
+            if !self.vault_url_input_active {
+                let hint_r = D2D_RECT_F {
+                    left: left + pad + 2.0,
+                    top: foot_y,
+                    right: left + w - pad - 154.0,
+                    bottom: foot_y + 21.0,
+                };
+                let hint_str = if self.vault_drag_index.is_some() {
+                    String::from(crate::i18n::t(
+                        "Sürükle ve bırak  ·  Yeni sıralama kaydedilecek",
+                        "Drag & drop  ·  Release to save new order",
+                    ))
+                } else {
+                    match hovered_app_name {
+                        Some(name) => format!(
+                            "{name}  ·  {}",
+                            crate::i18n::t("Sağ tık menü · Sürükle sırala", "Right-click menu · Drag to reorder")
+                        ),
+                        None => String::from(crate::i18n::t(
+                            "Tıkla aç · Sağ tık menü · Sürükle sırala",
+                            "Click to launch · Right-click menu · Drag to reorder",
+                        )),
+                    }
+                };
+                let hint_w: Vec<u16> = hint_str.encode_utf16().collect();
+                self.d2d_ctx.DrawText(
+                    &hint_w,
+                    &self.artist_format,
+                    &hint_r,
+                    if hovered_app_name.is_some() {
+                        &self.text_brush
+                    } else {
+                        &self.subtext_brush
+                    },
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                    DWRITE_MEASURING_MODE_NATURAL,
+                );
+            }
+        }
+
+        // Bottom strip: either inline URL input box OR (+ URL & Clear pills)
+        if self.vault_url_input_active {
+            let save_w = 64.0;
+            let save_rect = D2D_RECT_F {
+                left: left + w - pad - save_w,
+                top: foot_y,
+                right: left + w - pad,
+                bottom: foot_y + 21.0,
+            };
+            let box_rect = D2D_RECT_F {
+                left: left + pad,
+                top: foot_y,
+                right: save_rect.left - 6.0,
+                bottom: foot_y + 21.0,
+            };
+            self.vault_url_box_rect = box_rect;
+            self.vault_url_save_rect = save_rect;
+
+            let box_rr = D2D1_ROUNDED_RECT {
+                rect: box_rect,
+                radiusX: 10.5,
+                radiusY: 10.5,
+            };
+            self.d2d_ctx.FillRoundedRectangle(&box_rr, &self.btn_bg_brush);
+            self.d2d_ctx
+                .DrawRoundedRectangle(&box_rr, &self.accent_brush, 1.1, None);
+            let txt_r = D2D_RECT_F {
+                left: box_rect.left + 10.0,
+                top: box_rect.top + 1.0,
+                right: box_rect.right - 8.0,
+                bottom: box_rect.bottom - 1.0,
+            };
+            let disp = if self.vault_url_query.is_empty() {
+                String::from("https://github.com |")
+            } else {
+                format!("{}|", self.vault_url_query)
+            };
+            let disp_w: Vec<u16> = disp.encode_utf16().collect();
+            self.d2d_ctx.DrawText(
+                &disp_w,
+                &self.artist_format,
+                &txt_r,
+                if self.vault_url_query.is_empty() {
+                    &self.subtext_brush
+                } else {
+                    &self.text_brush
+                },
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+
+            let save_rr = D2D1_ROUNDED_RECT {
+                rect: save_rect,
+                radiusX: 10.5,
+                radiusY: 10.5,
+            };
+            self.d2d_ctx
+                .FillRoundedRectangle(&save_rr, self.brush_for_btn(save_rect));
+            self.d2d_ctx
+                .DrawRoundedRectangle(&save_rr, &self.accent_brush, 0.9, None);
+            self.draw_glyph_colored(crate::i18n::t("Ekle", "Add"), save_rect, &self.accent_brush);
+        } else {
+            let clear_w = 72.0;
+            let url_w = 64.0;
+            let clear_rect = D2D_RECT_F {
+                left: left + w - pad - clear_w,
+                top: foot_y,
+                right: left + w - pad,
+                bottom: foot_y + 21.0,
+            };
+            let url_rect = if items.is_empty() {
+                clear_rect
+            } else {
+                D2D_RECT_F {
+                    left: clear_rect.left - 6.0 - url_w,
+                    top: foot_y,
+                    right: clear_rect.left - 6.0,
+                    bottom: foot_y + 21.0,
+                }
+            };
+            self.vault_add_url_rect = url_rect;
+            let url_rr = D2D1_ROUNDED_RECT {
+                rect: url_rect,
+                radiusX: 10.5,
+                radiusY: 10.5,
+            };
+            self.d2d_ctx
+                .FillRoundedRectangle(&url_rr, self.brush_for_btn(url_rect));
+            self.d2d_ctx
+                .DrawRoundedRectangle(&url_rr, &self.border_brush, 0.75, None);
+            self.draw_glyph_colored("+ URL", url_rect, &self.text_brush);
+
+            if !items.is_empty() {
+                self.vault_clear_rect = clear_rect;
+                let clear_rr = D2D1_ROUNDED_RECT {
+                    rect: clear_rect,
+                    radiusX: 10.5,
+                    radiusY: 10.5,
+                };
+                self.d2d_ctx
+                    .FillRoundedRectangle(&clear_rr, self.brush_for_btn(clear_rect));
+                self.draw_glyph_colored(crate::i18n::t("Temizle", "Clear"), clear_rect, &self.subtext_brush);
+            }
+        }
     }
 
     unsafe fn draw_shelf(
@@ -7695,15 +8067,18 @@ impl IslandRenderer {
         self.shelf_drop_action_rects.clear();
         self.shelf_drag_all_rect = D2D_RECT_F::default();
         self.shelf_clear_rect = D2D_RECT_F::default();
+        self.shelf_snip_rect = D2D_RECT_F::default();
+        self.shelf_pick_rect = D2D_RECT_F::default();
 
         let pad = 16.0;
         if items.is_empty() || drag_over {
+            let foot_y = top + h - 30.0;
             let zone = D2D1_ROUNDED_RECT {
                 rect: D2D_RECT_F {
                     left: left + pad,
-                    top: top + 12.0,
+                    top: top + 10.0,
                     right: left + w - pad,
-                    bottom: top + h - 14.0,
+                    bottom: foot_y - 8.0,
                 },
                 radiusX: 14.0,
                 radiusY: 14.0,
@@ -7728,6 +8103,39 @@ impl IslandRenderer {
                 &self.subtext_brush
             };
             self.draw_glyph_colored(label, zone.rect, text_brush);
+
+            // Quick Snip & Color Picker buttons right below the empty drop zone
+            let btn_w = (w - pad * 2.0 - 8.0) * 0.5;
+            let snip_r = D2D_RECT_F {
+                left: left + pad,
+                top: foot_y,
+                right: left + pad + btn_w,
+                bottom: foot_y + 23.0,
+            };
+            let pick_r = D2D_RECT_F {
+                left: snip_r.right + 8.0,
+                top: foot_y,
+                right: left + w - pad,
+                bottom: foot_y + 23.0,
+            };
+            self.shelf_snip_rect = snip_r;
+            self.shelf_pick_rect = pick_r;
+            let snip_rr = D2D1_ROUNDED_RECT { rect: snip_r, radiusX: 11.5, radiusY: 11.5 };
+            self.d2d_ctx.FillRoundedRectangle(&snip_rr, self.brush_for_btn(snip_r));
+            self.d2d_ctx.DrawRoundedRectangle(&snip_rr, &self.border_brush, 0.75, None);
+            self.draw_glyph_colored(
+                crate::i18n::t("Ekran Görüntüsü Al", "Capture Region Snip"),
+                snip_r,
+                &self.text_brush,
+            );
+            let pick_rr = D2D1_ROUNDED_RECT { rect: pick_r, radiusX: 11.5, radiusY: 11.5 };
+            self.d2d_ctx.FillRoundedRectangle(&pick_rr, self.brush_for_btn(pick_r));
+            self.d2d_ctx.DrawRoundedRectangle(&pick_rr, &self.border_brush, 0.75, None);
+            self.draw_glyph_colored(
+                crate::i18n::t("Renk Seçici (#HEX)", "Color Picker (#HEX)"),
+                pick_r,
+                &self.text_brush,
+            );
             return;
         }
 

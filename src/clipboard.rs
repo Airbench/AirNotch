@@ -111,12 +111,12 @@ impl ClipboardHistory {
         None
     }
 
-    pub fn scroll(&mut self, delta: i32) {
-        if self.entries.len() <= 3 {
+    pub fn scroll(&mut self, delta: i32, filtered_len: usize) {
+        if filtered_len <= 3 {
             self.scroll_offset = 0;
             return;
         }
-        let max_off = self.entries.len().saturating_sub(3);
+        let max_off = filtered_len.saturating_sub(3);
         if delta < 0 {
             self.scroll_offset = (self.scroll_offset + 1).min(max_off);
         } else if delta > 0 {
@@ -570,7 +570,7 @@ fn save_dib_as_bmp(dib: &[u8], path: &std::path::Path) -> bool {
     std::fs::write(path, out).is_ok()
 }
 
-fn save_dib_as_png(dib: &[u8], path: &std::path::Path) -> bool {
+pub fn save_dib_as_png(dib: &[u8], path: &std::path::Path) -> bool {
     use windows::core::HSTRING;
     use windows::Win32::Graphics::Imaging::{
         CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA,
@@ -668,6 +668,18 @@ fn save_dib_as_png(dib: &[u8], path: &std::path::Path) -> bool {
             return false;
         }
         encoder.Commit().is_ok()
+    }
+}
+
+pub fn set_clipboard_dib(dib: &[u8]) -> bool {
+    unsafe {
+        if OpenClipboard(HWND::default()).is_err() {
+            return false;
+        }
+        let _ = EmptyClipboard();
+        let ok = write_clipboard_dib(dib);
+        let _ = CloseClipboard();
+        ok
     }
 }
 
