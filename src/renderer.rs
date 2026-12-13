@@ -3648,27 +3648,51 @@ impl IslandRenderer {
             HudKind::BluetoothDevice {
                 name,
                 battery,
-                connected: _,
+                connected,
             } => {
-                let bt_c = D2D1_COLOR_F {
-                    r: 0.28,
-                    g: 0.72,
-                    b: 1.0,
-                    a: 1.0,
+                let bt_c = if *connected {
+                    D2D1_COLOR_F {
+                        r: 0.28,
+                        g: 0.72,
+                        b: 1.0,
+                        a: 1.0,
+                    }
+                } else {
+                    D2D1_COLOR_F {
+                        r: 0.58,
+                        g: 0.62,
+                        b: 0.68,
+                        a: 0.9,
+                    }
                 };
+                // Subtle circular halo behind Bluetooth icon (AirPods-style)
+                let icon_cx = left + 25.0;
+                let halo_el = D2D1_ELLIPSE {
+                    point: D2D_POINT_2F { x: icon_cx, y: cy },
+                    radiusX: 13.0,
+                    radiusY: 13.0,
+                };
+                self.eq_bar_brush.SetColor(&D2D1_COLOR_F {
+                    r: bt_c.r,
+                    g: bt_c.g,
+                    b: bt_c.b,
+                    a: if *connected { 0.16 } else { 0.10 },
+                });
+                self.d2d_ctx.FillEllipse(&halo_el, &self.eq_bar_brush);
                 self.eq_bar_brush.SetColor(&bt_c);
                 icons::draw_bluetooth_icon(
                     &self.d2d_ctx,
-                    left + 26.0,
+                    icon_cx,
                     cy,
-                    18.0,
+                    16.5,
                     &self.eq_bar_brush,
                 );
 
+                let has_bat = *connected && battery.is_some();
                 let name_r = D2D_RECT_F {
                     left: left + 44.0,
                     top: top + 5.0,
-                    right: left + w - if battery.is_some() { 52.0 } else { 14.0 },
+                    right: left + w - if has_bat { 46.0 } else { 14.0 },
                     bottom: top + 24.0,
                 };
                 let name_w: Vec<u16> = name.encode_utf16().collect();
@@ -3681,7 +3705,28 @@ impl IslandRenderer {
                     DWRITE_MEASURING_MODE_NATURAL,
                 );
 
-                if let Some(pct) = *battery {
+                let sub_lbl = if *connected {
+                    crate::i18n::t("Bluetooth Bağlandı", "Bluetooth Connected")
+                } else {
+                    crate::i18n::t("Bağlantı Kesildi", "Disconnected")
+                };
+                let sub_r = D2D_RECT_F {
+                    left: left + 44.0,
+                    top: top + 23.0,
+                    right: left + w - if has_bat { 46.0 } else { 14.0 },
+                    bottom: top + h - 4.0,
+                };
+                let sw: Vec<u16> = sub_lbl.encode_utf16().collect();
+                self.d2d_ctx.DrawText(
+                    &sw,
+                    &self.artist_format,
+                    &sub_r,
+                    &self.subtext_brush,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                    DWRITE_MEASURING_MODE_NATURAL,
+                );
+
+                if let Some(pct) = (*battery).filter(|_| *connected) {
                     let bat_c = if pct <= 20 {
                         D2D1_COLOR_F { r: 1.0, g: 0.34, b: 0.30, a: 1.0 }
                     } else if pct <= 50 {
@@ -3689,42 +3734,47 @@ impl IslandRenderer {
                     } else {
                         D2D1_COLOR_F { r: 0.28, g: 0.90, b: 0.54, a: 1.0 }
                     };
-                    let bar_left = left + 44.0;
-                    let bar_right = left + w - 54.0;
-                    self.draw_mini_bar(
-                        D2D_RECT_F {
-                            left: bar_left,
-                            top: top + 30.0,
-                            right: bar_right,
-                            bottom: top + 34.5,
-                        },
-                        (pct as f32 / 100.0).clamp(0.0, 1.0),
-                        bat_c,
-                    );
+                    // AirPods-style circular battery ring on the right
+                    let rx = left + w - 24.0;
+                    let ring_r = 13.5;
+                    let track_el = D2D1_ELLIPSE {
+                        point: D2D_POINT_2F { x: rx, y: cy },
+                        radiusX: ring_r,
+                        radiusY: ring_r,
+                    };
+                    self.d2d_ctx
+                        .DrawEllipse(&track_el, &self.border_brush, 2.2, None);
+
+                    let frac = (pct as f32 / 100.0).clamp(0.02, 1.0);
+                    let segs = 28usize;
+                    let active_segs = ((frac * segs as f32).round() as usize).max(1);
                     self.eq_bar_brush.SetColor(&bat_c);
+                    for si in 0..active_segs {
+                        let a0 = -std::f32::consts::FRAC_PI_2
+                            + (si as f32 / segs as f32) * std::f32::consts::TAU;
+                        let a1 = -std::f32::consts::FRAC_PI_2
+                            + ((si + 1) as f32 / segs as f32) * std::f32::consts::TAU;
+                        self.d2d_ctx.DrawLine(
+                            D2D_POINT_2F {
+                                x: rx + ring_r * a0.cos(),
+                                y: cy + ring_r * a0.sin(),
+                            },
+                            D2D_POINT_2F {
+                                x: rx + ring_r * a1.cos(),
+                                y: cy + ring_r * a1.sin(),
+                            },
+                            &self.eq_bar_brush,
+                            2.4,
+                            None,
+                        );
+                    }
                     let pct_r = D2D_RECT_F {
-                        left: bar_right + 4.0,
-                        top,
-                        right: left + w - 10.0,
-                        bottom: top + h,
+                        left: rx - 14.0,
+                        top: cy - 8.0,
+                        right: rx + 14.0,
+                        bottom: cy + 8.0,
                     };
-                    self.draw_glyph_colored(&format!("%{pct}"), pct_r, &self.eq_bar_brush);
-                } else {
-                    let sub_r = D2D_RECT_F {
-                        left: left + 44.0,
-                        top: top + 24.0,
-                        right: left + w - 14.0,
-                        bottom: top + h - 4.0,
-                    };
-                    let sw: Vec<u16> = "Bluetooth Bağlandı".encode_utf16().collect();
-                    self.d2d_ctx.DrawText(
-                        &sw,
-                        &self.artist_format,
-                        &sub_r,
-                        &self.eq_bar_brush,
-                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                        DWRITE_MEASURING_MODE_NATURAL,
-                    );
+                    self.draw_glyph_colored(&format!("{pct}"), pct_r, &self.eq_bar_brush);
                 }
             }
             HudKind::Notification { app, title, body } => {
@@ -5528,10 +5578,15 @@ impl IslandRenderer {
                     &self.accent_brush,
                 );
             }
+            // Check if any connected Bluetooth device reports battery % to show a live pill badge
+            let bt_bat_badge = hud.connected_bt_devices().into_iter().find_map(|d| {
+                d.battery.map(|pct| (d.name, pct))
+            });
+            let right_reserve = if bt_bat_badge.is_some() { 154.0 } else { 98.0 };
             let dev_lbl_r = D2D_RECT_F {
                 left: dev_rect.left + 30.0,
                 top: dev_rect.top,
-                right: dev_rect.right - 98.0,
+                right: dev_rect.right - right_reserve,
                 bottom: dev_rect.bottom,
             };
             let dev_w: Vec<u16> = dev_name.encode_utf16().collect();
@@ -5543,6 +5598,36 @@ impl IslandRenderer {
                 D2D1_DRAW_TEXT_OPTIONS_CLIP,
                 DWRITE_MEASURING_MODE_NATURAL,
             );
+            if let Some((_bt_name, pct)) = bt_bat_badge {
+                let bat_c = if pct <= 20 {
+                    D2D1_COLOR_F { r: 1.0, g: 0.34, b: 0.30, a: 1.0 }
+                } else if pct <= 50 {
+                    D2D1_COLOR_F { r: 1.0, g: 0.76, b: 0.24, a: 1.0 }
+                } else {
+                    D2D1_COLOR_F { r: 0.28, g: 0.90, b: 0.54, a: 1.0 }
+                };
+                let badge_r = D2D_RECT_F {
+                    left: dev_rect.right - 148.0,
+                    top: dev_rect.top + 3.0,
+                    right: dev_rect.right - 96.0,
+                    bottom: dev_rect.bottom - 3.0,
+                };
+                let badge_rr = D2D1_ROUNDED_RECT {
+                    rect: badge_r,
+                    radiusX: 8.0,
+                    radiusY: 8.0,
+                };
+                self.eq_bar_brush.SetColor(&D2D1_COLOR_F {
+                    r: bat_c.r,
+                    g: bat_c.g,
+                    b: bat_c.b,
+                    a: 0.16,
+                });
+                self.d2d_ctx.FillRoundedRectangle(&badge_rr, &self.eq_bar_brush);
+                self.eq_bar_brush.SetColor(&bat_c);
+                self.d2d_ctx.DrawRoundedRectangle(&badge_rr, &self.eq_bar_brush, 0.75, None);
+                self.draw_glyph_colored(&format!("BT {pct}%"), badge_r, &self.eq_bar_brush);
+            }
             let switch_lbl = if dev_total >= 2 {
                 format!("({}/{}) {} ▾", dev_idx + 1, dev_total, crate::i18n::t("Seç", "Switch"))
             } else {

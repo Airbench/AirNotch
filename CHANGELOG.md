@@ -2,6 +2,10 @@
 
 All notable changes to **AirNotch** are documented in this file.
 
+## [v1.5.0] - 2026-12-13
+### Added
+- **AirPods-Style Bluetooth Connect/Disconnect HUD & Live Battery Ring (`src/hud.rs`, `src/renderer.rs`):** Added native dynamic `cfgmgr32.dll` PnP battery reading (`DEVPKEY_Bluetooth_Battery`) matched by MAC address & friendly name so Windows Bluetooth headphones, speakers, mice, and controllers display a real-time circular battery ring HUD on connect, a clean bilingual disconnect HUD, and a persistent **`BT XX%`** battery badge inside the **Audio** tab.
+
 ## [v1.4.1] - 2026-12-13
 ### Fixed
 - **Scrollable Settings Sidebar:** Added a clipped scrollable viewport, sleek 3px vertical scrollbar thumb, mouse-wheel scrolling, and a clickable `▼ / ▲` scroll bar to the Settings left sidebar so category tabs (`Sekmeler`) never overlap with the `v1.4.x` update pill at the bottom.

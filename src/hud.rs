@@ -74,6 +74,12 @@ pub struct AppAudioSession {
     pub active: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BluetoothDeviceInfo {
+    pub name: String,
+    pub battery: Option<u8>,
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RadioStatus {
     pub wifi_on: bool,
@@ -153,6 +159,7 @@ pub struct SystemHud {
     output_devices: Arc<Mutex<(Vec<AudioOutputDevice>, Option<String>)>>,
     app_sessions: Arc<Mutex<Vec<AppAudioSession>>>,
     radio_status: Arc<Mutex<RadioStatus>>,
+    bt_devices: Arc<Mutex<Vec<BluetoothDeviceInfo>>>,
     active_download: Arc<Mutex<Option<ActiveDownload>>>,
     notification_history: Arc<Mutex<Vec<NotificationRecord>>>,
     power_state: Arc<Mutex<Option<PowerInfo>>>,
@@ -172,6 +179,7 @@ impl SystemHud {
         let output_devices = Arc::new(Mutex::new((Vec::new(), None)));
         let app_sessions = Arc::new(Mutex::new(Vec::new()));
         let radio_status = Arc::new(Mutex::new(RadioStatus::default()));
+        let bt_devices = Arc::new(Mutex::new(Vec::new()));
         let active_download = Arc::new(Mutex::new(None));
         let notification_history = Arc::new(Mutex::new(Vec::new()));
         let power_state = Arc::new(Mutex::new(read_power()));
@@ -188,6 +196,7 @@ impl SystemHud {
         let devs_bg = Arc::clone(&output_devices);
         let apps_bg = Arc::clone(&app_sessions);
         let radio_bg = Arc::clone(&radio_status);
+        let bt_bg = Arc::clone(&bt_devices);
         let dl_bg = Arc::clone(&active_download);
         let notifs_bg = Arc::clone(&notification_history);
         let pwr_bg = Arc::clone(&power_state);
@@ -210,6 +219,7 @@ impl SystemHud {
                     devs_bg,
                     apps_bg,
                     radio_bg,
+                    bt_bg,
                     dl_bg,
                     notifs_bg,
                     pwr_bg,
@@ -230,6 +240,7 @@ impl SystemHud {
             output_devices,
             app_sessions,
             radio_status,
+            bt_devices,
             active_download,
             notification_history,
             power_state,
@@ -248,6 +259,13 @@ impl SystemHud {
 
     pub fn privacy_state(&self) -> PrivacyState {
         self.privacy_state
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn connected_bt_devices(&self) -> Vec<BluetoothDeviceInfo> {
+        self.bt_devices
             .lock()
             .map(|g| g.clone())
             .unwrap_or_default()
@@ -1384,15 +1402,145 @@ fn set_radio_kind_state(target_kind: RadioKind, on: bool) -> bool {
     changed
 }
 
+/// Dynamically reads `DEVPKEY_Bluetooth_Battery` (`{104EA319-6EE2-4701-BD47-8DDBF425BBE5}, 2`)
+/// across all currently present Windows Bluetooth PnP nodes via `cfgmgr32.dll`.
+/// Returns a map keyed by lowercase 12-hex MAC address AND lowercase device name -> battery %.
+fn read_pnp_bluetooth_batteries() -> HashMap<String, u8> {
+    use windows::core::PCSTR;
+    use windows::Win32::Foundation::FreeLibrary;
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct DevPropKey {
+        fmtid: GUID,
+        pid: u32,
+    }
+
+    type FnGetListSize = unsafe extern "system" fn(*mut u32, PCWSTR, u32) -> u32;
+    type FnGetList = unsafe extern "system" fn(PCWSTR, *mut u16, u32, u32) -> u32;
+    type FnLocate = unsafe extern "system" fn(*mut u32, PCWSTR, u32) -> u32;
+    type FnGetProp = unsafe extern "system" fn(u32, *const DevPropKey, *mut u32, *mut u8, *mut u32, u32) -> u32;
+
+    const CM_GETIDLIST_FILTER_PRESENT: u32 = 0x0000_0100;
+    const DEVPKEY_BT_BATTERY: DevPropKey = DevPropKey {
+        fmtid: GUID::from_u128(0x104ea319_6ee2_4701_bd47_8ddbf425bbe5),
+        pid: 2,
+    };
+    const DEVPKEY_FRIENDLY_NAME: DevPropKey = DevPropKey {
+        fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
+        pid: 14,
+    };
+
+    let mut out = HashMap::new();
+    unsafe {
+        let Ok(hmod) = LoadLibraryW(w!("cfgmgr32.dll")) else {
+            return out;
+        };
+        let p_size = GetProcAddress(hmod, PCSTR(b"CM_Get_Device_ID_List_SizeW\0".as_ptr()));
+        let p_list = GetProcAddress(hmod, PCSTR(b"CM_Get_Device_ID_ListW\0".as_ptr()));
+        let p_loc = GetProcAddress(hmod, PCSTR(b"CM_Locate_DevNodeW\0".as_ptr()));
+        let p_prop = GetProcAddress(hmod, PCSTR(b"CM_Get_DevNode_PropertyW\0".as_ptr()));
+
+        if let (Some(f_size), Some(f_list), Some(f_loc), Some(f_prop)) = (p_size, p_list, p_loc, p_prop) {
+            let get_size: FnGetListSize = std::mem::transmute(f_size);
+            let get_list: FnGetList = std::mem::transmute(f_list);
+            let locate: FnLocate = std::mem::transmute(f_loc);
+            let get_prop: FnGetProp = std::mem::transmute(f_prop);
+
+            let mut list_len: u32 = 0;
+            if get_size(&mut list_len, PCWSTR::null(), CM_GETIDLIST_FILTER_PRESENT) == 0
+                && list_len > 1
+                && list_len < 4 * 1024 * 1024
+            {
+                let mut buf = vec![0u16; list_len as usize];
+                if get_list(PCWSTR::null(), buf.as_mut_ptr(), list_len, CM_GETIDLIST_FILTER_PRESENT) == 0 {
+                    let mut start = 0usize;
+                    while start < buf.len() && buf[start] != 0 {
+                        let end = buf[start..].iter().position(|&c| c == 0).map(|o| start + o).unwrap_or(buf.len());
+                        let id_slice = &buf[start..end];
+                        let id_str = String::from_utf16_lossy(id_slice);
+                        let upper = id_str.to_ascii_uppercase();
+                        if upper.starts_with("BTHENUM\\") || upper.starts_with("BTHLE\\") || upper.starts_with("BTHLEDEVICE\\") {
+                            let mut devinst: u32 = 0;
+                            if locate(&mut devinst, PCWSTR(buf[start..].as_ptr()), 0) == 0 {
+                                let mut prop_type: u32 = 0;
+                                let mut bat: u8 = 0;
+                                let mut bat_len: u32 = 1;
+                                if get_prop(
+                                    devinst,
+                                    &DEVPKEY_BT_BATTERY,
+                                    &mut prop_type,
+                                    &mut bat as *mut u8,
+                                    &mut bat_len,
+                                    0,
+                                ) == 0
+                                    && bat <= 100
+                                {
+                                    if let Some(mac) = extract_bt_mac_hex(&upper) {
+                                        out.insert(mac, bat);
+                                    }
+                                    let mut name_buf = [0u16; 128];
+                                    let mut name_bytes = (name_buf.len() * 2) as u32;
+                                    let mut name_type: u32 = 0;
+                                    if get_prop(
+                                        devinst,
+                                        &DEVPKEY_FRIENDLY_NAME,
+                                        &mut name_type,
+                                        name_buf.as_mut_ptr() as *mut u8,
+                                        &mut name_bytes,
+                                        0,
+                                    ) == 0
+                                    {
+                                        let nlen = name_buf.iter().position(|&c| c == 0).unwrap_or(0);
+                                        if nlen > 0 {
+                                            let fname = String::from_utf16_lossy(&name_buf[..nlen]).to_lowercase();
+                                            out.insert(fname, bat);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        start = end + 1;
+                    }
+                }
+            }
+        }
+        let _ = FreeLibrary(hmod);
+    }
+    out
+}
+
+/// Extracts a 12-hex-character Bluetooth MAC address from a Windows PnP or AEP device ID.
+fn extract_bt_mac_hex(id: &str) -> Option<String> {
+    // 1. Colon-separated MAC in AEP IDs: "...-08:e4:df:77:5a:64"
+    if let Some(pos) = id.rfind('-') {
+        let tail = &id[pos + 1..];
+        let hex: String = tail.chars().filter(|c| c.is_ascii_hexdigit()).collect();
+        if hex.len() == 12 {
+            return Some(hex.to_ascii_lowercase());
+        }
+    }
+    // 2. Contiguous 12-hex MAC in PnP IDs: "DEV_08E4DF775A64", "BLUETOOTHDEVICE_08E4DF775A64", "_4BE5C013BBC1"
+    for part in id.split(['\\', '&', '_']) {
+        if part.len() == 12 && part.chars().all(|c| c.is_ascii_hexdigit()) {
+            let lower = part.to_ascii_lowercase();
+            if lower != "000000000000" {
+                return Some(lower);
+            }
+        }
+    }
+    None
+}
+
 fn read_connected_bluetooth_devices() -> HashMap<String, (String, Option<u8>)> {
     let mut out = HashMap::new();
-    // Query connected classic Bluetooth & BLE paired devices + DEVPKEY_Bluetooth_Battery
+    let pnp_bats = read_pnp_bluetooth_batteries();
+    // Query connected classic Bluetooth & BLE paired devices
     let aqs = HSTRING::from(
         "(System.Devices.Aep.ProtocolId:=\"{e0cbf06c-cd8b-4647-bb8a-263b43f0f974}\" OR System.Devices.Aep.ProtocolId:=\"{bb7bb05e-5972-42b5-94fc-76eaa7084d49}\") AND System.Devices.Aep.IsConnected:=System.StructuredQueryType.Boolean#True",
     );
     let prop_key = HSTRING::from("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2");
-    let props = windows_core::Array::<HSTRING>::from_slice(&[prop_key.clone()]);
-    // Fallback simple query via FindAllAsyncAqsFilter if additional properties isn't available
     if let Ok(op) = DeviceInformation::FindAllAsyncAqsFilter(&aqs) {
         if let Ok(list) = op.get() {
             for dev in list {
@@ -1417,7 +1565,19 @@ fn read_connected_bluetooth_devices() -> HashMap<String, (String, Option<u8>)> {
                         }
                     }
                 }
-                let _ = &props;
+                // Match against native cfgmgr32 DEVPKEY_Bluetooth_Battery by MAC or friendly name
+                if battery.is_none() {
+                    if let Some(mac) = extract_bt_mac_hex(&id) {
+                        battery = pnp_bats.get(&mac).copied();
+                    }
+                }
+                if battery.is_none() {
+                    let lname = name.to_lowercase();
+                    battery = pnp_bats
+                        .iter()
+                        .find(|(k, _)| k.contains(&lname) || lname.contains(k.as_str()))
+                        .map(|(_, &v)| v);
+                }
                 out.insert(id, (shorten_device_name(&name), battery));
             }
         }
@@ -1832,6 +1992,7 @@ fn run_hud_monitor(
     output_devices: Arc<Mutex<(Vec<AudioOutputDevice>, Option<String>)>>,
     app_sessions: Arc<Mutex<Vec<AppAudioSession>>>,
     radio_status: Arc<Mutex<RadioStatus>>,
+    bt_devices: Arc<Mutex<Vec<BluetoothDeviceInfo>>>,
     active_download: Arc<Mutex<Option<ActiveDownload>>>,
     notification_history: Arc<Mutex<Vec<NotificationRecord>>>,
     power_state: Arc<Mutex<Option<PowerInfo>>>,
@@ -2196,14 +2357,25 @@ fn run_hud_monitor(
                 last_usb = cur_usb;
             }
 
-            // Radio status & Bluetooth device connect: ~2.5s when System tab is open, ~8s when closed
-            let bt_period = if sys_open { 32 } else { 104 };
+            // Radio status & Bluetooth device connect/disconnect + live battery: ~2.8s
+            let bt_period = if sys_open { 24 } else { 36 };
             if tick % bt_period == 0 {
                 let r_st = read_radio_status();
                 if let Ok(mut g) = radio_status.lock() {
                     *g = r_st;
                 }
                 let cur_bt = read_connected_bluetooth_devices();
+                if let Ok(mut g) = bt_devices.lock() {
+                    let mut list: Vec<BluetoothDeviceInfo> = cur_bt
+                        .values()
+                        .map(|(name, battery)| BluetoothDeviceInfo {
+                            name: name.clone(),
+                            battery: *battery,
+                        })
+                        .collect();
+                    list.sort_by(|a, b| b.battery.is_some().cmp(&a.battery.is_some()).then_with(|| a.name.cmp(&b.name)));
+                    *g = list;
+                }
                 for (id, (name, battery)) in &cur_bt {
                     if !last_bt.contains_key(id) {
                         logger::info(
@@ -2218,7 +2390,22 @@ fn run_hud_monitor(
                                 battery: *battery,
                                 connected: true,
                             },
-                            Duration::from_millis(3200),
+                            Duration::from_millis(3800),
+                        );
+                    }
+                }
+                for (id, (name, _)) in &last_bt {
+                    if !cur_bt.contains_key(id) {
+                        logger::info("hud", format!("Bluetooth bağlantısı kesildi: {}", name));
+                        push_hud(
+                            hwnd_raw,
+                            &active,
+                            HudKind::BluetoothDevice {
+                                name: name.clone(),
+                                battery: None,
+                                connected: false,
+                            },
+                            Duration::from_millis(2400),
                         );
                     }
                 }
