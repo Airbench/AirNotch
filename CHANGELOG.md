@@ -7,13 +7,13 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ## [v2.0.0] - 2026-12-15
 
-### 🇬🇧 English — Major Stable Release (v2.0)
+### ENG — Major Stable Release (v2.0)
 - **Live AC ↔ Battery Auto-Eco Automation (`src/main.rs`):** When **Auto Bat Eco** is enabled in the **Thermal** tab, unplugging your laptop automatically switches to **Efficiency + 60 FPS** with a HUD toast, and plugging back in restores **Balanced + Native Hz**.
 - **Live Connected Devices Summary (`src/hud.rs`, `src/renderer_pages.rs`):** Added a real-time **`Live: X BT · Y USB`** counter pill directly inside **Settings → Devices** alongside the persistent connection history log.
 - **Complete v2.0 Feature Set:** 11 modular reorderable tabs (Media, Clock & Weather, Audio & 5-Band EQ, Clipboard History + Live Search + Auto-Paste, OLE File Shelf + Region Snip + Color Picker, System Monitor + 1-Click RAM Trim + Right-Click Recycle Bin, App Vault, Power & Shutdown Timer, Searchable Notifications, Multi-Engine Console, and Driverless Performance & Thermal Control), per-monitor hardware VSync (`60–360 Hz`), native Apple AirPods/Beats BLE + USB/Bluetooth separation, In-App DevTools & Crash Reporter, and full Security Hardening (DLL hijacking lock, ShellExecute URL allowlist, downgrade-proof SHA-256 Self-Updater, PII redaction).
 - **Updated HD Showcase Media:** Refreshed `README.md` showcase video & screenshots for `v2.0.0`.
 
-### 🇹🇷 Türkçe — Büyük Kararlı Sürüm (v2.0)
+### TR — Büyük Kararlı Sürüm (v2.0)
 - **Canlı Priz ↔ Pil Oto Eco Otomasyonu (`src/main.rs`):** **Termal** sekmesinde **Pilde Oto Eco** açıkken laptop prizden çekildiği anda otomatik **Güç Verimliliği + 60 FPS** moduna geçer ve bildirim verir; prize takıldığında **Dengeli + Tam Hz** moduna döner.
 - **Canlı Bağlı Cihaz Özeti (`src/hud.rs`, `src/renderer_pages.rs`):** **Ayarlar → Cihazlar** sekmesinin üst şeridine o an aktif bağlı cihaz sayısını gösteren canlı **`Bağlı: X BT · Y USB`** göstergesi eklendi.
 - **Tamamlanmış v2.0 Özellik Paketi:** 11 modüler ve sıralanabilir sekme (Medya, Saat & Hava Durumu, Ses & 5-Bant EQ, Aranabilir Pano & Otomatik Yapıştırma, OLE Dosya Rafı & Snip & Renk Seçici, Sistem İzleyici & Tek Tık RAM Boşaltma & Sağ Tık Geri Dönüşüm Kutusu, Uygulama Kasası, Güç & Zamanlı Kapatma, Bildirim Merkezi, Çoklu Motorlu Konsol ve Sürücüsüz Termal/Performans Paneli), monitöre özel donanımsal VSync (`60–360 Hz`), yerel Apple AirPods/Beats BLE + USB/Bluetooth ayrımı, uygulama içi DevTools & Bug Raporlayıcı ve tam Güvenlik Sertleştirmesi.
@@ -23,13 +23,13 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ## [v1.13.0] - 2026-12-15
 
-### 🇬🇧 English — Security Hardening
+### ENG — Security Hardening
 - **DLL Hijacking Hardening (`src/main.rs`):** Added `SetDllDirectoryW("")` alongside `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)` at startup to strip the current working directory from the Windows DLL search path.
 - **Command & URL Injection Elimination (`src/logger.rs`, `src/updater.rs`):** Removed `cmd.exe /C start` and unchecked `explorer.exe` URL launches in favor of direct Win32 `ShellExecuteW` gated by a strict `https://github.com/Airbench/AirNotch/` allowlist.
 - **Self-Updater Supply-Chain Hardening (`src/updater.rs`):** Enforced strict `vX.Y.Z` tag format validation (blocking path traversal/query injection), in-updater downgrade protection, and constant-time SHA-256 verification.
 - **Automatic PII & Token Redaction (`src/logger.rs`):** Diagnostic bug reports (`Copy Log` / `Report Bug`) now automatically mask local Windows usernames (`\Users\<USER>`) and common API/GitHub token prefixes (`ghp_`, `github_pat_`, `AIza`, `Bearer`) before leaving the machine.
 
-### 🇹🇷 Türkçe — Güvenlik Sertleştirmesi
+### TR — Güvenlik Sertleştirmesi
 - **DLL Hijacking Koruması (`src/main.rs`):** Uygulama başlangıcında `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)` yanına `SetDllDirectoryW("")` eklenerek mevcut çalışma dizini DLL arama yolundan tamamen çıkarıldı.
 - **Komut & URL Enjeksiyon Koruması (`src/logger.rs`, `src/updater.rs`):** `cmd.exe /C start` ve kontrolsüz URL açma kaldırılıp, yalnızca `https://github.com/Airbench/AirNotch/` beyaz listesini kabul eden doğrudan `ShellExecuteW` çağrısına geçildi.
 - **Self-Updater Tedarik Zinciri Sertleştirmesi (`src/updater.rs`):** Sıkı `vX.Y.Z` etiket doğrulaması (path traversal/enjeksiyon engeli), sürüm düşürme (downgrade) koruması ve sabit-zamanlı (constant-time) SHA-256 doğrulaması eklendi.
@@ -39,24 +39,24 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ## [v1.12.1] - 2026-12-15
 
-### 🇬🇧 English — Fixed
+### ENG — Fixed
 - **Devices Tab Timestamp Wrapping & Badge Spacing (`src/renderer_pages.rs`):** Switched the right-side timestamp in **Settings → Devices** to compact single-line `artist_format` (`96 px` column) and widened the `USB / BT` transport badge to `34 px` (`row_h = 26 px`) so dates/times never wrap onto two lines or collide between rows.
 
-### 🇹🇷 Türkçe — Düzeltilenler
+### TR — Düzeltilenler
 - **Cihazlar Sekmesi Tarih-Saat Taşması ve Rozet Genişliği (`src/renderer_pages.rs`):** **Ayarlar → Cihazlar** geçmiş listesindeki sağ tarih-saat sütunu tek satırlık net `artist_format` yazı tipine geçirildi ve `USB / BT` rozeti ferahlatılarak satırlar arası üst üste binme tamamen giderildi.
 
 ---
 
 ## [v1.12.0] - 2026-12-15
 
-### 🇬🇧 English — Added
+### ENG — Added
 - **New Modular Tab #11 — Performance & Thermal (`src/sysmon.rs`, `src/icons.rs`, `src/renderer_pages.rs`):** Added a dedicated fan-icon **Thermal / Performance** tab (reorderable & toggleable in *Settings → Tabs*) with zero third-party kernel drivers (100% BYOVD-free, Medium Integrity, Anti-Cheat safe):
   - **Live GPU Thermal, Fan %, Power (W) & Clock (MHz) Telemetry:** Extended `nvml.dll` polling to show live GPU temperature, fan speed %, wattage, and graphics clock alongside CPU/RAM load.
   - **Dual-Layer Power Mode + OEM Lock Detection:** Switches Windows Overlay power modes (`Quiet / Eco · Balanced · Performance`) with automatic fallback to classic Windows Power Schemes (`powercfg /setactive`), and notifies cleanly when power policy is managed by an OEM hub.
   - **Cooling Policy & CPU Max Cap:** 1-click toggle between **Active Fan (Max Cooling)** and **Passive (Quiet Fan)** cooling policy (`SYSCOOLPOL`), plus **CPU Max Cap (`60% · 80% · 99% No Turbo · 100%`)** (`PROCTHROTTLEMAX`) to instantly cut laptop heat & fan noise.
   - **Auto Battery Eco + ⚡ Game Boost + OEM Hub Shortcut:** Includes an **Auto Bat Eco** toggle, a 1-click **⚡ Game Boost** action (trims background RAM + activates Performance + Active Fan + 100% CPU), and a direct shortcut to your detected OEM Control Hub (OMEN Gaming Hub, Vantage, Armoury Crate, MSI Center, etc.).
 
-### 🇹🇷 Türkçe — Eklenenler
+### TR — Eklenenler
 - **Yeni 11. Modüler Sekme — Performans & Termal (`src/sysmon.rs`, `src/icons.rs`, `src/renderer_pages.rs`):** Üst sekme çubuğuna fan ikonlu yeni **Termal / Performans** sekmesi eklendi (*Ayarlar → Sekmeler*'den sıralanıp açılıp kapatılabilir; sıfır 3. parti sürücü / BYOVD yok, Anti-Cheat ve Defender ile %100 uyumlu):
   - **Canlı GPU Sıcaklık, Fan %, Güç (W) & Saat (MHz) Telemetrisi:** `nvml.dll` üzerinden canlı GPU sıcaklığı, fan yüzdesi, anlık Watt tüketimi ve MHz hızı.
   - **Çift Katmanlı Güç Modu + OEM Kilit Algılama:** *Sessiz / Eco · Dengeli · Performans* geçişleri hem Windows Overlay hem de klasik güç planı (`powercfg`) yedeğiyle çalışır; OEM uygulaması kilitliyse kullanıcıyı bilgilendirir.
@@ -67,31 +67,31 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ## [v1.11.3] - 2026-12-15
 
-### 🇬🇧 English — Fixed
+### ENG — Fixed
 - **Debug HUD Pill Width (`src/renderer.rs`):** Widened the floating Debug HUD pill to `342 × 20` so `DEV · Hz · FPS · ERR · WRN · vX.Y.Z` fits comfortably on a single crisp line with generous horizontal padding.
 
-### 🇹🇷 Türkçe — Düzeltilenler
+### TR — Düzeltilenler
 - **Debug HUD Şerit Genişliği (`src/renderer.rs`):** Yüzen Debug HUD hapı `342 × 20` boyutuna genişletilerek `DEV · Hz · FPS · ERR · WRN · vX.Y.Z` metninin kenarlardan taşmadan tek satırda net görünmesi sağlandı.
 
 ---
 
 ## [v1.11.2] - 2026-12-15
 
-### 🇬🇧 English — Fixed
+### ENG — Fixed
 - **Debug HUD Overlay Positioning & Single-Line Pill (`src/renderer.rs`):** Moved the **Debug HUD** (`DEV · Hz · FPS · ERR · WRN · vX.Y.Z`) into a dedicated floating `272 × 18` glass pill positioned cleanly *below* the notch (`top + h + 4 px`) and extended `pill_physical_rect()` when active—eliminating overlap with footer buttons and preventing text wrapping.
 
-### 🇹🇷 Türkçe — Düzeltilenler
+### TR — Düzeltilenler
 - **Debug HUD Konumu ve Tek Satır Düzeni Düzeltildi (`src/renderer.rs`):** **Debug HUD** katmanı (`DEV · Hz · FPS · ERR · WRN · vX.Y.Z`) artık çentiğin içindeki alt butonların üstüne binmeden, çentiğin hemen *altında* (`272 × 18`) yüzen tek satırlık temiz bir cam hap olarak konumlanıyor.
 
 ---
 
 ## [v1.11.1] - 2026-12-15
 
-### 🇬🇧 English — Fixed
+### ENG — Fixed
 - **90% Scale Display Settings Overlap (`src/renderer_pages.rs`):** Made the **Settings → Display** monitor map, row heights, gaps, and scale pill labels dynamically responsive to `rh` / `rw` so `Small 90%`, `Normal 100%`, and `Large 110%` never wrap text onto two lines or overlap the Refresh Rate and Horizontal Offset rows.
 - **Full-Screen Horizontal Positioning (`src/main.rs`, `src/renderer.rs`, `src/config.rs`):** Horizontal Offset (`-100%` to `+100%`) now moves the actual Win32 window across the entire monitor width (all the way to the left and right edges without clipping) instead of being trapped inside the central `±120 px` canvas window.
 
-### 🇹🇷 Türkçe — Düzeltilenler
+### TR — Düzeltilenler
 - **Küçük %90 Ölçekte Yazı ve Satır Çakışması Düzeltildi (`src/renderer_pages.rs`):** **Ayarlar → Ekran** sayfasındaki harita yüksekliği, satır aralıkları ve ölçek buton etiketleri pencere boyutuna dinamik uyarlandı; artık `%90`, `%100` ve `%110` ölçeklerinin hiçbirinde yazılar iki satıra kırılmaz ve *Kare Hızı / Yatay Konum* satırları üst üste binmez.
 - **Tam Ekran Genişliğinde Yatay Hizalama (`src/main.rs`, `src/renderer.rs`, `src/config.rs`):** *Yatay Konum* sürgüsü artık çentiği sadece ortadaki `±120 px` alanla sınırlamak yerine gerçek Win32 penceresini monitörün **en solundan en sağına kadar (`-100%..+100%`)** sorunsuz taşır.
 
@@ -99,13 +99,13 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ## [v1.11.0] - 2026-12-15
 
-### 🇬🇧 English — Fixed & Added
+### ENG — Fixed & Added
 - **Fixed Settings Crash (`src/renderer.rs`, `src/renderer_pages.rs`):** Replaced the fixed-size `[_; 6]` `settings_subtab_rects` array with a dynamic `Vec` so opening Settings with 7+ sidebar categories never panics with index-out-of-bounds.
 - **In-App DevTools Console, Debug HUD Overlay & Bug Reporter (`src/logger.rs`, `src/renderer_pages.rs`, `src/renderer.rs`):**
   - Added an in-memory live ring-buffer logger (last 250 `INFO / WARN / ERROR / CRASH` events) plus automatic previous-session crash detection with a startup HUD alert toast.
   - Added a new **Settings → DevTools** (`Tanılama`) tab with **`All · Err (N) · Warn (N)`** filter pills, scrollable color-coded live log stream, optional **Debug HUD** overlay strip (`DEV · Hz · FPS · ERR · WRN · vX.Y.Z`), one-click **Copy Log** diagnostic report, **Report Bug** (pre-filled GitHub Issue link), and **Clear**.
 
-### 🇹🇷 Türkçe — Düzeltilenler & Eklenenler
+### TR — Düzeltilenler & Eklenenler
 - **Ayarlar Çökme Hatası Düzeltildi (`src/renderer.rs`, `src/renderer_pages.rs`):** Sabit 6 elemanlı `settings_subtab_rects` dizisi dinamik `Vec` yapısına çevrilerek 7+ kategoriyle Ayarlar açıldığında oluşan `index out of bounds` çökmesi kökten giderildi.
 - **Uygulama İçi DevTools Konsolu, Debug HUD & Hata Raporlayıcı (`src/logger.rs`, `src/renderer_pages.rs`, `src/renderer.rs`):**
   - Bellekte canlı son 250 `INFO / WARN / ERROR / CRASH` kaydını tutan motor ve önceki oturumda çökme olduysa açılışta uyaran otomatik çökme algılayıcı eklendi.
@@ -115,12 +115,12 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ## [v1.10.0] - 2026-12-15
 
-### 🇬🇧 English — Added
+### ENG — Added
 - **USB vs. Bluetooth Transport Separation & USB Pop-up Card (`src/devices.rs`, `src/hud.rs`, `src/renderer.rs`):** AirNotch now distinguishes wired/2.4 GHz **USB** peripherals (headsets, mice, keyboards, dongles, phones/tablets, removable drives via `cfgmgr32.dll` + instant `WM_DEVICECHANGE`) from wireless **Bluetooth (`BT`)** devices, displaying a dedicated emerald/coral **`USB` badge pop-up card** whenever a USB device connects or disconnects.
 - **Persistent Device Connection History (`%LOCALAPPDATA%\AirNotch\device_history.json`):** Every Bluetooth and USB connect/disconnect event is permanently stored on disk (up to 500 events, surviving app restarts and reboots until manually cleared) with transport badge (`BT` / `USB`), exact local date & time, optional battery %, and automatically calculated **connected session duration** on disconnect.
 - **Settings → Devices Tab (`src/renderer_pages.rs`):** Added a new **Devices** category in the scrollable Settings sidebar featuring **`All · BT · USB`** filter pills, a **`USB Pop-up`** on/off toggle, a scrollable persistent event log, one-click **Export CSV** to Desktop, and a manual **Clear** button.
 
-### 🇹🇷 Türkçe — Eklenenler
+### TR — Eklenenler
 - **USB / Bluetooth Ayrımı & USB Bağlantı Kartı (`src/devices.rs`, `src/hud.rs`, `src/renderer.rs`):** AirNotch artık kablolu/2.4 GHz **USB** cihazları (kulaklık, fare, klavye, dongle, telefon/tablet ve flash bellekler — `cfgmgr32.dll` + anlık `WM_DEVICECHANGE`) ile kablosuz **Bluetooth (`BT`)** cihazları net biçimde ayırır; bir USB cihazı takıldığında veya çıkarıldığında zümrüt/kırmızı **`USB` rozetli bildirim kartı** gösterir.
 - **Kalıcı Cihaz Bağlantı Geçmişi (`%LOCALAPPDATA%\AirNotch\device_history.json`):** Tüm Bluetooth ve USB bağlanma/çıkma olayları diskte kalıcı olarak saklanır (son 500 kayıt — uygulama kapansa veya PC yeniden başlasa bile sen silmedikçe silinmez); her kayıtta `BT` / `USB` rozeti, tam tarih-saat, varsa pil % ve çıkış olaylarında otomatik hesaplanan **bağlı kalma süresi** yer alır.
 - **Ayarlar → Cihazlar Sekmesi (`src/renderer_pages.rs`):** Kaydırılabilir Ayarlar sol menüsüne yeni **Cihazlar** sekmesi eklendi: **`Tümü · BT · USB`** filtre butonları, **`USB Kartı`** aç/kapa anahtarı, kaydırılabilir kalıcı geçmiş listesi, Masaüstü'ne **`Dışa Aktar` (.csv)** ve manuel **`Temizle`** butonu.
@@ -129,13 +129,13 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ## [v1.9.0] - 2026-12-15
 
-### 🇬🇧 English — Added & Fixed
+### ENG — Added & Fixed
 - **Per-Monitor Hardware VSync & Zero-Judder High-Refresh Engine (`src/vsync.rs`):** Replaced the fixed `SetTimer` loop (which caused 2–3 frame VBlank judder on **165 Hz** monitors) with a dedicated per-monitor `IDXGIOutput::WaitForVBlank()` pacer + `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION` fallback. Animations now lock cleanly to **60 / 75 / 120 / 144 / 165 / 240 / 360 Hz** on whichever monitor AirNotch occupies (including mixed-refresh multi-monitor setups like **60 Hz + 144/165 Hz**), while sleeping at **0% CPU** when idle.
 - **Display Settings — Refresh Rate & Battery Saver 60 FPS (`Settings → Display`):** Added live per-monitor Hz labels on the interactive monitor map (`1 · 1920×1080 · 165Hz`), a **Refresh Rate** selector (**Auto · Hz** / **60** / **120**), and a **Battery 60 FPS (`Bat 60`)** toggle that automatically caps laptop animations to 60 FPS on battery and restores full native Hz when plugged in.
 - **One-Click RAM Trim (`src/sysmon.rs`, `src/icons.rs`):** Added a dedicated RAM stick icon next to the Trash button in the **System** tab footer that safely trims background process working sets (`EmptyWorkingSet` / `SetProcessWorkingSetSize`) and reports freed MB live.
 - **Right-Click Empty Recycle Bin (`src/sysmon.rs`):** Right-clicking the **Trash** button in the **System** tab now silently empties the Windows Recycle Bin (`SHEmptyRecycleBinW`) and reports freed space, while left-clicking continues to clean `%TEMP%` (with a live hover hint).
 
-### 🇹🇷 Türkçe — Eklenenler & Düzeltmeler
+### TR — Eklenenler & Düzeltmeler
 - **Monitöre Özel Donanımsal VSync & Sıfır Kasma Motoru (`src/vsync.rs`):** **165 Hz** ekranlarda 2–3 kare VBlank zıplaması (judder) yaratan sabit `SetTimer` döngüsü kaldırılıp, AirNotch'un bulunduğu monitöre özel `IDXGIOutput::WaitForVBlank()` + `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION` yedekli zamanlayıcıya geçildi. Animasyonlar artık **60 / 75 / 120 / 144 / 165 / 240 / 360 Hz** tüm ekranlarda ve karma çift monitörlerde (**60 Hz + 144/165 Hz**) monitör değiştikçe anında o ekranın gerçek hızına kilitlenip yağ gibi akar; boşta yine **%0 CPU** ile uyur.
 - **Ekran Ayarları — Kare Hızı & Pilde 60 FPS (`Ayarlar → Ekran`):** Etkileşimli monitör haritasına canlı Hz etiketleri (`1 · 1920×1080 · 165Hz`), **Kare Hızı** seçici (**Oto · Hz** / **60** / **120**) ve laptop pildeyken otomatik 60 FPS'e düşüp prizde tam Hz'e dönen **Pilde 60** anahtarı eklendi.
 - **Tek Tık RAM Boşaltma (`src/sysmon.rs`, `src/icons.rs`):** **Sistem** sekmesinin alt şeridine, çöp kutusunun hemen yanına yeni RAM ikonu eklendi; tıklayınca arka plan işlemlerinin fazla çalışma belleğini güvenle boşaltır (`EmptyWorkingSet`) ve serbest kalan MB miktarını canlı gösterir.
@@ -145,22 +145,22 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ## [v1.8.0] - 2026-12-13
 
-### 🇬🇧 English — Added
+### ENG — Added
 - **Native Apple AirPods & Beats BLE Battery Decoder (`src/airpods.rs`):** Zero-dependency passive WinRT `BluetoothLEAdvertisementWatcher` that decodes Apple Continuity Proximity Pairing (`CompanyId = 0x004C`, Type `0x07`) packets for AirPods (1/2/3/4), AirPods Pro (1/2/USB-C), AirPods Max, and Beats headphones/earbuds—displaying live **Left (`L %`), Right (`R %`), Charging Case (`Case %`)**, and charging bolt (`⚡`) telemetry inside the animated AirPods pop-up card as well as the Audio & System tabs.
 
-### 🇹🇷 Türkçe — Eklenenler
+### TR — Eklenenler
 - **Yerel Apple AirPods & Beats BLE Pil Çözücüsü (`src/airpods.rs`):** Sıfır bağımlılıklı pasif WinRT `BluetoothLEAdvertisementWatcher` ile AirPods (1/2/3/4), AirPods Pro (1/2/USB-C), AirPods Max ve Beats kulaklıkların Apple Continuity Proximity Pairing (`CompanyId = 0x004C`, Type `0x07`) yayınlarını çözer; canlı **Sol (`L %`), Sağ (`R %`), Şarj Kutusu (`Kutu %`)** ve şarj simgesi (`⚡`) bilgilerini animasyonlu açılır kartta, Ses ve Sistem sekmelerinde gösterir.
 
 ---
 
 ## [v1.7.0] - 2026-12-13
 
-### 🇬🇧 English — Added
+### ENG — Added
 - **Full Peripheral Silhouette Suite (`src/icons.rs`, `src/hud.rs`, `src/renderer.rs`):** Added dedicated crisp vector silhouettes for **Wireless Mice** (e.g. Fevell Z1, Logitech MX/G Pro, Razer), **Keyboards** (Keychron, MX Keys, RK), **Gamepads** (Xbox, DualSense, DualShock, 8BitDo), **Smartphones**, **Tablets**, and **Smartwatches** alongside Earbuds, Over-Ear Headphones, and Speakers in the animated Bluetooth pop-up card.
 - **System Tab Live Bluetooth Battery Strip:** Connected Bluetooth devices reporting battery (such as wireless earbuds + wireless mouse simultaneously) now appear as color-coded miniature battery pills (with device-specific icons) right inside the **System** tab footer.
 - **Automated Bilingual Release Notes (`.github/workflows/release.yml`):** Every new GitHub Release now automatically extracts and publishes its full structured `CHANGELOG.md` notes plus verified `SHA-256` hash.
 
-### 🇹🇷 Türkçe — Eklenenler
+### TR — Eklenenler
 - **Tam Çevre Birimi Silüet Paketi (`src/icons.rs`, `src/hud.rs`, `src/renderer.rs`):** Animasyonlu Bluetooth açılır kartına Kulak İçi, Kulak Üstü ve Hoparlör yanında **Kablosuz Fare** (Fevell Z1, Logitech MX/G Pro, Razer vb.), **Klavye** (Keychron, MX Keys, RK), **Oyun Kolu** (Xbox, DualSense, DualShock, 8BitDo), **Akıllı Telefon**, **Tablet** ve **Akıllı Saat** vektör silüetleri eklendi.
 - **Sistem Sekmesi Canlı Bluetooth Pil Şeridi:** Pil bilgisi bildiren bağlı Bluetooth cihazları (ör. aynı anda kablosuz kulaklık + kablosuz fare) artık **Sistem** sekmesinin alt kısmında cihaza özel ikonlu, renk kodlu pil rozetleri olarak canlı görünür.
 - **Otomatik Çift Dilli Sürüm Notları (`.github/workflows/release.yml`):** Her yeni GitHub Release artık `CHANGELOG.md` içindeki eksiksiz EN/TR sürüm notlarını ve doğrulanmış `SHA-256` özetini otomatik olarak yayınlar.
@@ -169,21 +169,21 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ## [v1.6.1] - 2026-12-13
 
-### 🇬🇧 English — Fixed
+### ENG — Fixed
 - **Instant Bluetooth Headphone Pop-up Card Trigger:** Fixed Windows 11 Bluetooth audio connect detection so switching audio output to any Bluetooth earbuds/headphones immediately launches the large animated AirPods/Galaxy Buds pop-up card (with live `cfgmgr32.dll` PnP battery + switched volume % and volume-HUD stomp protection), instead of waiting for WinRT AEP polling or showing the plain audio strip.
 
-### 🇹🇷 Türkçe — Düzeltilenler
+### TR — Düzeltilenler
 - **Anında Bluetooth Kulaklık Açılır Kart Tetiklemesi:** Windows 11 Bluetooth ses çıkışı algılaması düzeltildi; ses çıkışı herhangi bir Bluetooth kulaklığa geçtiği anda WinRT sorgusunu beklemeden veya düz ses şeridi göstermeden doğrudan büyük animasyonlu AirPods/Galaxy Buds açılır kartı (canlı `cfgmgr32.dll` PnP pili + bağlanma ses % ve ses HUD çakışma korumasıyla) açılır.
 
 ---
 
 ## [v1.6.0] - 2026-12-13
 
-### 🇬🇧 English — Added
+### ENG — Added
 - **Large Animated AirPods / Galaxy Buds Pop-up Card (`336 × 108`):** When a Bluetooth headset/earbuds connects, the notch smoothly expands into an animated connection card featuring a gently levitating hardware silhouette (TWS Earbuds with `L / R` badges, Over-Ear Headphones, or Speaker) inside a breathing spotlight halo, a live connected **Volume %** mini-bar (amber warning above 80%), and a large 44 px circular **Battery Ring** (`70%`).
 - **Automatic Bluetooth Low-Battery Alert (`≤ 20%`):** Automatically pops a coral-red low-battery card once per session when your connected Bluetooth earbuds or headset drops to 20% or below.
 
-### 🇹🇷 Türkçe — Eklenenler
+### TR — Eklenenler
 - **Büyük Animasyonlu AirPods / Galaxy Buds Açılır Kartı (`336 × 108`):** Bluetooth kulaklık bağlandığında çentik yumuşakça genişleyerek nefes alan ışık halesi içinde süzülen cihaz silüeti (`L / R` rozetli TWS kulaklık, kulak üstü veya hoparlör), canlı **Bağlantı Sesi %** çubuğu (%80 üstü sarı uyarı) ve 44 px dairesel **Pil Halkası** (`%70`) gösterir.
 - **Otomatik Düşük Pil Uyarısı (`≤ %20`):** Bağlı Bluetooth kulaklığınızın şarjı %20 veya altına düştüğünde oturum başına bir kez mercan-kırmızı düşük pil kartı otomatik olarak belirir.
 
@@ -191,13 +191,13 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ## [v1.5.1] - 2026-12-13
 
-### 🇬🇧 English — Improved
+### ENG — Improved
 - **Device-Specific Bluetooth Silhouette, Connect Volume & Audio Tab Name+Battery:**
   - Added crisp vector **TWS Earbuds** (`draw_earbuds_icon`), **Over-Ear Headphones**, and **Speaker** silhouettes automatically matched to your Bluetooth device (e.g. TECNO Sonic, AirPods, Galaxy Buds, Sony WH/WF, JBL).
   - The Bluetooth connect HUD now displays the **connected output volume (`Vol XX%`)** with an amber safety highlight above 80% alongside the live circular battery ring (with an automatic 1.1s follow-up refresh).
   - The **Audio** tab now displays the matching headphone's silhouette and live battery percentage (`80%`) directly alongside its name in both the output bar and multi-device picker.
 
-### 🇹🇷 Türkçe — İyileştirilenler
+### TR — İyileştirilenler
 - **Cihaza Özel Bluetooth Silüeti, Bağlantı Sesi ve Ses Sekmesinde İsim+Pil:**
   - Bluetooth cihazınıza (TECNO Sonic, AirPods, Galaxy Buds, Sony WH/WF, JBL vb.) otomatik eşleşen keskin vektör **TWS Kulak İçi**, **Kulak Üstü** ve **Hoparlör** silüetleri eklendi.
   - Bluetooth bağlantı HUD'ı artık dairesel pil halkasının yanında **bağlandığı anki ses düzeyini (`Ses %XX`)** (%80 üstünde sarı güvenlik uyarısıyla) gösterir ve 1.1 sn sonra otomatik tazeleme yapar.
@@ -207,31 +207,31 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ## [v1.5.0] - 2026-12-13
 
-### 🇬🇧 English — Added
+### ENG — Added
 - **AirPods-Style Bluetooth Connect/Disconnect HUD & Live Battery Ring (`src/hud.rs`, `src/renderer.rs`):** Added native dynamic `cfgmgr32.dll` PnP battery reading (`DEVPKEY_Bluetooth_Battery`) matched by MAC address & friendly name so Windows Bluetooth headphones, speakers, mice, and controllers display a real-time circular battery ring HUD on connect, a clean bilingual disconnect HUD, and a persistent **`BT XX%`** battery badge inside the **Audio** tab.
 
-### 🇹🇷 Türkçe — Eklenenler
+### TR — Eklenenler
 - **AirPods Tarzı Bluetooth Bağlantı/Kopma HUD'ı ve Canlı Pil Halkası (`src/hud.rs`, `src/renderer.rs`):** MAC adresi ve cihaz adıyla eşleşen yerel dinamik `cfgmgr32.dll` PnP pil okuyucusu (`DEVPKEY_Bluetooth_Battery`) eklendi; Windows Bluetooth kulaklık, hoparlör, fare ve kontrolcüler bağlandığında canlı dairesel pil halkası HUD'ı, koptuğunda çift dilli bildirim ve **Ses** sekmesinde kalıcı **`BT XX%`** rozeti gösterir.
 
 ---
 
 ## [v1.4.1] - 2026-12-13
 
-### 🇬🇧 English — Fixed
+### ENG — Fixed
 - **Scrollable Settings Sidebar:** Added a clipped scrollable viewport, sleek 3px vertical scrollbar thumb, mouse-wheel scrolling, and a clickable `▼ / ▲` scroll bar to the Settings left sidebar so category tabs never overlap with the `v1.4.x` update pill at the bottom.
 
-### 🇹🇷 Türkçe — Düzeltilenler
+### TR — Düzeltilenler
 - **Kaydırılabilir Ayarlar Sol Menüsü:** Ayarlar sol kenar çubuğuna kırpılmış kaydırılabilir alan, ince 3px kaydırma çubuğu, fare tekerleği desteği ve tıklanabilir `▼ / ▲` kaydırma şeridi eklendi; böylece kategori sekmeleri (`Sekmeler`) alttaki sürüm/güncelleme hapıyla artık asla üst üste binmez.
 
 ---
 
 ## [v1.4.0] - 2026-12-13
 
-### 🇬🇧 English — Added
+### ENG — Added
 - **1-Click SHA-256 Verified Self-Updater (`src/updater.rs`):** AirNotch can now download the latest `airnotch-windows-x64.exe` and `SHA256SUMS.txt` directly from GitHub Releases over native `WinHttp`, verify the binary with a built-in pure-Rust FIPS 180-4 SHA-256 check, safely swap the running executable (`.old` cleanup on next boot), and automatically restart into the new version without opening a browser.
 - **Visible Update Notifications & Manual Check:** Added a glowing emerald notification dot (`●`) on the Settings gear icon, an automatic startup HUD toast when a newer version is detected, and a permanent **Version / 1-Click Update (`↑ Update`)** pill in the Settings sidebar (with manual refresh).
 
-### 🇹🇷 Türkçe — Eklenenler
+### TR — Eklenenler
 - **Tek Tıkla SHA-256 Doğrulamalı Otomatik Güncelleyici (`src/updater.rs`):** AirNotch artık tarayıcı açmadan yerel `WinHttp` üzerinden en son `airnotch-windows-x64.exe` ve `SHA256SUMS.txt` dosyalarını indirir, yerleşik saf Rust FIPS 180-4 SHA-256 doğrulamasından geçirir, çalışan `.exe`'yi güvenle değiştirip (`.old` temizliğiyle) yeni sürüme otomatik yeniden başlar.
 - **Görünür Güncelleme Bildirimleri ve Manuel Kontrol:** Ayarlar dişli ikonuna parlayan zümrüt bildirim noktası (`●`), açılışta yeni sürüm algılandığında HUD bildirimi ve Ayarlar kenar çubuğuna kalıcı **Sürüm / Tek Tıkla Güncelle (`↑ Güncelle`)** hapı eklendi.
 
@@ -239,12 +239,12 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ## [v1.3.1] - 2026-12-13
 
-### 🇬🇧 English — Improved
+### ENG — Improved
 - **Native Direct2D In-Notch Vault Right-Click Menus:** Replaced the classic white Win32 popup menu with two theme-matched, zero-focus-loss Direct2D in-notch menu styles selectable in **Settings → General (`Vault Right-Click Menu`)**:
   - **Action Bar:** Highlights the selected icon and transforms the Vault footer into frosted glass action pills (`Admin / Folder / Remove / ×`).
   - **Glass Card:** Renders a dark frosted floating popover card clamped neatly inside the notch bounds with hover highlights and coral-red remove action.
 
-### 🇹🇷 Türkçe — İyileştirilenler
+### TR — İyileştirilenler
 - **Yerel Direct2D Çentik İçi Kasa Sağ Tık Menüleri:** Klasik beyaz Win32 sağ tık menüsü kaldırılarak **Ayarlar → Genel (`Kasa Sağ Tık Menüsü`)** üzerinden seçilebilen, temaya uyumlu ve odak çalmayan iki yeni Direct2D çentik içi menü stili eklendi:
   - **Aksiyon Şeridi:** Seçili ikonu vurgular ve Kasa alt çubuğunu buzlu cam aksiyon haplarına (`Yönetici / Konum / Kaldır / ×`) dönüştürür.
   - **Koyu Cam Kart:** Çentik sınırlarına tam oturan koyu buzlu cam açılır kart içinde üzerine gelme vurguları ve kırmızı kaldırma eylemi sunar.
@@ -253,12 +253,12 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ## [v1.3.0] - 2026-12-13
 
-### 🇬🇧 English — Added
+### ENG — Added
 - **App Vault Right-Click Menu, Folders & Web Links:** Right-click any App Vault item for context actions (*Run as Administrator*, *Open File Location*, *Copy URL*, *Remove*); drop folders directly onto the Vault, or click **`+ URL`** to pin any website (auto-detects URLs in clipboard or opens an inline input bar with vector globe badge).
 - **Clipboard Instant Search & Auto-Paste:** Added a live search bar inside the Clipboard tab to filter copied text & `#HEX` entries in real time; clicking any entry copies it and automatically restores focus & pastes (`Ctrl+V`) into your previous active window.
 - **Native Region Screenshot (`Snip`) & Quick Color Picker (`Pick`):** Added 1-click **Capture Region Snip** (`src/snip.rs` — fullscreen dimmed Win32 overlay with live `W × H` pixel badge, `Esc` cancel, automatic `CF_DIB` clipboard copy + lossless PNG staged straight into File Shelf) and 1-click **Color Picker (`#HEX`)** shortcuts in both the Clipboard and File Shelf tabs.
 
-### 🇹🇷 Türkçe — Eklenenler
+### TR — Eklenenler
 - **Uygulama Kasası Sağ Tık Menüsü, Klasörler ve Web Linkleri:** Kasadaki herhangi bir öğeye sağ tıklayarak *Yönetici olarak çalıştır*, *Dosya konumunu aç*, *URL kopyala* veya *Kaldır* işlemlerini yapın; klasörleri doğrudan sürükleyip bırakın ya da **`+ URL`** ile web sitelerini sabitleyin.
 - **Pano Anında Arama ve Otomatik Yapıştırma:** Pano sekmesine kopyalanan metin ve `#HEX` renkleri gerçek zamanlı filtreleyen arama kutusu eklendi; herhangi bir kayda tıkladığınızda önceki aktif pencereye odağı geri döndürüp otomatik `Ctrl+V` ile yapıştırır.
 - **Yerel Bölgesel Ekran Görüntüsü (`Ekran Al`) ve Hızlı Renk Seçici (`Renk Seç`):** Pano ve Dosya Rafı sekmelerine tek tıkla bölgesel ekran görüntüsü alma (`src/snip.rs` — canlı `G × Y` piksel rozeti, otomatik panoya kopyalama + Dosya Rafı'na kayıpsız PNG ekleme) ve `#HEX` renk seçici kısayolları eklendi.
@@ -267,14 +267,14 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ## [v1.2.1] - 2026-12-13
 
-### 🇬🇧 English
+### ENG
 #### Added
 - **App Vault Drag-and-Drop Reordering:** Drag and drop any pinned app icon inside the App Vault to reorder your shortcuts freely across rows, with live visual feedback and automatic persistence.
 
 #### Fixed
 - **Clean UWP / Microsoft Store Shortcut Icons:** Resolved `.lnk` target `ITEMIDLIST` (PIDL) via `IShellItemImageFactory` (64×64, `SIIGBF_ICONONLY`) with `SHGFI_PIDL` fallback so Microsoft Store / UWP shortcuts (e.g. WhatsApp) render crisp native app logos without the Windows shortcut arrow overlay.
 
-### 🇹🇷 Türkçe
+### TR
 #### Eklenenler
 - **Uygulama Kasası Sürükle-Bırak Sıralama:** Uygulama Kasası içindeki sabitlenmiş uygulama ikonlarını satırlar arasında özgürce sürükleyip bırakarak sıralayın; değişiklikler anında kaydedilir.
 
@@ -285,13 +285,13 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ## [v1.2.0] - 2026-12-12
 
-### 🇬🇧 English — Added
+### ENG — Added
 - **Silent GitHub Releases Update Checker (`src/updater.rs`):** Zero-dependency native `WinHttp` background check (8s after startup, every 12h) with non-intrusive feedback and 1-click Releases link in the system tray menu.
 - **Additional Global Hotkey Preset:** Added `Alt + Shift + N` alongside `Alt + Space` and `Ctrl + Shift + D` for conflict-free toggling.
 - **Scoop & WinGet Packaging:** Added self-hosted Scoop bucket (`bucket/airnotch.json` with `autoupdate`) and WinGet portable manifests (`packaging/winget/Airbench.AirNotch/`).
 - **CI & Open-Source Polish:** Added GitHub Actions CI workflow (`ci.yml`), Community Standards (`CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, PR/Issue templates), Mermaid architecture diagram, and 1280×640 Social Preview card (`docs/social_preview.png`).
 
-### 🇹🇷 Türkçe — Eklenenler
+### TR — Eklenenler
 - **Sessiz GitHub Releases Güncelleme Denetleyici (`src/updater.rs`):** Sıfır bağımlılıklı yerel `WinHttp` arka plan kontrolü (açılıştan 8 sn sonra, 12 saatte bir) ve sistem tepsisi menüsünde tek tıkla Releases bağlantısı eklendi.
 - **Ek Global Kısayol Seçeneği:** Çakışmasız kullanım için `Alt + Space` ve `Ctrl + Shift + D` yanına `Alt + Shift + N` eklendi.
 - **Scoop ve WinGet Paketleme:** Kendi kendini güncelleyen Scoop deposu (`bucket/airnotch.json`) ve WinGet taşınabilir paket manifestoları (`packaging/winget/Airbench.AirNotch/`) eklendi.
@@ -301,11 +301,11 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ## [v1.1.1] - 2026-12-12
 
-### 🇬🇧 English — Added
+### ENG — Added
 - Completed English & Turkish (`EN / TR`) localization across all 10 tabs, 6 Settings pages, 5-band Equalizer, Clock/Weather, Clipboard, App Vault, File Shelf Drop Actions (`Make ZIP`, `Copy Path`), and HUD notifications.
 - Added dedicated **File Shelf & 1-Click Drop Actions** and **App Vault** documentation sections plus bilingual inline EN/TR feature tour GIFs in `README.md`.
 
-### 🇹🇷 Türkçe — Eklenenler
+### TR — Eklenenler
 - 10 sekme, 6 Ayar sayfası, 5-bant Ekolayzer, Saat/Hava Durumu, Pano, Uygulama Kasası, Dosya Rafı Eylemleri (`ZIP Yap`, `Yolu Kopyala`) ve HUD bildirimlerinin tamamında İngilizce ve Türkçe (`EN / TR`) yerelleştirme tamamlandı.
 - `README.md` içerisine özel **Dosya Rafı & Tek Tıkla Eylemler** ve **Uygulama Kasası** bölümleri ile çift dilli EN/TR tanıtım GIF'leri eklendi.
 
@@ -313,14 +313,14 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ## [v1.1.0] - 2026-12-12
 
-### 🇬🇧 English
+### ENG
 #### Added
 - Zero-dependency bilingual `EN / TR` localization (`src/i18n.rs`) with automatic Windows UI locale detection (`GetUserDefaultUILanguage`) and instant zero-restart switching (`Auto / EN / TR`) in Settings.
 
 #### Fixed
 - Fixed text wrapping overflow on the Settings `"Üzerine Gelince"` open-trigger pill and the Console `"+ Sabitle"` pin button.
 
-### 🇹🇷 Türkçe
+### TR
 #### Eklenenler
 - Otomatik Windows arayüz dili algılama (`GetUserDefaultUILanguage`) ve Ayarlar içinden yeniden başlatmasız anında geçiş (`Oto / TR / EN`) sunan sıfır bağımlılıklı çift dilli yerelleştirme (`src/i18n.rs`) eklendi.
 
@@ -331,13 +331,13 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ## [v1.0.0] - 2026-12-12
 
-### 🇬🇧 English — Added
+### ENG — Added
 - Initial public release of **AirNotch** — ~1.3 MB zero-dependency native Windows 10/11 notch & floating island utility written in Rust + Win32 + Direct2D.
 - 10 reorderable modular tabs: Media (SMTC), Clock & Weather, Audio & 5-Band EQ, Clipboard History, OLE File Shelf & Drop Actions, System Monitor (CPU/NVML GPU/RAM/Disk/Battery), App Vault, Power & Sleep Timer, Notifications, and Multi-Engine Console (`= / PS / PY / JS`).
 - 2-Column In-Notch Settings with 6 themes, 2-color custom gradient studio, screen eyedropper, clickable multi-monitor map, hardware camera/mic privacy dots, Streamer Mode (`WDA_EXCLUDEFROMCAPTURE`), and Gaming Mode (`HTTRANSPARENT`).
 - Automated GitHub Actions Windows release workflow with `SHA256SUMS.txt`.
 
-### 🇹🇷 Türkçe — Eklenenler
+### TR — Eklenenler
 - **AirNotch** ilk genel sürümü — Rust + Win32 + Direct2D ile yazılmış ~1.3 MB sıfır bağımlılıklı yerel Windows 10/11 çentik ve yüzen ada uygulaması.
 - Sıralanabilir 10 modüler sekme: Medya (SMTC), Saat & Hava Durumu, Ses & 5-Bant EQ, Pano Geçmişi, OLE Dosya Rafı, Sistem İzleyici (CPU/NVML GPU/RAM/Disk/Pil), Uygulama Kasası, Güç & Zamanlı Kapatma, Bildirimler ve Çoklu Motorlu Konsol (`= / PS / PY / JS`).
 - 6 tema, 2 renkli özel gradyan stüdyosu, ekran renk seçici, tıklanabilir çoklu monitör haritası, donanım kamera/mikrofon gizlilik noktaları, Yayıncı Modu (`WDA_EXCLUDEFROMCAPTURE`) ve Oyun Modu (`HTTRANSPARENT`) içeren 2 sütunlu çentik içi Ayarlar.
