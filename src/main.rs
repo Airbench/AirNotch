@@ -201,7 +201,7 @@ fn main() -> windows::core::Result<()> {
         let (init_hmon, mon_rect, dpi_scale, mon_hz) = target_monitor_info(config.monitor_index);
         let win_w = (CANVAS_LOGICAL_W * dpi_scale).round() as i32;
         let win_h = (CANVAS_LOGICAL_H * dpi_scale).round() as i32;
-        let win_x = mon_rect.left + ((mon_rect.right - mon_rect.left) - win_w) / 2;
+        let win_x = compute_window_x(mon_rect, dpi_scale, config.x_offset);
         let win_y = mon_rect.top;
 
         let hwnd = CreateWindowExW(
@@ -1181,6 +1181,15 @@ unsafe extern "system" fn wnd_proc(
                             let pct = s.renderer.visual_slider_pct_for_x(idx, x);
                             apply_visual_slider(&mut s.config, &mut s.renderer, idx, pct);
                             s.config.save();
+                            if idx == 5 {
+                                let nx = compute_window_x(
+                                    s.mon_rect,
+                                    s.renderer.dpi_scale(),
+                                    s.config.x_offset,
+                                );
+                                s.win_origin = (nx, s.mon_rect.top);
+                                move_window_to = Some((nx, s.mon_rect.top));
+                            }
                         } else if s.dragging_hud_vol {
                             s.dragging_hud_vol = false;
                             was_dragging = true;
@@ -1362,8 +1371,7 @@ unsafe extern "system" fn wnd_proc(
                                         s.config.monitor_index = mi;
                                         s.config.save();
                                         let (hmon, mr, dpi, hz) = target_monitor_info(mi);
-                                        let win_w = (CANVAS_LOGICAL_W * dpi).round() as i32;
-                                        let win_x = mr.left + ((mr.right - mr.left) - win_w) / 2;
+                                        let win_x = compute_window_x(mr, dpi, s.config.x_offset);
                                         s.mon_rect = mr;
                                         s.win_origin = (win_x, mr.top);
                                         s.vsync.set_monitor(hmon, hz);
@@ -1388,6 +1396,13 @@ unsafe extern "system" fn wnd_proc(
                                         s.config.x_offset = 0;
                                         s.config.save();
                                         s.renderer.sync_geometry_config(&s.config);
+                                        let nx = compute_window_x(
+                                            s.mon_rect,
+                                            s.renderer.dpi_scale(),
+                                            0,
+                                        );
+                                        s.win_origin = (nx, s.mon_rect.top);
+                                        move_window_to = Some((nx, s.mon_rect.top));
                                     }
                                     SettingsClick::SetFrameRateMode(m) => {
                                         s.config.frame_rate_mode = m.min(2);
@@ -2208,8 +2223,7 @@ unsafe extern "system" fn wnd_proc(
                                     if mi != s.config.monitor_index {
                                         s.config.monitor_index = mi;
                                         let (hmon, mr, dpi, hz) = target_monitor_info(mi);
-                                        let win_w = (CANVAS_LOGICAL_W * dpi).round() as i32;
-                                        let win_x = mr.left + ((mr.right - mr.left) - win_w) / 2;
+                                        let win_x = compute_window_x(mr, dpi, s.config.x_offset);
                                         s.mon_rect = mr;
                                         s.win_origin = (win_x, mr.top);
                                         s.vsync.set_monitor(hmon, hz);
@@ -3059,12 +3073,22 @@ fn apply_visual_slider(cfg: &mut AppConfig, renderer: &mut IslandRenderer, idx: 
             renderer.apply_builder_hsl();
         }
         5 => {
-            let off = ((pct as f32 / 100.0) * 240.0 - 120.0).round() as i16;
-            cfg.x_offset = off.clamp(-120, 120);
+            let off = ((pct as f32 / 100.0) * 200.0 - 100.0).round() as i16;
+            cfg.x_offset = off.clamp(-100, 100);
             renderer.sync_geometry_config(cfg);
         }
         _ => {}
     }
+}
+
+fn compute_window_x(mon_rect: RECT, dpi: f32, x_offset_pct: i16) -> i32 {
+    let mon_w = mon_rect.right - mon_rect.left;
+    let win_w = (CANVAS_LOGICAL_W * dpi).round() as i32;
+    let center_x = mon_rect.left + (mon_w - win_w) / 2;
+    // Allow sliding all the way from the monitor's left edge to right edge without clipping the expanded panel
+    let max_shift = ((mon_w as f32 - 580.0 * dpi) * 0.5).max(0.0);
+    let clamped = x_offset_pct.clamp(-100, 100) as f32 / 100.0;
+    center_x + (clamped * max_shift).round() as i32
 }
 
 fn apply_streamer_mode(hwnd: HWND, enabled: bool) {

@@ -1012,7 +1012,7 @@ impl IslandRenderer {
     }
 
     fn notch_left_for_w(&self, w: f32) -> f32 {
-        ((CANVAS_LOGICAL_W - w) * 0.5 + self.last_x_offset as f32)
+        ((CANVAS_LOGICAL_W - w) * 0.5)
             .clamp(16.0, (CANVAS_LOGICAL_W - w - 16.0).max(16.0))
     }
 

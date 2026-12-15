@@ -5,6 +5,18 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ---
 
+## [v1.11.1] - 2026-12-15
+
+### 🇬🇧 English — Fixed
+- **90% Scale Display Settings Overlap (`src/renderer_pages.rs`):** Made the **Settings → Display** monitor map, row heights, gaps, and scale pill labels dynamically responsive to `rh` / `rw` so `Small 90%`, `Normal 100%`, and `Large 110%` never wrap text onto two lines or overlap the Refresh Rate and Horizontal Offset rows.
+- **Full-Screen Horizontal Positioning (`src/main.rs`, `src/renderer.rs`, `src/config.rs`):** Horizontal Offset (`-100%` to `+100%`) now moves the actual Win32 window across the entire monitor width (all the way to the left and right edges without clipping) instead of being trapped inside the central `±120 px` canvas window.
+
+### 🇹🇷 Türkçe — Düzeltilenler
+- **Küçük %90 Ölçekte Yazı ve Satır Çakışması Düzeltildi (`src/renderer_pages.rs`):** **Ayarlar → Ekran** sayfasındaki harita yüksekliği, satır aralıkları ve ölçek buton etiketleri pencere boyutuna dinamik uyarlandı; artık `%90`, `%100` ve `%110` ölçeklerinin hiçbirinde yazılar iki satıra kırılmaz ve *Kare Hızı / Yatay Konum* satırları üst üste binmez.
+- **Tam Ekran Genişliğinde Yatay Hizalama (`src/main.rs`, `src/renderer.rs`, `src/config.rs`):** *Yatay Konum* sürgüsü artık çentiği sadece ortadaki `±120 px` alanla sınırlamak yerine gerçek Win32 penceresini monitörün **en solundan en sağına kadar (`-100%..+100%`)** sorunsuz taşır.
+
+---
+
 ## [v1.11.0] - 2026-12-15
 
 ### 🇬🇧 English — Fixed & Added

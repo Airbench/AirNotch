@@ -1240,8 +1240,13 @@ impl IslandRenderer {
         rw: f32,
         rh: f32,
     ) {
+        // Dynamic vertical layout that cleanly fits 90%, 100%, and 110% notch scales without overlap
+        let row_h = (rh * 0.114).clamp(18.5, 22.0);
+        let gap = (rh * 0.017).clamp(2.5, 3.5);
+        let map_h = (rh - 5.0 * row_h - 5.0 * gap - 2.0).clamp(36.0, 62.0);
+        let compact_w = rw < 345.0;
+
         // Top Card: Live Clickable Multi-Monitor Map (with per-monitor live Hz)
-        let map_h = 62.0;
         let map_r = D2D_RECT_F {
             left: rx,
             top: ry_top,
@@ -1370,9 +1375,7 @@ impl IslandRenderer {
         }
 
         // Row 1: Fareyi Takip Et (Follow Mouse Monitor)
-        let y1 = ry_top + map_h + 4.5;
-        let row_h = 22.0;
-        let gap = 3.5;
+        let y1 = ry_top + map_h + gap + 1.0;
         self.draw_settings_toggle_row(
             rx,
             y1,
@@ -1421,26 +1424,30 @@ impl IslandRenderer {
 
         // Row 3: Boyut Ölçeği (%90 | %100 | %110)
         let y3 = y2 + row_h + gap;
+        let lbl_w3 = if compact_w { 86.0 } else { 110.0 };
+        let x3_start = rx + lbl_w3 + 4.0;
         self.draw_left_text(
             crate::i18n::t("Boyut Ölçeği", "Scale"),
             D2D_RECT_F {
                 left: rx + 2.0,
                 top: y3,
-                right: rx + 110.0,
+                right: rx + lbl_w3,
                 bottom: y3 + row_h,
             },
             &self.text_brush,
         );
-        let sw3 = (rw - 116.0 - 10.0) / 3.0;
-        for (si, &(lbl, pct)) in [
-            (crate::i18n::t("Küçük %90", "Small 90%"), 90u8),
-            (crate::i18n::t("Normal %100", "Normal 100%"), 100u8),
-            (crate::i18n::t("Büyük %110", "Large 110%"), 110u8),
-        ]
-            .iter()
-            .enumerate()
-        {
-            let sx = rx + 116.0 + si as f32 * (sw3 + 5.0);
+        let sw3 = (rw - (lbl_w3 + 4.0) - 10.0) / 3.0;
+        let scale_labels: [(&str, u8); 3] = if compact_w {
+            [("%90", 90u8), ("%100", 100u8), ("%110", 110u8)]
+        } else {
+            [
+                (crate::i18n::t("Küçük %90", "Small 90%"), 90u8),
+                (crate::i18n::t("Normal %100", "Normal 100%"), 100u8),
+                (crate::i18n::t("Büyük %110", "Large 110%"), 110u8),
+            ]
+        };
+        for (si, &(lbl, pct)) in scale_labels.iter().enumerate() {
+            let sx = x3_start + si as f32 * (sw3 + 5.0);
             self.draw_settings_pill(
                 D2D_RECT_F {
                     left: sx,
@@ -1456,12 +1463,13 @@ impl IslandRenderer {
 
         // Row 4: Kare Hızı / VSync (Oto · XXXHz | 60 | 120 | Pilde 60)
         let y_fps = y3 + row_h + gap;
+        let fps_lbl_w = if compact_w { 68.0 } else { 88.0 };
         self.draw_left_text(
             crate::i18n::t("Kare Hızı", "Refresh Rate"),
             D2D_RECT_F {
                 left: rx + 2.0,
                 top: y_fps,
-                right: rx + 92.0,
+                right: rx + fps_lbl_w,
                 bottom: y_fps + row_h,
             },
             &self.text_brush,
@@ -1471,13 +1479,13 @@ impl IslandRenderer {
             crate::i18n::t("Oto", "Auto"),
             self.active_refresh_hz.max(24)
         );
-        let fps_x0 = rx + 94.0;
-        let fps_avail = rw - 94.0;
-        let fgap = 4.0;
-        let w_auto = (fps_avail * 0.34).max(74.0);
-        let w_60 = (fps_avail * 0.17).max(40.0);
-        let w_120 = (fps_avail * 0.19).max(44.0);
-        let w_bat = (fps_avail - w_auto - w_60 - w_120 - fgap * 3.0).max(58.0);
+        let fps_x0 = rx + fps_lbl_w + 4.0;
+        let fps_avail = (rw - (fps_lbl_w + 4.0)).max(160.0);
+        let fgap = 3.5;
+        let w_auto = (fps_avail * 0.35).max(68.0);
+        let w_60 = (fps_avail * 0.16).max(32.0);
+        let w_120 = (fps_avail * 0.19).max(38.0);
+        let w_bat = (fps_avail - w_auto - w_60 - w_120 - fgap * 3.0).max(52.0);
         let mut fx = fps_x0;
         self.draw_settings_pill(
             D2D_RECT_F {
@@ -1527,24 +1535,35 @@ impl IslandRenderer {
             SettingsClick::ToggleBatterySaver60Hz,
         );
 
-        // Row 5: Yatay Konum (X-Offset slider index 5 + Ortala button)
-        let y4 = ry_top + rh - 22.0;
-        let cy4 = y4 + 11.0;
+        // Row 5: Yatay Konum (Full-screen X-Offset -100%..+100% slider index 5 + Ortala button)
+        let y4 = y_fps + row_h + gap;
+        let cy4 = y4 + row_h * 0.5;
+        let pos_lbl = if config.x_offset == 0 {
+            String::from(crate::i18n::t("Yatay Konum", "Position"))
+        } else {
+            format!(
+                "{} {:+}%",
+                crate::i18n::t("Konum", "Pos"),
+                config.x_offset
+            )
+        };
+        let pos_lbl_w = if compact_w { 76.0 } else { 88.0 };
         self.draw_left_text(
-            crate::i18n::t("Yatay Konum", "Horizontal Offset"),
+            &pos_lbl,
             D2D_RECT_F {
                 left: rx + 2.0,
                 top: y4,
-                right: rx + 84.0,
-                bottom: y4 + 22.0,
+                right: rx + pos_lbl_w,
+                bottom: y4 + row_h,
             },
             &self.text_brush,
         );
+        let center_w = if compact_w { 48.0 } else { 54.0 };
         let center_btn = D2D_RECT_F {
-            left: rx + rw - 54.0,
+            left: rx + rw - center_w,
             top: y4 + 1.0,
             right: rx + rw,
-            bottom: y4 + 21.0,
+            bottom: y4 + row_h - 1.0,
         };
         self.draw_settings_pill(
             center_btn,
@@ -1552,7 +1571,7 @@ impl IslandRenderer {
             config.x_offset == 0,
             SettingsClick::ResetXOffset,
         );
-        let bl = rx + 90.0;
+        let bl = rx + pos_lbl_w + 4.0;
         let br = center_btn.left - 8.0;
         let bar_r = D2D_RECT_F {
             left: bl,
@@ -1568,7 +1587,7 @@ impl IslandRenderer {
         };
         self.d2d_ctx
             .FillRoundedRectangle(&track, &self.btn_bg_brush);
-        let ratio = ((config.x_offset as f32 + 120.0) / 240.0).clamp(0.0, 1.0);
+        let ratio = ((config.x_offset as f32 + 100.0) / 200.0).clamp(0.0, 1.0);
         let kx = bl + (br - bl) * ratio;
         self.d2d_ctx.FillEllipse(
             &D2D1_ELLIPSE {

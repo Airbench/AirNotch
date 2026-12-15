@@ -1085,7 +1085,7 @@ fn parse_json_config(content: &str, cfg: &mut AppConfig) {
         }
     }
     if let Some(v) = json_find_raw(content, "x_offset").and_then(|s| s.parse::<i16>().ok()) {
-        cfg.x_offset = v.clamp(-120, 120);
+        cfg.x_offset = v.clamp(-100, 100);
     }
     if let Some(v) = json_find_raw(content, "frame_rate_mode").and_then(|s| s.parse::<u8>().ok()) {
         cfg.frame_rate_mode = v.min(2);
