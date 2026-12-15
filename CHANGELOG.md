@@ -5,6 +5,16 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ---
 
+## [v1.11.3] - 2026-12-15
+
+### 🇬🇧 English — Fixed
+- **Debug HUD Pill Width (`src/renderer.rs`):** Widened the floating Debug HUD pill to `342 × 20` so `DEV · Hz · FPS · ERR · WRN · vX.Y.Z` fits comfortably on a single crisp line with generous horizontal padding.
+
+### 🇹🇷 Türkçe — Düzeltilenler
+- **Debug HUD Şerit Genişliği (`src/renderer.rs`):** Yüzen Debug HUD hapı `342 × 20` boyutuna genişletilerek `DEV · Hz · FPS · ERR · WRN · vX.Y.Z` metninin kenarlardan taşmadan tek satırda net görünmesi sağlandı.
+
+---
+
 ## [v1.11.2] - 2026-12-15
 
 ### 🇬🇧 English — Fixed

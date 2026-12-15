@@ -1029,10 +1029,10 @@ impl IslandRenderer {
         let mut bottom = top_y + h;
         if self.debug_hud_active {
             let cx = self.notch_left_for_w(w) + w * 0.5;
-            let dw = 276.0_f32;
+            let dw = 346.0_f32;
             left = left.min((cx - dw * 0.5 - 2.0).max(0.0));
             right = right.max((cx + dw * 0.5 + 2.0).min(CANVAS_LOGICAL_W));
-            bottom = (top_y + h + 24.0).min(CANVAS_LOGICAL_H);
+            bottom = (top_y + h + 26.0).min(CANVAS_LOGICAL_H);
         }
         RECT {
             left: (left * self.dpi_scale).floor() as i32,
@@ -2435,8 +2435,8 @@ impl IslandRenderer {
                         warns,
                         env!("CARGO_PKG_VERSION")
                     );
-                    let dw = 272.0_f32;
-                    let dh = 18.0_f32;
+                    let dw = 342.0_f32;
+                    let dh = 20.0_f32;
                     let cx = left + w * 0.5;
                     let dtop = (top + h + 4.0).min(CANVAS_LOGICAL_H - dh - 2.0);
                     let dr = D2D_RECT_F {
@@ -2447,8 +2447,8 @@ impl IslandRenderer {
                     };
                     let drr = D2D1_ROUNDED_RECT {
                         rect: dr,
-                        radiusX: 9.0,
-                        radiusY: 9.0,
+                        radiusX: 10.0,
+                        radiusY: 10.0,
                     };
                     self.eq_bar_brush.SetColor(&D2D1_COLOR_F {
                         r: 0.05,
