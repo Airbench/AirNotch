@@ -91,6 +91,10 @@ pub struct AppConfig {
     pub scale_pct: u8,
     /// Horizontal offset from monitor center in logical pixels (-120..=120)
     pub x_offset: i16,
+    /// 0 = Auto Hardware VSync (native monitor Hz), 1 = 60 FPS cap, 2 = 120 FPS cap
+    pub frame_rate_mode: u8,
+    /// Automatically cap animations to 60 FPS while running on laptop battery
+    pub battery_saver_60hz: bool,
 
     // --- Interaction & Gestures ---
     /// 0 = Hover, 1 = Click to Open
@@ -159,6 +163,8 @@ impl Default for AppConfig {
             follow_mouse_monitor: false,
             scale_pct: 100,
             x_offset: 0,
+            frame_rate_mode: 0,
+            battery_saver_60hz: true,
 
             vault_menu_style: 0,
             open_trigger: 0,
@@ -709,7 +715,7 @@ impl AppConfig {
         let custom_hex = format_hex_rgb(self.custom_accent);
 
         let body = format!(
-            "{{\n  \"version\": 3,\n  \"appearance\": {{\n    \"frost_level\": {},\n    \"border_glow\": {},\n    \"ambient_glow\": {},\n    \"pastel_border\": {},\n    \"fast_animation\": {},\n    \"eye_style\": \"{}\",\n    \"eye_follow_mouse\": {},\n    \"eye_notif_react\": {},\n    \"accent_mode\": \"{}\",\n    \"custom_accent\": \"{}\",\n    \"saved_colors\": {},\n    \"gradient_mode\": \"{}\",\n    \"saved_gradients\": {},\n    \"gradient_target\": {},\n    \"gradient_animated\": {},\n    \"audio_reactive_border\": {}\n  }},\n  \"display\": {{\n    \"monitor_index\": {},\n    \"notch_style\": {},\n    \"follow_mouse_monitor\": {},\n    \"scale_pct\": {},\n    \"x_offset\": {}\n  }},\n  \"tabs\": {{\n    \"order\": {},\n    \"enabled\": {},\n    \"last_tab\": {}\n  }},\n  \"behavior\": {{\n    \"auto_hide_fullscreen\": {},\n    \"hud_enabled\": {},\n    \"open_trigger\": {},\n    \"vault_menu_style\": {},\n    \"hover_delay_ms\": {},\n    \"compact_scroll_action\": {},\n    \"music_player\": \"{}\",\n    \"idle_eyes_secs\": {},\n    \"sneak_peek\": {},\n    \"vinyl_art\": {}\n  }},\n  \"privacy\": {{\n    \"streamer_mode\": {},\n    \"gaming_mode\": {},\n    \"dnd_mode\": {},\n    \"privacy_dots\": {},\n    \"hud_glow\": {},\n    \"hud_lock_keys\": {}\n  }},\n  \"system\": {{\n    \"hotkey_mode\": \"{}\",\n    \"language\": \"{}\",\n    \"console_snippets\": {}\n  }}\n}}\n",
+            "{{\n  \"version\": 3,\n  \"appearance\": {{\n    \"frost_level\": {},\n    \"border_glow\": {},\n    \"ambient_glow\": {},\n    \"pastel_border\": {},\n    \"fast_animation\": {},\n    \"eye_style\": \"{}\",\n    \"eye_follow_mouse\": {},\n    \"eye_notif_react\": {},\n    \"accent_mode\": \"{}\",\n    \"custom_accent\": \"{}\",\n    \"saved_colors\": {},\n    \"gradient_mode\": \"{}\",\n    \"saved_gradients\": {},\n    \"gradient_target\": {},\n    \"gradient_animated\": {},\n    \"audio_reactive_border\": {}\n  }},\n  \"display\": {{\n    \"monitor_index\": {},\n    \"notch_style\": {},\n    \"follow_mouse_monitor\": {},\n    \"scale_pct\": {},\n    \"x_offset\": {},\n    \"frame_rate_mode\": {},\n    \"battery_saver_60hz\": {}\n  }},\n  \"tabs\": {{\n    \"order\": {},\n    \"enabled\": {},\n    \"last_tab\": {}\n  }},\n  \"behavior\": {{\n    \"auto_hide_fullscreen\": {},\n    \"hud_enabled\": {},\n    \"open_trigger\": {},\n    \"vault_menu_style\": {},\n    \"hover_delay_ms\": {},\n    \"compact_scroll_action\": {},\n    \"music_player\": \"{}\",\n    \"idle_eyes_secs\": {},\n    \"sneak_peek\": {},\n    \"vinyl_art\": {}\n  }},\n  \"privacy\": {{\n    \"streamer_mode\": {},\n    \"gaming_mode\": {},\n    \"dnd_mode\": {},\n    \"privacy_dots\": {},\n    \"hud_glow\": {},\n    \"hud_lock_keys\": {}\n  }},\n  \"system\": {{\n    \"hotkey_mode\": \"{}\",\n    \"language\": \"{}\",\n    \"console_snippets\": {}\n  }}\n}}\n",
             self.frost_level,
             self.border_glow,
             self.ambient_glow,
@@ -731,6 +737,8 @@ impl AppConfig {
             self.follow_mouse_monitor,
             self.scale_pct,
             self.x_offset,
+            self.frame_rate_mode,
+            self.battery_saver_60hz,
             order_json,
             enabled_json,
             self.last_tab,
@@ -1072,6 +1080,12 @@ fn parse_json_config(content: &str, cfg: &mut AppConfig) {
     }
     if let Some(v) = json_find_raw(content, "x_offset").and_then(|s| s.parse::<i16>().ok()) {
         cfg.x_offset = v.clamp(-120, 120);
+    }
+    if let Some(v) = json_find_raw(content, "frame_rate_mode").and_then(|s| s.parse::<u8>().ok()) {
+        cfg.frame_rate_mode = v.min(2);
+    }
+    if let Some(v) = json_find_raw(content, "battery_saver_60hz").and_then(|s| s.parse().ok()) {
+        cfg.battery_saver_60hz = v;
     }
     if let Some(v) = json_find_raw(content, "open_trigger").and_then(|s| s.parse::<u8>().ok()) {
         cfg.open_trigger = v.min(1);

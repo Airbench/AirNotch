@@ -5,6 +5,22 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ---
 
+## [v1.9.0] - 2026-12-15
+
+### 🇬🇧 English — Added & Fixed
+- **Per-Monitor Hardware VSync & Zero-Judder High-Refresh Engine (`src/vsync.rs`):** Replaced the fixed `SetTimer` loop (which caused 2–3 frame VBlank judder on **165 Hz** monitors) with a dedicated per-monitor `IDXGIOutput::WaitForVBlank()` pacer + `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION` fallback. Animations now lock cleanly to **60 / 75 / 120 / 144 / 165 / 240 / 360 Hz** on whichever monitor AirNotch occupies (including mixed-refresh multi-monitor setups like **60 Hz + 144/165 Hz**), while sleeping at **0% CPU** when idle.
+- **Display Settings — Refresh Rate & Battery Saver 60 FPS (`Settings → Display`):** Added live per-monitor Hz labels on the interactive monitor map (`1 · 1920×1080 · 165Hz`), a **Refresh Rate** selector (**Auto · Hz** / **60** / **120**), and a **Battery 60 FPS (`Bat 60`)** toggle that automatically caps laptop animations to 60 FPS on battery and restores full native Hz when plugged in.
+- **One-Click RAM Trim (`src/sysmon.rs`, `src/icons.rs`):** Added a dedicated RAM stick icon next to the Trash button in the **System** tab footer that safely trims background process working sets (`EmptyWorkingSet` / `SetProcessWorkingSetSize`) and reports freed MB live.
+- **Right-Click Empty Recycle Bin (`src/sysmon.rs`):** Right-clicking the **Trash** button in the **System** tab now silently empties the Windows Recycle Bin (`SHEmptyRecycleBinW`) and reports freed space, while left-clicking continues to clean `%TEMP%` (with a live hover hint).
+
+### 🇹🇷 Türkçe — Eklenenler & Düzeltmeler
+- **Monitöre Özel Donanımsal VSync & Sıfır Kasma Motoru (`src/vsync.rs`):** **165 Hz** ekranlarda 2–3 kare VBlank zıplaması (judder) yaratan sabit `SetTimer` döngüsü kaldırılıp, AirNotch'un bulunduğu monitöre özel `IDXGIOutput::WaitForVBlank()` + `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION` yedekli zamanlayıcıya geçildi. Animasyonlar artık **60 / 75 / 120 / 144 / 165 / 240 / 360 Hz** tüm ekranlarda ve karma çift monitörlerde (**60 Hz + 144/165 Hz**) monitör değiştikçe anında o ekranın gerçek hızına kilitlenip yağ gibi akar; boşta yine **%0 CPU** ile uyur.
+- **Ekran Ayarları — Kare Hızı & Pilde 60 FPS (`Ayarlar → Ekran`):** Etkileşimli monitör haritasına canlı Hz etiketleri (`1 · 1920×1080 · 165Hz`), **Kare Hızı** seçici (**Oto · Hz** / **60** / **120**) ve laptop pildeyken otomatik 60 FPS'e düşüp prizde tam Hz'e dönen **Pilde 60** anahtarı eklendi.
+- **Tek Tık RAM Boşaltma (`src/sysmon.rs`, `src/icons.rs`):** **Sistem** sekmesinin alt şeridine, çöp kutusunun hemen yanına yeni RAM ikonu eklendi; tıklayınca arka plan işlemlerinin fazla çalışma belleğini güvenle boşaltır (`EmptyWorkingSet`) ve serbest kalan MB miktarını canlı gösterir.
+- **Sağ Tıkla Geri Dönüşüm Kutusunu Boşaltma (`src/sysmon.rs`):** **Sistem** sekmesindeki **Çöp Kutusu** ikonuna **sol tık** `%TEMP%` temizlerken, **sağ tık** artık Windows Geri Dönüşüm Kutusu'nu sessizce boşaltır (`SHEmptyRecycleBinW`) ve boşaltılan alanı gösterir (üzerine gelince sol altta ipucu çıkar).
+
+---
+
 ## [v1.8.0] - 2026-12-13
 
 ### 🇬🇧 English — Added

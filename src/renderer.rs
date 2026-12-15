@@ -185,6 +185,8 @@ pub enum SettingsClick {
     SetNotchStyle(u8),
     SetScalePct(u8),
     ResetXOffset,
+    SetFrameRateMode(u8),
+    ToggleBatterySaver60Hz,
     MoveTabLeft(usize),
     MoveTabRight(usize),
     ToggleTabEnabled(u8),
@@ -246,6 +248,7 @@ pub enum SystemClick {
     OpenTaskManager,
     OpenOemHub,
     CleanTemp,
+    TrimRam,
     LockScreen,
     SetPowerMode(PowerMode),
     ToggleWifi,
@@ -419,7 +422,8 @@ pub struct IslandRenderer {
     pub builder_hex_input: String,
     pub builder_hex_focused: bool,
     pub eyedropper_active: bool,
-    pub monitors_cache: Vec<RECT>,
+    pub monitors_cache: Vec<(RECT, u32)>,
+    pub active_refresh_hz: u32,
     pub settings_feedback: Option<(String, Instant)>,
     win_accent_cache: ((u8, u8, u8), Instant),
     anim_start: Instant,
@@ -808,6 +812,7 @@ impl IslandRenderer {
                 builder_hex_focused: false,
                 eyedropper_active: false,
                 monitors_cache: Vec::new(),
+                active_refresh_hz: 60,
                 settings_feedback: None,
                 win_accent_cache: (
                     windows_system_accent_rgb(),
@@ -1394,6 +1399,14 @@ impl IslandRenderer {
 
     pub fn clean_temp_async(&self) {
         self.sysmon.clean_temp_async();
+    }
+
+    pub fn empty_recycle_bin_async(&self) {
+        self.sysmon.empty_recycle_bin_async();
+    }
+
+    pub fn trim_ram_async(&self) {
+        self.sysmon.trim_ram_async();
     }
 
     pub fn launch_oem_hub(&self) {
@@ -7052,18 +7065,17 @@ impl IslandRenderer {
             }
         }
 
-        // --- Row 4: Pure Icon-Only Action Pills (Trash | [OEM Hub] | Chip | Activity | Lock) ---
+        // --- Row 4: Pure Icon-Only Action Pills (Trash | RAM Trim | [OEM Hub] | Chip | Activity | Lock) ---
         let foot_y = top + h - 26.0;
         let foot_h = 22.0;
         let foot_cy = foot_y + foot_h * 0.5;
-        let foot_gap = 8.0;
-        let pill_w = 48.0;
+        let foot_gap = 6.0;
+        let pill_w = 42.0;
 
-        let mut foot_items: Vec<(u8, SystemClick, bool)> = vec![(
-            0,
-            SystemClick::CleanTemp,
-            snap.clean_feedback.is_some(),
-        )];
+        let mut foot_items: Vec<(u8, SystemClick, bool)> = vec![
+            (0, SystemClick::CleanTemp, snap.clean_feedback.is_some()),
+            (5, SystemClick::TrimRam, false),
+        ];
         if snap.oem_hub.is_some() {
             foot_items.push((4, SystemClick::OpenOemHub, true));
         }
@@ -7074,6 +7086,7 @@ impl IslandRenderer {
         let total_w = pill_w * foot_items.len() as f32
             + foot_gap * foot_items.len().saturating_sub(1) as f32;
         let mut fx = left + (w - total_w) * 0.5;
+        let mut hovered_hint: Option<&'static str> = None;
 
         for &(icon_id, click, highlight) in &foot_items {
             let r = D2D_RECT_F {
@@ -7084,6 +7097,17 @@ impl IslandRenderer {
             };
             fx += pill_w + foot_gap;
             self.sys_action_rects.push((r, click));
+            if self.cursor_logical.is_some_and(|(cx, cy)| point_in_rect(cx, cy, r)) {
+                hovered_hint = Some(match click {
+                    SystemClick::CleanTemp => crate::i18n::t("Sol: Temp · Sağ: Çöp", "L: Temp · R: Bin"),
+                    SystemClick::TrimRam => crate::i18n::t("RAM Boşalt", "Trim RAM"),
+                    SystemClick::OpenOemHub => crate::i18n::t("OEM Merkezi", "OEM Hub"),
+                    SystemClick::OpenDeviceManager => crate::i18n::t("Aygıt Yön.", "Device Mgr"),
+                    SystemClick::OpenTaskManager => crate::i18n::t("Görev Yön.", "Task Mgr"),
+                    SystemClick::LockScreen => crate::i18n::t("Kilitle", "Lock"),
+                    _ => "",
+                });
+            }
             let rr = D2D1_ROUNDED_RECT {
                 rect: r,
                 radiusX: 11.0,
@@ -7121,6 +7145,7 @@ impl IslandRenderer {
             let icx = (r.left + r.right) * 0.5;
             match icon_id {
                 0 => icons::draw_trash_icon(&self.d2d_ctx, icx, foot_cy, 12.5, brush),
+                5 => icons::draw_ram_trim_icon(&self.d2d_ctx, icx, foot_cy, 12.5, brush),
                 1 => icons::draw_chip_icon(&self.d2d_ctx, icx, foot_cy, 12.5, brush),
                 2 => icons::draw_activity_icon(&self.d2d_ctx, icx, foot_cy, 12.5, brush),
                 4 => {
@@ -7149,23 +7174,35 @@ impl IslandRenderer {
             }
         }
 
-        // Brief floating feedback on the far left only right after Temp cleanup runs
+        // Brief floating feedback on the far left (cleanup/RAM result, or subtle hover hint)
+        let left_fb_r = D2D_RECT_F {
+            left: left + pad + 2.0,
+            top: foot_y,
+            right: left + (w - total_w) * 0.5 - 4.0,
+            bottom: foot_y + foot_h,
+        };
         if let Some((ref msg, _)) = snap.clean_feedback {
-            let fb_r = D2D_RECT_F {
-                left: left + pad + 2.0,
-                top: foot_y,
-                right: left + (w - total_w) * 0.5 - 6.0,
-                bottom: foot_y + foot_h,
-            };
             let fb_w: Vec<u16> = msg.encode_utf16().collect();
             self.d2d_ctx.DrawText(
                 &fb_w,
                 &self.artist_format,
-                &fb_r,
+                &left_fb_r,
                 &self.accent_brush,
                 D2D1_DRAW_TEXT_OPTIONS_CLIP,
                 DWRITE_MEASURING_MODE_NATURAL,
             );
+        } else if let Some(hint) = hovered_hint {
+            if !hint.is_empty() {
+                let hw: Vec<u16> = hint.encode_utf16().collect();
+                self.d2d_ctx.DrawText(
+                    &hw,
+                    &self.artist_format,
+                    &left_fb_r,
+                    &self.subtext_brush,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                    DWRITE_MEASURING_MODE_NATURAL,
+                );
+            }
         }
     }
 

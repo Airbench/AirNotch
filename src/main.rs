@@ -21,6 +21,7 @@ mod sysmon;
 mod tray;
 mod updater;
 mod volume;
+mod vsync;
 mod weather;
 
 use clipboard::ClipboardHistory;
@@ -41,6 +42,7 @@ use shelf::{
     WM_APP_VAULT_UPDATED,
 };
 use sysmon::WM_APP_SYSMON_UPDATE;
+use vsync::{compute_effective_fps_cap, query_monitor_refresh_hz, VsyncPacer, WM_APP_VSYNC};
 use weather::WM_APP_WEATHER_UPDATE;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use std::cell::RefCell;
@@ -86,7 +88,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
-const TIMER_ANIMATION: usize = 1;
 const TIMER_FULLSCREEN: usize = 2;
 const TIMER_HOVER_DELAY: usize = 3;
 const WM_APP_FOREGROUND_CHANGED: u32 = WM_APP + 3;
@@ -101,7 +102,6 @@ const HOTKEY_NEXT_TAB: i32 = 3;
 const HOTKEY_MIC_MUTE: i32 = 4;
 
 struct AppState {
-    hwnd: HWND,
     mon_rect: RECT,
     win_origin: (i32, i32),
     config: AppConfig,
@@ -121,7 +121,7 @@ struct AppState {
     fullscreen_peeking: bool,
     hud_peeking: bool,
     animating: bool,
-    timer_interval_ms: u32,
+    vsync: VsyncPacer,
     tracking_leave: bool,
     dragging_seek: Option<usize>,
     dragging_volume: Option<usize>,
@@ -196,7 +196,7 @@ fn main() -> windows::core::Result<()> {
         RegisterClassExW(&wc);
 
         let config = AppConfig::load();
-        let (mon_rect, dpi_scale) = target_monitor_info(config.monitor_index);
+        let (init_hmon, mon_rect, dpi_scale, mon_hz) = target_monitor_info(config.monitor_index);
         let win_w = (CANVAS_LOGICAL_W * dpi_scale).round() as i32;
         let win_h = (CANVAS_LOGICAL_H * dpi_scale).round() as i32;
         let win_x = mon_rect.left + ((mon_rect.right - mon_rect.left) - win_w) / 2;
@@ -239,8 +239,10 @@ fn main() -> windows::core::Result<()> {
                 return Err(e);
             }
         };
-        renderer.monitors_cache = all_monitor_rects();
+        renderer.monitors_cache = all_monitors_with_hz();
+        renderer.active_refresh_hz = mon_hz;
         renderer.sync_geometry_config(&config);
+        let vsync = VsyncPacer::new(hwnd, init_hmon, mon_hz);
         let media = MediaController::start(hwnd);
         let shelf = FileShelf::register(hwnd);
         let hud = SystemHud::start(hwnd);
@@ -261,7 +263,6 @@ fn main() -> windows::core::Result<()> {
         shelf.set_vault_drop_mode(initial_tab == IslandTab::Vault);
         APP_STATE.with(|cell| {
             *cell.borrow_mut() = Some(AppState {
-                hwnd,
                 mon_rect,
                 win_origin: (win_x, win_y),
                 config,
@@ -281,7 +282,7 @@ fn main() -> windows::core::Result<()> {
                 fullscreen_peeking: false,
                 hud_peeking: false,
                 animating: true,
-                timer_interval_ms: 7,
+                vsync,
                 tracking_leave: false,
                 dragging_seek: None,
                 dragging_volume: None,
@@ -341,7 +342,6 @@ fn main() -> windows::core::Result<()> {
         );
 
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        SetTimer(hwnd, TIMER_ANIMATION, 7, None);
         SetTimer(hwnd, TIMER_FULLSCREEN, 100, None);
         logger::info(
             "startup",
@@ -1243,7 +1243,7 @@ unsafe extern "system" fn wnd_proc(
                             } else {
                                 s.prev_tab = s.active_tab;
                                 s.active_tab = IslandTab::Settings;
-                                s.renderer.monitors_cache = all_monitor_rects();
+                                s.renderer.monitors_cache = all_monitors_with_hz();
                             }
                         } else if let Some(new_tab) = s.renderer.hit_test_tab(x, y) {
                             set_active_tab(s, new_tab);
@@ -1256,7 +1256,7 @@ unsafe extern "system" fn wnd_proc(
                                         s.renderer.settings_scroll_offset = 0.0;
                                         s.renderer.color_builder_open = false;
                                         if sub == renderer::SettingsSubTab::Display {
-                                            s.renderer.monitors_cache = all_monitor_rects();
+                                            s.renderer.monitors_cache = all_monitors_with_hz();
                                         }
                                     }
                                     SettingsClick::ApplyVisualPreset(preset) => {
@@ -1348,11 +1348,13 @@ unsafe extern "system" fn wnd_proc(
                                     SettingsClick::SelectMonitor(mi) => {
                                         s.config.monitor_index = mi;
                                         s.config.save();
-                                        let (mr, dpi) = target_monitor_info(mi);
+                                        let (hmon, mr, dpi, hz) = target_monitor_info(mi);
                                         let win_w = (CANVAS_LOGICAL_W * dpi).round() as i32;
                                         let win_x = mr.left + ((mr.right - mr.left) - win_w) / 2;
                                         s.mon_rect = mr;
                                         s.win_origin = (win_x, mr.top);
+                                        s.vsync.set_monitor(hmon, hz);
+                                        s.renderer.active_refresh_hz = hz;
                                         move_window_to = Some((win_x, mr.top));
                                     }
                                     SettingsClick::ToggleFollowMouseMonitor => {
@@ -1373,6 +1375,14 @@ unsafe extern "system" fn wnd_proc(
                                         s.config.x_offset = 0;
                                         s.config.save();
                                         s.renderer.sync_geometry_config(&s.config);
+                                    }
+                                    SettingsClick::SetFrameRateMode(m) => {
+                                        s.config.frame_rate_mode = m.min(2);
+                                        s.config.save();
+                                    }
+                                    SettingsClick::ToggleBatterySaver60Hz => {
+                                        s.config.battery_saver_60hz = !s.config.battery_saver_60hz;
+                                        s.config.save();
                                     }
                                     SettingsClick::MoveTabLeft(slot) => {
                                         if slot > 0 && slot < NUM_TABS {
@@ -1942,6 +1952,9 @@ unsafe extern "system" fn wnd_proc(
                                     SystemClick::CleanTemp => {
                                         s.renderer.clean_temp_async();
                                     }
+                                    SystemClick::TrimRam => {
+                                        s.renderer.trim_ram_async();
+                                    }
                                     SystemClick::LockScreen => {
                                         sysmon::lock_workstation();
                                     }
@@ -2016,70 +2029,68 @@ unsafe extern "system" fn wnd_proc(
             }
             LRESULT(0)
         }
-        WM_TIMER => {
-            if wparam.0 == TIMER_ANIMATION {
-                APP_STATE.with(|cell| {
-                    if let Ok(mut guard) = cell.try_borrow_mut() {
-                        if let Some(s) = guard.as_mut() {
-                            let expanded = s.hovered || s.pinned_expanded;
-                            let sysmon_open = expanded && s.active_tab == IslandTab::System;
-                            let audio_open = expanded && s.active_tab == IslandTab::Audio;
-                            s.renderer.set_sysmon_active(sysmon_open);
-                            s.hud.set_panel_hints(audio_open, sysmon_open);
-                            let media_state = s.media.snapshot();
-                            let mode = compute_mode(s, &media_state);
-                            s.renderer.set_target_mode(
-                                mode,
-                                media_state.sessions.len(),
-                                s.active_tab,
-                                media_state.any_playing(),
+        WM_APP_VSYNC => {
+            APP_STATE.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(s) = guard.as_mut() {
+                        s.vsync.mark_frame_consumed();
+                        let expanded = s.hovered || s.pinned_expanded;
+                        let sysmon_open = expanded && s.active_tab == IslandTab::System;
+                        let audio_open = expanded && s.active_tab == IslandTab::Audio;
+                        s.renderer.set_sysmon_active(sysmon_open);
+                        s.hud.set_panel_hints(audio_open, sysmon_open);
+                        let media_state = s.media.snapshot();
+                        let mode = compute_mode(s, &media_state);
+                        s.renderer.set_target_mode(
+                            mode,
+                            media_state.sessions.len(),
+                            s.active_tab,
+                            media_state.any_playing(),
+                        );
+                        let (springs_moving, playing_eq) = s.renderer.render(
+                            &media_state,
+                            &s.media,
+                            &s.shelf,
+                            &s.hud,
+                            &mut s.clipboard,
+                            &s.config,
+                            mode,
+                            s.active_tab,
+                        );
+                        let r = s.renderer.pill_physical_rect();
+                        sync_window_region(hwnd, &mut s.last_rgn_rect, r);
+                        if springs_moving || playing_eq {
+                            let hz = s.vsync.current_hz();
+                            let on_bat = s.vsync.on_battery_cached();
+                            let playing_or_hud = media_state.any_playing()
+                                || mode == IslandMode::Hud
+                                || mode == IslandMode::TrackToast;
+                            let cap = compute_effective_fps_cap(
+                                hz,
+                                s.config.frame_rate_mode,
+                                s.config.battery_saver_60hz,
+                                on_bat,
+                                springs_moving,
+                                playing_or_hud,
                             );
-                            let (springs_moving, playing_eq) = s.renderer.render(
-                                &media_state,
-                                &s.media,
-                                &s.shelf,
-                                &s.hud,
-                                &mut s.clipboard,
-                                &s.config,
-                                mode,
-                                s.active_tab,
-                            );
-                            let r = s.renderer.pill_physical_rect();
-                            sync_window_region(hwnd, &mut s.last_rgn_rect, r);
-                            if springs_moving {
-                                if s.timer_interval_ms != 12 {
-                                    s.timer_interval_ms = 12;
-                                    SetTimer(hwnd, TIMER_ANIMATION, 12, None);
-                                }
-                            } else if playing_eq {
-                                // 60 FPS for music/HUD/greeting, 30 FPS for calm idle eyes
-                                let target_ms = if media_state.any_playing()
-                                    || mode == IslandMode::Hud
-                                    || mode == IslandMode::TrackToast
-                                {
-                                    16
-                                } else {
-                                    33
-                                };
-                                if s.timer_interval_ms != target_ms {
-                                    s.timer_interval_ms = target_ms;
-                                    SetTimer(hwnd, TIMER_ANIMATION, target_ms, None);
-                                }
-                            } else {
-                                s.animating = false;
-                                s.timer_interval_ms = 0;
-                                let _ = KillTimer(hwnd, TIMER_ANIMATION);
-                                // Trim GPU scratch buffers & cold startup/idle pages when entering sleep
-                                if s.last_mem_trim.elapsed() >= Duration::from_secs(20) {
-                                    s.last_mem_trim = Instant::now();
-                                    s.renderer.trim_gpu_memory();
-                                    trim_process_working_set();
-                                }
+                            s.vsync.set_active(cap);
+                        } else {
+                            s.animating = false;
+                            s.vsync.pause();
+                            // Trim GPU scratch buffers & cold startup/idle pages when entering sleep
+                            if s.last_mem_trim.elapsed() >= Duration::from_secs(20) {
+                                s.last_mem_trim = Instant::now();
+                                s.renderer.trim_gpu_memory();
+                                trim_process_working_set();
                             }
                         }
                     }
-                });
-            } else if wparam.0 == TIMER_HOVER_DELAY {
+                }
+            });
+            LRESULT(0)
+        }
+        WM_TIMER => {
+            if wparam.0 == TIMER_HOVER_DELAY {
                 let _ = KillTimer(hwnd, TIMER_HOVER_DELAY);
                 APP_STATE.with(|cell| {
                     if let Ok(mut guard) = cell.try_borrow_mut() {
@@ -2108,11 +2119,13 @@ unsafe extern "system" fn wnd_proc(
                                 if let Some(mi) = monitor_index_at_cursor() {
                                     if mi != s.config.monitor_index {
                                         s.config.monitor_index = mi;
-                                        let (mr, dpi) = target_monitor_info(mi);
+                                        let (hmon, mr, dpi, hz) = target_monitor_info(mi);
                                         let win_w = (CANVAS_LOGICAL_W * dpi).round() as i32;
                                         let win_x = mr.left + ((mr.right - mr.left) - win_w) / 2;
                                         s.mon_rect = mr;
                                         s.win_origin = (win_x, mr.top);
+                                        s.vsync.set_monitor(hmon, hz);
+                                        s.renderer.active_refresh_hz = hz;
                                         follow_move = Some((win_x, mr.top));
                                     }
                                 }
@@ -2423,6 +2436,12 @@ unsafe extern "system" fn wnd_proc(
                                 handled_vault = true;
                             } else if s.renderer.vault_ctx_index.is_some() {
                                 s.renderer.vault_ctx_index = None;
+                                wake_animation(s);
+                                handled_vault = true;
+                            }
+                        } else if s.active_tab == IslandTab::System {
+                            if let Some(SystemClick::CleanTemp) = s.renderer.hit_test_system_click(x, y) {
+                                s.renderer.empty_recycle_bin_async();
                                 wake_animation(s);
                                 handled_vault = true;
                             }
@@ -2832,7 +2851,6 @@ unsafe extern "system" fn wnd_proc(
             let _ = UnregisterHotKey(hwnd, HOTKEY_TOGGLE);
             let _ = UnregisterHotKey(hwnd, HOTKEY_PREV_TAB);
             let _ = UnregisterHotKey(hwnd, HOTKEY_NEXT_TAB);
-            let _ = KillTimer(hwnd, TIMER_ANIMATION);
             let _ = KillTimer(hwnd, TIMER_FULLSCREEN);
             APP_STATE.with(|cell| {
                 if let Ok(mut guard) = cell.try_borrow_mut() {
@@ -2965,7 +2983,7 @@ fn apply_streamer_mode(hwnd: HWND, enabled: bool) {
     }
 }
 
-fn all_monitor_rects() -> Vec<RECT> {
+fn all_monitors_with_hz() -> Vec<(RECT, u32)> {
     let mut monitors: Vec<(HMONITOR, RECT)> = Vec::new();
     unsafe {
         let _ = EnumDisplayMonitors(
@@ -2975,7 +2993,10 @@ fn all_monitor_rects() -> Vec<RECT> {
             LPARAM(&mut monitors as *mut _ as isize),
         );
     }
-    monitors.into_iter().map(|(_, r)| r).collect()
+    monitors
+        .into_iter()
+        .map(|(hmon, r)| (r, query_monitor_refresh_hz(hmon)))
+        .collect()
 }
 
 fn monitor_index_at_cursor() -> Option<usize> {
@@ -2985,8 +3006,8 @@ fn monitor_index_at_cursor() -> Option<usize> {
             return None;
         }
     }
-    let rects = all_monitor_rects();
-    rects.iter().position(|r| {
+    let rects = all_monitors_with_hz();
+    rects.iter().position(|(r, _)| {
         pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom
     })
 }
@@ -3154,13 +3175,18 @@ fn wake_animation(s: &mut AppState) {
         s.active_tab,
         media_state.any_playing(),
     );
-    if !s.animating || s.timer_interval_ms != 12 {
-        s.animating = true;
-        s.timer_interval_ms = 12;
-        unsafe {
-            SetTimer(s.hwnd, TIMER_ANIMATION, 12, None);
-        }
-    }
+    let hz = s.vsync.current_hz();
+    let on_bat = s.vsync.on_battery_cached();
+    let cap = compute_effective_fps_cap(
+        hz,
+        s.config.frame_rate_mode,
+        s.config.battery_saver_60hz,
+        on_bat,
+        true,
+        false,
+    );
+    s.animating = true;
+    s.vsync.set_active(cap);
 }
 
 fn trim_process_working_set() {
@@ -3293,7 +3319,7 @@ fn update_fullscreen_visibility(hwnd: HWND) {
     }
 }
 
-fn target_monitor_info(index: usize) -> (RECT, f32) {
+fn target_monitor_info(index: usize) -> (HMONITOR, RECT, f32, u32) {
     let mut monitors: Vec<(HMONITOR, RECT)> = Vec::new();
     unsafe {
         let _ = EnumDisplayMonitors(
@@ -3310,10 +3336,12 @@ fn target_monitor_info(index: usize) -> (RECT, f32) {
         unsafe {
             let _ = GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
         }
-        return (rect, (dpi_x as f32 / 96.0).max(1.0));
+        let hz = query_monitor_refresh_hz(hmon);
+        return (hmon, rect, (dpi_x as f32 / 96.0).max(1.0), hz);
     }
 
     (
+        HMONITOR::default(),
         RECT {
             left: 0,
             top: 0,
@@ -3321,6 +3349,7 @@ fn target_monitor_info(index: usize) -> (RECT, f32) {
             bottom: 1080,
         },
         1.0,
+        60,
     )
 }
 

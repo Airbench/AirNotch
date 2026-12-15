@@ -359,20 +359,28 @@ impl SystemMonitor {
         let hwnd_raw = self.hwnd_raw;
         if let Ok(mut g) = store.lock() {
             g.clean_feedback = Some((
-            String::from(crate::i18n::t("Temizleniyor...", "Cleaning...")),
-            Instant::now(),
-        ));
+                String::from(crate::i18n::t("Temizleniyor...", "Cleaning...")),
+                Instant::now(),
+            ));
         }
         let _ = thread::Builder::new()
             .name("temp-cleaner".to_string())
             .spawn(move || {
                 let freed = clean_user_temp();
                 let msg = if freed >= 1024 * 1024 {
-                    format!("✓ {:.0} MB silindi", freed as f64 / (1024.0 * 1024.0))
+                    format!(
+                        "✓ {:.0} MB {}",
+                        freed as f64 / (1024.0 * 1024.0),
+                        crate::i18n::t("silindi", "freed")
+                    )
                 } else if freed >= 1024 {
-                    format!("✓ {:.0} KB silindi", freed as f64 / 1024.0)
+                    format!(
+                        "✓ {:.0} KB {}",
+                        freed as f64 / 1024.0,
+                        crate::i18n::t("silindi", "freed")
+                    )
                 } else {
-                    String::from("✓ Zaten temiz")
+                    String::from(crate::i18n::t("✓ Zaten temiz", "✓ Already clean"))
                 };
                 logger::info("sysmon", format!("Temp temizliği tamamlandı: {}", msg));
                 let fresh_disks = read_fixed_disks();
@@ -390,6 +398,228 @@ impl SystemMonitor {
                 }
             });
     }
+
+    pub fn empty_recycle_bin_async(&self) {
+        let store = Arc::clone(&self.state);
+        let hwnd_raw = self.hwnd_raw;
+        if let Ok(mut g) = store.lock() {
+            g.clean_feedback = Some((
+                String::from(crate::i18n::t("Çöp boşaltılıyor...", "Emptying bin...")),
+                Instant::now(),
+            ));
+        }
+        unsafe {
+            let _ = PostMessageW(
+                HWND(hwnd_raw as *mut _),
+                WM_APP_SYSMON_UPDATE,
+                WPARAM(0),
+                LPARAM(0),
+            );
+        }
+        let _ = thread::Builder::new()
+            .name("recycle-bin-cleaner".to_string())
+            .spawn(move || {
+                let (items, bytes, emptied) = empty_windows_recycle_bin();
+                let msg = if !emptied && items == 0 {
+                    String::from(crate::i18n::t("✓ Kutu zaten boş", "✓ Bin empty"))
+                } else if bytes >= 1024 * 1024 {
+                    format!(
+                        "✓ {:.0} MB {}",
+                        bytes as f64 / (1024.0 * 1024.0),
+                        crate::i18n::t("çöp silindi", "bin freed")
+                    )
+                } else if bytes >= 1024 {
+                    format!(
+                        "✓ {:.0} KB {}",
+                        bytes as f64 / 1024.0,
+                        crate::i18n::t("çöp silindi", "bin freed")
+                    )
+                } else {
+                    String::from(crate::i18n::t("✓ Çöp boşaltıldı", "✓ Bin emptied"))
+                };
+                logger::info(
+                    "sysmon",
+                    format!("Geri Dönüşüm Kutusu temizlendi (items={items}, bytes={bytes}): {msg}"),
+                );
+                let fresh_disks = read_fixed_disks();
+                if let Ok(mut g) = store.lock() {
+                    g.disks = fresh_disks;
+                    g.clean_feedback = Some((msg, Instant::now()));
+                }
+                unsafe {
+                    let _ = PostMessageW(
+                        HWND(hwnd_raw as *mut _),
+                        WM_APP_SYSMON_UPDATE,
+                        WPARAM(0),
+                        LPARAM(0),
+                    );
+                }
+            });
+    }
+
+    pub fn trim_ram_async(&self) {
+        let store = Arc::clone(&self.state);
+        let hwnd_raw = self.hwnd_raw;
+        if let Ok(mut g) = store.lock() {
+            g.clean_feedback = Some((
+                String::from(crate::i18n::t("RAM boşaltılıyor...", "Trimming RAM...")),
+                Instant::now(),
+            ));
+        }
+        unsafe {
+            let _ = PostMessageW(
+                HWND(hwnd_raw as *mut _),
+                WM_APP_SYSMON_UPDATE,
+                WPARAM(0),
+                LPARAM(0),
+            );
+        }
+        let _ = thread::Builder::new()
+            .name("ram-trimmer".to_string())
+            .spawn(move || {
+                let freed_bytes = trim_system_working_sets();
+                let (ram_pct, ram_used_gb, ram_total_gb) = read_ram();
+                let msg = if freed_bytes >= 1024 * 1024 {
+                    format!(
+                        "✓ {:.0} MB RAM",
+                        freed_bytes as f64 / (1024.0 * 1024.0)
+                    )
+                } else {
+                    String::from(crate::i18n::t("✓ RAM optimize", "✓ RAM optimized"))
+                };
+                logger::info("sysmon", format!("RAM çalışma seti kırpıldı: {}", msg));
+                if let Ok(mut g) = store.lock() {
+                    g.ram_pct = ram_pct;
+                    g.ram_used_gb = ram_used_gb;
+                    g.ram_total_gb = ram_total_gb;
+                    g.clean_feedback = Some((msg, Instant::now()));
+                }
+                unsafe {
+                    let _ = PostMessageW(
+                        HWND(hwnd_raw as *mut _),
+                        WM_APP_SYSMON_UPDATE,
+                        WPARAM(0),
+                        LPARAM(0),
+                    );
+                }
+            });
+    }
+}
+
+fn empty_windows_recycle_bin() -> (i64, i64, bool) {
+    use windows::Win32::UI::Shell::{
+        SHEmptyRecycleBinW, SHQueryRecycleBinW, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI,
+        SHERB_NOSOUND, SHQUERYRBINFO,
+    };
+    unsafe {
+        let mut info = SHQUERYRBINFO {
+            cbSize: std::mem::size_of::<SHQUERYRBINFO>() as u32,
+            i64Size: 0,
+            i64NumItems: 0,
+        };
+        let _ = SHQueryRecycleBinW(None, &mut info);
+        if info.i64NumItems <= 0 && info.i64Size <= 0 {
+            return (0, 0, false);
+        }
+        let ok = SHEmptyRecycleBinW(
+            None,
+            None,
+            SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND,
+        )
+        .is_ok();
+        (info.i64NumItems, info.i64Size, ok)
+    }
+}
+
+fn read_avail_phys_bytes() -> u64 {
+    unsafe {
+        let mut mem = MEMORYSTATUSEX {
+            dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+            ..Default::default()
+        };
+        if GlobalMemoryStatusEx(&mut mem).is_ok() {
+            return mem.ullAvailPhys;
+        }
+    }
+    0
+}
+
+fn trim_system_working_sets() -> u64 {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
+    };
+
+    type EnumProcessesFn = unsafe extern "system" fn(*mut u32, u32, *mut u32) -> i32;
+    type EmptyWorkingSetFn = unsafe extern "system" fn(isize) -> i32;
+
+    extern "system" {
+        fn SetProcessWorkingSetSize(hprocess: isize, min: usize, max: usize) -> i32;
+    }
+
+    let before = read_avail_phys_bytes();
+
+    unsafe {
+        let h_psapi = LoadLibraryW(w!("psapi.dll"))
+            .or_else(|_| LoadLibraryW(w!("kernel32.dll")));
+
+        if let Ok(hmod) = h_psapi {
+            let enum_fn: Option<EnumProcessesFn> =
+                GetProcAddress(hmod, windows::core::s!("EnumProcesses"))
+                    .or_else(|| GetProcAddress(hmod, windows::core::s!("K32EnumProcesses")))
+                    .map(|p| std::mem::transmute(p));
+            let empty_fn: Option<EmptyWorkingSetFn> =
+                GetProcAddress(hmod, windows::core::s!("EmptyWorkingSet"))
+                    .or_else(|| GetProcAddress(hmod, windows::core::s!("K32EmptyWorkingSet")))
+                    .map(|p| std::mem::transmute(p));
+
+            if let Some(enum_procs) = enum_fn {
+                let mut pids = vec![0u32; 2048];
+                let mut needed = 0u32;
+                if enum_procs(
+                    pids.as_mut_ptr(),
+                    (pids.len() * std::mem::size_of::<u32>()) as u32,
+                    &mut needed,
+                ) != 0
+                {
+                    let count = (needed as usize / std::mem::size_of::<u32>()).min(pids.len());
+                    for &pid in &pids[..count] {
+                        if pid <= 4 {
+                            continue;
+                        }
+                        if let Ok(hproc) = OpenProcess(
+                            PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION,
+                            false,
+                            pid,
+                        ) {
+                            let trimmed = if let Some(empty_ws) = empty_fn {
+                                empty_ws(hproc.0 as isize) != 0
+                            } else {
+                                false
+                            };
+                            if !trimmed {
+                                let _ = SetProcessWorkingSetSize(
+                                    hproc.0 as isize,
+                                    usize::MAX,
+                                    usize::MAX,
+                                );
+                            }
+                            let _ = CloseHandle(hproc);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Also trim AirNotch itself
+        let _ = SetProcessWorkingSetSize(GetCurrentProcess().0 as isize, usize::MAX, usize::MAX);
+    }
+
+    // Give Windows Memory Manager a short moment to move trimmed pages to standby/free list
+    thread::sleep(Duration::from_millis(80));
+    let after = read_avail_phys_bytes();
+    after.saturating_sub(before)
 }
 
 fn clean_user_temp() -> u64 {

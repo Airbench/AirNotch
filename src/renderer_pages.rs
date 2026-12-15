@@ -1231,8 +1231,8 @@ impl IslandRenderer {
         rw: f32,
         rh: f32,
     ) {
-        // Top Card: Live Clickable Multi-Monitor Map
-        let map_h = 80.0;
+        // Top Card: Live Clickable Multi-Monitor Map (with per-monitor live Hz)
+        let map_h = 62.0;
         let map_r = D2D_RECT_F {
             left: rx,
             top: ry_top,
@@ -1249,26 +1249,29 @@ impl IslandRenderer {
         self.d2d_ctx
             .DrawRoundedRectangle(&map_rr, &self.border_brush, 0.7, None);
 
-        let mons: Vec<RECT> = if self.monitors_cache.is_empty() {
-            vec![RECT {
-                left: 0,
-                top: 0,
-                right: 1920,
-                bottom: 1080,
-            }]
+        let mons: Vec<(RECT, u32)> = if self.monitors_cache.is_empty() {
+            vec![(
+                RECT {
+                    left: 0,
+                    top: 0,
+                    right: 1920,
+                    bottom: 1080,
+                },
+                self.active_refresh_hz.max(60),
+            )]
         } else {
             self.monitors_cache.clone()
         };
 
-        let min_x = mons.iter().map(|m| m.left).min().unwrap_or(0) as f32;
-        let min_y = mons.iter().map(|m| m.top).min().unwrap_or(0) as f32;
-        let max_x = mons.iter().map(|m| m.right).max().unwrap_or(1920) as f32;
-        let max_y = mons.iter().map(|m| m.bottom).max().unwrap_or(1080) as f32;
+        let min_x = mons.iter().map(|(m, _)| m.left).min().unwrap_or(0) as f32;
+        let min_y = mons.iter().map(|(m, _)| m.top).min().unwrap_or(0) as f32;
+        let max_x = mons.iter().map(|(m, _)| m.right).max().unwrap_or(1920) as f32;
+        let max_y = mons.iter().map(|(m, _)| m.bottom).max().unwrap_or(1080) as f32;
         let total_w = (max_x - min_x).max(1.0);
         let total_h = (max_y - min_y).max(1.0);
 
-        let pad_x = 14.0;
-        let pad_y = 10.0;
+        let pad_x = 12.0;
+        let pad_y = 7.0;
         let avail_w = rw - pad_x * 2.0;
         let avail_h = map_h - pad_y * 2.0;
         let scale = (avail_w / total_w).min(avail_h / total_h);
@@ -1277,11 +1280,11 @@ impl IslandRenderer {
         let off_x = rx + (rw - draw_w) * 0.5;
         let off_y = ry_top + (map_h - draw_h) * 0.5;
 
-        for (mi, mr) in mons.iter().enumerate() {
+        for (mi, (mr, hz)) in mons.iter().enumerate() {
             let bx = off_x + (mr.left as f32 - min_x) * scale + 2.0;
             let by = off_y + (mr.top as f32 - min_y) * scale + 2.0;
-            let bw = ((mr.right - mr.left) as f32 * scale - 4.0).max(44.0);
-            let bh = ((mr.bottom - mr.top) as f32 * scale - 4.0).max(32.0);
+            let bw = ((mr.right - mr.left) as f32 * scale - 4.0).max(56.0);
+            let bh = ((mr.bottom - mr.top) as f32 * scale - 4.0).max(30.0);
             let box_r = D2D_RECT_F {
                 left: bx,
                 top: by,
@@ -1318,7 +1321,7 @@ impl IslandRenderer {
             if active {
                 let nw = (bw * 0.34).clamp(16.0, 34.0);
                 let n_top = if config.notch_style == 1 {
-                    by + 3.5
+                    by + 3.0
                 } else {
                     by + 1.0
                 };
@@ -1327,15 +1330,25 @@ impl IslandRenderer {
                         left: bx + (bw - nw) * 0.5,
                         top: n_top,
                         right: bx + (bw + nw) * 0.5,
-                        bottom: n_top + 4.5,
+                        bottom: n_top + 4.0,
                     },
-                    radiusX: 2.2,
-                    radiusY: 2.2,
+                    radiusX: 2.0,
+                    radiusY: 2.0,
                 };
                 self.d2d_ctx
                     .FillRoundedRectangle(&n_rr, &self.accent_brush);
             }
-            let res_lbl = format!("{} · {}×{}", mi + 1, mr.right - mr.left, mr.bottom - mr.top);
+            let res_lbl = if bw >= 115.0 {
+                format!(
+                    "{} · {}×{} · {}Hz",
+                    mi + 1,
+                    mr.right - mr.left,
+                    mr.bottom - mr.top,
+                    hz
+                )
+            } else {
+                format!("{} · {}Hz", mi + 1, hz)
+            };
             self.draw_glyph_colored(
                 &res_lbl,
                 box_r,
@@ -1348,9 +1361,9 @@ impl IslandRenderer {
         }
 
         // Row 1: Fareyi Takip Et (Follow Mouse Monitor)
-        let y1 = ry_top + map_h + 6.0;
-        let row_h = 24.5;
-        let gap = 4.5;
+        let y1 = ry_top + map_h + 4.5;
+        let row_h = 22.0;
+        let gap = 3.5;
         self.draw_settings_toggle_row(
             rx,
             y1,
@@ -1432,8 +1445,81 @@ impl IslandRenderer {
             );
         }
 
-        // Row 4: Yatay Konum (X-Offset slider index 5 + Ortala button)
-        let y4 = ry_top + rh - 23.0;
+        // Row 4: Kare Hızı / VSync (Oto · XXXHz | 60 | 120 | Pilde 60)
+        let y_fps = y3 + row_h + gap;
+        self.draw_left_text(
+            crate::i18n::t("Kare Hızı", "Refresh Rate"),
+            D2D_RECT_F {
+                left: rx + 2.0,
+                top: y_fps,
+                right: rx + 92.0,
+                bottom: y_fps + row_h,
+            },
+            &self.text_brush,
+        );
+        let auto_lbl = format!(
+            "{} · {}Hz",
+            crate::i18n::t("Oto", "Auto"),
+            self.active_refresh_hz.max(24)
+        );
+        let fps_x0 = rx + 94.0;
+        let fps_avail = rw - 94.0;
+        let fgap = 4.0;
+        let w_auto = (fps_avail * 0.34).max(74.0);
+        let w_60 = (fps_avail * 0.17).max(40.0);
+        let w_120 = (fps_avail * 0.19).max(44.0);
+        let w_bat = (fps_avail - w_auto - w_60 - w_120 - fgap * 3.0).max(58.0);
+        let mut fx = fps_x0;
+        self.draw_settings_pill(
+            D2D_RECT_F {
+                left: fx,
+                top: y_fps + 1.0,
+                right: fx + w_auto,
+                bottom: y_fps + row_h - 1.0,
+            },
+            &auto_lbl,
+            config.frame_rate_mode == 0,
+            SettingsClick::SetFrameRateMode(0),
+        );
+        fx += w_auto + fgap;
+        self.draw_settings_pill(
+            D2D_RECT_F {
+                left: fx,
+                top: y_fps + 1.0,
+                right: fx + w_60,
+                bottom: y_fps + row_h - 1.0,
+            },
+            "60",
+            config.frame_rate_mode == 1,
+            SettingsClick::SetFrameRateMode(1),
+        );
+        fx += w_60 + fgap;
+        self.draw_settings_pill(
+            D2D_RECT_F {
+                left: fx,
+                top: y_fps + 1.0,
+                right: fx + w_120,
+                bottom: y_fps + row_h - 1.0,
+            },
+            "120",
+            config.frame_rate_mode == 2,
+            SettingsClick::SetFrameRateMode(2),
+        );
+        fx += w_120 + fgap;
+        self.draw_settings_pill(
+            D2D_RECT_F {
+                left: fx,
+                top: y_fps + 1.0,
+                right: fx + w_bat,
+                bottom: y_fps + row_h - 1.0,
+            },
+            crate::i18n::t("Pilde 60", "Bat 60"),
+            config.battery_saver_60hz,
+            SettingsClick::ToggleBatterySaver60Hz,
+        );
+
+        // Row 5: Yatay Konum (X-Offset slider index 5 + Ortala button)
+        let y4 = ry_top + rh - 22.0;
         let cy4 = y4 + 11.0;
         self.draw_left_text(
             crate::i18n::t("Yatay Konum", "Horizontal Offset"),

@@ -1578,6 +1578,50 @@ pub unsafe fn draw_trash_icon(
     );
 }
 
+/// Crisp vector RAM Stick / Memory Trim icon (System tab).
+pub unsafe fn draw_ram_trim_icon(
+    ctx: &ID2D1DeviceContext,
+    cx: f32,
+    cy: f32,
+    size: f32,
+    brush: &ID2D1SolidColorBrush,
+) {
+    let s = size / 14.0;
+    let sw = 1.25 * s;
+    // Horizontal DIMM body
+    let body = D2D1_ROUNDED_RECT {
+        rect: D2D_RECT_F {
+            left: cx - 6.0 * s,
+            top: cy - 3.6 * s,
+            right: cx + 6.0 * s,
+            bottom: cy + 2.2 * s,
+        },
+        radiusX: 1.3 * s,
+        radiusY: 1.3 * s,
+    };
+    ctx.DrawRoundedRectangle(&body, brush, sw, None);
+    // Three memory IC chips inside the DIMM
+    for dx in [-3.4_f32, 0.0, 3.4] {
+        let chip = D2D_RECT_F {
+            left: cx + (dx - 1.0) * s,
+            top: cy - 2.0 * s,
+            right: cx + (dx + 1.0) * s,
+            bottom: cy + 0.6 * s,
+        };
+        ctx.FillRectangle(&chip, brush);
+    }
+    // Bottom contact pins
+    for dx in [-4.0_f32, -2.0, 0.0, 2.0, 4.0] {
+        ctx.DrawLine(
+            D2D_POINT_2F { x: cx + dx * s, y: cy + 2.4 * s },
+            D2D_POINT_2F { x: cx + dx * s, y: cy + 4.8 * s },
+            brush,
+            sw * 0.9,
+            None,
+        );
+    }
+}
+
 /// Crisp vector Microchip / Hardware icon (Device Manager).
 pub unsafe fn draw_chip_icon(
     ctx: &ID2D1DeviceContext,
