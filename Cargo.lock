@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "airnotch"
-version = "1.11.3"
+version = "1.12.0"
 dependencies = [
  "windows",
  "windows-core",

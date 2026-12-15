@@ -1622,6 +1622,60 @@ pub unsafe fn draw_ram_trim_icon(
     }
 }
 
+/// Crisp vector 4-blade Cooling Fan icon (Performance & Thermal tab).
+pub unsafe fn draw_fan_icon(
+    ctx: &ID2D1DeviceContext,
+    cx: f32,
+    cy: f32,
+    size: f32,
+    brush: &ID2D1SolidColorBrush,
+) {
+    let s = size / 14.0;
+    let sw = 1.25 * s;
+    // Outer shroud ring
+    ctx.DrawEllipse(
+        &D2D1_ELLIPSE {
+            point: D2D_POINT_2F { x: cx, y: cy },
+            radiusX: 5.8 * s,
+            radiusY: 5.8 * s,
+        },
+        brush,
+        sw,
+        None,
+    );
+    // Center hub
+    ctx.FillEllipse(
+        &D2D1_ELLIPSE {
+            point: D2D_POINT_2F { x: cx, y: cy },
+            radiusX: 1.5 * s,
+            radiusY: 1.5 * s,
+        },
+        brush,
+    );
+    // 4 curved-style fan blades
+    let blades: [(f32, f32, f32, f32); 4] = [
+        (0.0, -1.6, 2.6, -4.4),
+        (1.6, 0.0, 4.4, 2.6),
+        (0.0, 1.6, -2.6, 4.4),
+        (-1.6, 0.0, -4.4, -2.6),
+    ];
+    for (x1, y1, x2, y2) in blades {
+        ctx.DrawLine(
+            D2D_POINT_2F {
+                x: cx + x1 * s,
+                y: cy + y1 * s,
+            },
+            D2D_POINT_2F {
+                x: cx + x2 * s,
+                y: cy + y2 * s,
+            },
+            brush,
+            sw * 1.15,
+            None,
+        );
+    }
+}
+
 /// Crisp vector Microchip / Hardware icon (Device Manager).
 pub unsafe fn draw_chip_icon(
     ctx: &ID2D1DeviceContext,

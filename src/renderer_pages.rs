@@ -1857,12 +1857,12 @@ impl IslandRenderer {
         rw: f32,
         rh: f32,
     ) {
-        // 2 rows × 5 columns for all 10 tabs
-        let cols = 5usize;
-        let gap_x = 5.5;
+        // 2 rows × 6 columns for all 11 tabs
+        let cols = 6usize;
+        let gap_x = 4.5;
         let gap_y = 6.0;
         let card_w = (rw - gap_x * (cols as f32 - 1.0)) / cols as f32;
-        let card_h = 74.0;
+        let card_h = 72.0;
 
         for (slot, &tab_id) in config.tab_order.iter().enumerate() {
             let row = slot / cols;
@@ -1960,6 +1960,9 @@ impl IslandRenderer {
                 }
                 IslandTab::Console => {
                     icons::draw_terminal_icon(&self.d2d_ctx, icx, icy, 13.5, icon_brush);
+                }
+                IslandTab::Performance => {
+                    icons::draw_fan_icon(&self.d2d_ctx, icx, icy, 13.5, icon_brush);
                 }
                 IslandTab::Settings => {}
             }
@@ -3322,5 +3325,379 @@ impl IslandRenderer {
             clear_r,
             &self.eq_bar_brush,
         );
+    }
+
+    // ========================================================================
+    // Performance & Thermal Control Tab (Fan / Power / Cooling Policy / Boost)
+    // ========================================================================
+    pub(super) unsafe fn draw_performance_page(
+        &mut self,
+        config: &AppConfig,
+        left: f32,
+        top: f32,
+        w: f32,
+        h: f32,
+    ) {
+        let snap = self.sysmon.snapshot();
+        let pad = 14.0;
+        let inner_w = (w - pad * 2.0).max(240.0);
+
+        // --- Row 1: 3 Live Thermal / Fan / Power Telemetry Cards ---
+        let r1_y = top + 7.0;
+        let r1_h = 46.0;
+        let cgap = 7.0;
+        let cw = (inner_w - cgap * 2.0) / 3.0;
+
+        let temp_col = match snap.gpu_temp_c {
+            Some(t) if t >= 80 => D2D1_COLOR_F { r: 1.0, g: 0.34, b: 0.34, a: 1.0 },
+            Some(t) if t >= 66 => D2D1_COLOR_F { r: 1.0, g: 0.72, b: 0.22, a: 1.0 },
+            _ => D2D1_COLOR_F { r: 0.22, g: 0.88, b: 0.66, a: 1.0 },
+        };
+
+        let gpu_top_val = match (snap.gpu_temp_c, snap.gpu_fan_pct) {
+            (Some(t), Some(f)) => format!("{t}°C · Fan %{f}"),
+            (Some(t), None) => format!("{t}°C · GPU"),
+            (None, _) => format!("CPU {:.0}%", snap.cpu_pct),
+        };
+        let gpu_sub_val = match (snap.gpu_power_w, snap.gpu_clock_mhz) {
+            (Some(pw), Some(mhz)) => format!("{pw:.1} W · {mhz} MHz"),
+            (Some(pw), None) => format!("{pw:.1} W"),
+            (None, Some(mhz)) => format!("{mhz} MHz"),
+            (None, None) => format!(
+                "{}: {:.0}%",
+                crate::i18n::t("RAM", "RAM"),
+                snap.ram_pct
+            ),
+        };
+
+        let mode_lbl = match snap.power_mode {
+            PowerMode::Efficiency => crate::i18n::t("Sessiz / Eco", "Quiet / Eco"),
+            PowerMode::Balanced => crate::i18n::t("Dengeli", "Balanced"),
+            PowerMode::Performance => crate::i18n::t("Performans", "Performance"),
+        };
+        let cool_lbl = if snap.cooling_active {
+            crate::i18n::t("Etkin Fan", "Active Fan")
+        } else {
+            crate::i18n::t("Pasif (Sessiz)", "Passive (Quiet)")
+        };
+        let cpu_cap_lbl = if snap.cpu_max_pct == 99 {
+            String::from(crate::i18n::t("CPU %99 (Turbo ✕)", "CPU 99% (No Turbo)"))
+        } else {
+            format!("CPU {} %{}", crate::i18n::t("Tavan", "Cap"), snap.cpu_max_pct)
+        };
+
+        let cards: [(&str, String, String, D2D1_COLOR_F); 3] = [
+            (
+                crate::i18n::t("TERMAL & FAN", "THERMAL & FAN"),
+                gpu_top_val,
+                gpu_sub_val,
+                temp_col,
+            ),
+            (
+                crate::i18n::t("GÜÇ PROFİLİ", "POWER PROFILE"),
+                String::from(mode_lbl),
+                if snap.oem_power_locked {
+                    String::from(crate::i18n::t("OEM Kilitli", "OEM Managed"))
+                } else {
+                    String::from(cool_lbl)
+                },
+                D2D1_COLOR_F { r: 0.34, g: 0.74, b: 1.0, a: 1.0 },
+            ),
+            (
+                crate::i18n::t("İŞLEMCİ & BELLEK", "CPU & MEMORY"),
+                cpu_cap_lbl,
+                format!("CPU {:.0}% · RAM {:.0}%", snap.cpu_pct, snap.ram_pct),
+                D2D1_COLOR_F { r: 0.74, g: 0.56, b: 1.0, a: 1.0 },
+            ),
+        ];
+
+        for (ci, (hdr, main_val, sub_val, col)) in cards.iter().enumerate() {
+            let cx = left + pad + ci as f32 * (cw + cgap);
+            let cr = D2D_RECT_F {
+                left: cx,
+                top: r1_y,
+                right: cx + cw,
+                bottom: r1_y + r1_h,
+            };
+            let crr = D2D1_ROUNDED_RECT {
+                rect: cr,
+                radiusX: 10.0,
+                radiusY: 10.0,
+            };
+            self.d2d_ctx
+                .FillRoundedRectangle(&crr, &self.btn_bg_brush);
+            self.d2d_ctx
+                .DrawRoundedRectangle(&crr, &self.border_brush, 0.7, None);
+            self.draw_left_text(
+                hdr,
+                D2D_RECT_F {
+                    left: cx + 8.0,
+                    top: r1_y + 3.0,
+                    right: cx + cw - 6.0,
+                    bottom: r1_y + 15.0,
+                },
+                &self.subtext_brush,
+            );
+            self.eq_bar_brush.SetColor(col);
+            self.draw_left_text(
+                main_val,
+                D2D_RECT_F {
+                    left: cx + 8.0,
+                    top: r1_y + 15.0,
+                    right: cx + cw - 6.0,
+                    bottom: r1_y + 31.0,
+                },
+                &self.eq_bar_brush,
+            );
+            self.draw_left_text(
+                sub_val,
+                D2D_RECT_F {
+                    left: cx + 8.0,
+                    top: r1_y + 30.0,
+                    right: cx + cw - 6.0,
+                    bottom: r1_y + r1_h - 2.0,
+                },
+                &self.subtext_brush,
+            );
+        }
+
+        // Helper closure-like drawing for clickable performance pills
+        let draw_perf_pill = |this: &mut Self, r: D2D_RECT_F, label: &str, active: bool, click: PerfClick| {
+            this.perf_action_rects.push((r, click));
+            let rr = D2D1_ROUNDED_RECT {
+                rect: r,
+                radiusX: 10.0,
+                radiusY: 10.0,
+            };
+            this.d2d_ctx.FillRoundedRectangle(
+                &rr,
+                if active {
+                    &this.btn_hover_brush
+                } else {
+                    this.brush_for_btn(r)
+                },
+            );
+            this.d2d_ctx.DrawRoundedRectangle(
+                &rr,
+                if active {
+                    &this.accent_brush
+                } else {
+                    &this.border_brush
+                },
+                if active { 1.15 } else { 0.7 },
+                None,
+            );
+            this.draw_glyph_colored(
+                label,
+                r,
+                if active {
+                    &this.text_brush
+                } else {
+                    &this.subtext_brush
+                },
+            );
+        };
+
+        // --- Row 2: Power Mode Selector (Sessiz / Eco | Dengeli | Performans) ---
+        let r2_y = r1_y + r1_h + 7.0;
+        let row_h = 24.0;
+        let lbl_w = 88.0;
+        self.draw_left_text(
+            crate::i18n::t("Güç Modu", "Power Mode"),
+            D2D_RECT_F {
+                left: left + pad + 2.0,
+                top: r2_y,
+                right: left + pad + lbl_w,
+                bottom: r2_y + row_h,
+            },
+            &self.text_brush,
+        );
+        let p_avail = inner_w - lbl_w - 4.0;
+        let pw3 = (p_avail - 10.0) / 3.0;
+        for (pi, &(lbl, mode)) in [
+            (crate::i18n::t("Sessiz / Eco", "Quiet / Eco"), PowerMode::Efficiency),
+            (crate::i18n::t("Dengeli", "Balanced"), PowerMode::Balanced),
+            (crate::i18n::t("Performans", "Performance"), PowerMode::Performance),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let px = left + pad + lbl_w + 4.0 + pi as f32 * (pw3 + 5.0);
+            draw_perf_pill(
+                self,
+                D2D_RECT_F {
+                    left: px,
+                    top: r2_y + 1.0,
+                    right: px + pw3,
+                    bottom: r2_y + row_h - 1.0,
+                },
+                lbl,
+                snap.power_mode == mode,
+                PerfClick::SetPowerMode(mode),
+            );
+        }
+
+        // --- Row 3: Cooling Policy (Fan Öncelikli | Pasif) ---
+        let r3_y = r2_y + row_h + 5.0;
+        self.draw_left_text(
+            crate::i18n::t("Soğutma", "Cooling"),
+            D2D_RECT_F {
+                left: left + pad + 2.0,
+                top: r3_y,
+                right: left + pad + lbl_w,
+                bottom: r3_y + row_h,
+            },
+            &self.text_brush,
+        );
+        let cw2 = (p_avail - 5.0) * 0.5;
+        draw_perf_pill(
+            self,
+            D2D_RECT_F {
+                left: left + pad + lbl_w + 4.0,
+                top: r3_y + 1.0,
+                right: left + pad + lbl_w + 4.0 + cw2,
+                bottom: r3_y + row_h - 1.0,
+            },
+            crate::i18n::t("Etkin Fan (Hızlı Soğutma)", "Active Fan (Max Cooling)"),
+            snap.cooling_active,
+            PerfClick::SetCoolingPolicy(true),
+        );
+        draw_perf_pill(
+            self,
+            D2D_RECT_F {
+                left: left + pad + lbl_w + 4.0 + cw2 + 5.0,
+                top: r3_y + 1.0,
+                right: left + pad + inner_w,
+                bottom: r3_y + row_h - 1.0,
+            },
+            crate::i18n::t("Pasif (Sessiz Fan)", "Passive (Quiet Fan)"),
+            !snap.cooling_active,
+            PerfClick::SetCoolingPolicy(false),
+        );
+
+        // --- Row 4: CPU Max Cap (%60 | %80 | %99 Turbo Kapat | %100) ---
+        let r4_y = r3_y + row_h + 5.0;
+        self.draw_left_text(
+            crate::i18n::t("CPU Tavan", "CPU Cap"),
+            D2D_RECT_F {
+                left: left + pad + 2.0,
+                top: r4_y,
+                right: left + pad + lbl_w,
+                bottom: r4_y + row_h,
+            },
+            &self.text_brush,
+        );
+        let caps: [(&str, u8, f32); 4] = [
+            ("%60", 60, 0.18),
+            ("%80", 80, 0.18),
+            (crate::i18n::t("%99 · Turbo ✕", "99% · No Turbo"), 99, 0.42),
+            ("%100", 100, 0.22),
+        ];
+        let mut cx = left + pad + lbl_w + 4.0;
+        let cap_gap = 4.0;
+        let cap_total = p_avail - cap_gap * 3.0;
+        for (lbl, pct, frac) in caps {
+            let bw = cap_total * frac;
+            draw_perf_pill(
+                self,
+                D2D_RECT_F {
+                    left: cx,
+                    top: r4_y + 1.0,
+                    right: cx + bw,
+                    bottom: r4_y + row_h - 1.0,
+                },
+                lbl,
+                snap.cpu_max_pct == pct,
+                PerfClick::SetCpuMaxPct(pct),
+            );
+            cx += bw + cap_gap;
+        }
+
+        // --- Row 5 (Footer): Feedback + [Pilde Oto Eco] + [Oyun Boost] + [OEM Hub] ---
+        let foot_h = 22.0;
+        let foot_y = top + h - foot_h - 5.0;
+        let has_oem = snap.oem_hub.is_some();
+        let oem_w = if has_oem { 86.0 } else { 0.0 };
+        let boost_w = 96.0;
+        let eco_w = 98.0;
+        let right_block = eco_w + boost_w + oem_w + if has_oem { 10.0 } else { 5.0 };
+
+        if let Some((ref msg, _)) = snap.clean_feedback {
+            self.draw_left_text(
+                msg,
+                D2D_RECT_F {
+                    left: left + pad + 2.0,
+                    top: foot_y,
+                    right: left + pad + inner_w - right_block - 6.0,
+                    bottom: foot_y + foot_h,
+                },
+                &self.accent_brush,
+            );
+        } else {
+            self.draw_left_text(
+                crate::i18n::t("Güvenli · Sürücüsüz Termal Kontrol", "Safe · Driverless Thermal Control"),
+                D2D_RECT_F {
+                    left: left + pad + 2.0,
+                    top: foot_y,
+                    right: left + pad + inner_w - right_block - 6.0,
+                    bottom: foot_y + foot_h,
+                },
+                &self.subtext_brush,
+            );
+        }
+
+        let mut bx = left + pad + inner_w - right_block;
+        draw_perf_pill(
+            self,
+            D2D_RECT_F {
+                left: bx,
+                top: foot_y,
+                right: bx + eco_w,
+                bottom: foot_y + foot_h,
+            },
+            crate::i18n::t("Pilde Oto Eco", "Auto Bat Eco"),
+            config.auto_eco_on_battery,
+            PerfClick::ToggleAutoEcoBattery,
+        );
+        bx += eco_w + 5.0;
+
+        draw_perf_pill(
+            self,
+            D2D_RECT_F {
+                left: bx,
+                top: foot_y,
+                right: bx + boost_w,
+                bottom: foot_y + foot_h,
+            },
+            crate::i18n::t("⚡ Oyun Boost", "⚡ Game Boost"),
+            true,
+            PerfClick::RunGameBoost,
+        );
+        bx += boost_w + 5.0;
+
+        if let Some(ref oem) = snap.oem_hub {
+            let short_oem = match oem.brand {
+                crate::sysmon::OemBrand::Omen => "OMEN Hub",
+                crate::sysmon::OemBrand::ArmouryCrate => "Armoury",
+                crate::sysmon::OemBrand::LenovoVantage => "Vantage",
+                crate::sysmon::OemBrand::MsiCenter => "MSI Center",
+                crate::sysmon::OemBrand::NitroSense => "NitroSense",
+                crate::sysmon::OemBrand::PredatorSense => "Predator",
+                crate::sysmon::OemBrand::Alienware => "Alienware",
+                _ => "OEM Hub",
+            };
+            draw_perf_pill(
+                self,
+                D2D_RECT_F {
+                    left: bx,
+                    top: foot_y,
+                    right: bx + oem_w,
+                    bottom: foot_y + foot_h,
+                },
+                short_oem,
+                false,
+                PerfClick::OpenOemHub,
+            );
+        }
     }
 }

@@ -82,6 +82,9 @@ pub struct SystemSnapshot {
     pub gpu_temp_c: Option<u32>,
     pub gpu_vram_used_gb: Option<f64>,
     pub gpu_vram_total_gb: Option<f64>,
+    pub gpu_fan_pct: Option<u8>,
+    pub gpu_power_w: Option<f32>,
+    pub gpu_clock_mhz: Option<u32>,
     pub gpu_history: Vec<f32>,
     pub ram_pct: f32,
     pub ram_used_gb: f64,
@@ -92,6 +95,9 @@ pub struct SystemSnapshot {
     pub disks: Vec<DiskInfo>,
     pub uptime_secs: u64,
     pub power_mode: PowerMode,
+    pub cooling_active: bool,
+    pub cpu_max_pct: u8,
+    pub oem_power_locked: bool,
     pub battery_health_pct: Option<u8>,
     pub battery_cycles: Option<u32>,
     pub clean_feedback: Option<(String, Instant)>,
@@ -108,6 +114,9 @@ impl Default for SystemSnapshot {
             gpu_temp_c: None,
             gpu_vram_used_gb: None,
             gpu_vram_total_gb: None,
+            gpu_fan_pct: None,
+            gpu_power_w: None,
+            gpu_clock_mhz: None,
             gpu_history: vec![0.0; HISTORY_LEN],
             ram_pct: 0.0,
             ram_used_gb: 0.0,
@@ -118,6 +127,9 @@ impl Default for SystemSnapshot {
             disks: Vec::new(),
             uptime_secs: 0,
             power_mode: PowerMode::Balanced,
+            cooling_active: true,
+            cpu_max_pct: 100,
+            oem_power_locked: false,
             battery_health_pct: None,
             battery_cycles: None,
             clean_feedback: None,
@@ -231,13 +243,20 @@ impl SystemMonitor {
                         continue;
                     }
 
-                    // GPU % + Temp + VRAM via NVML (only when System tab is open)
-                    let (gpu_pct, gpu_temp_c, gpu_vram_used, gpu_vram_total) =
-                        if let Some(ref client) = nvml {
-                            client.poll()
-                        } else {
-                            (None, None, None, None)
-                        };
+                    // GPU % + Temp + VRAM + Fan + Power + Clock via NVML (only when System/Performance tab is open)
+                    let (
+                        gpu_pct,
+                        gpu_temp_c,
+                        gpu_vram_used,
+                        gpu_vram_total,
+                        gpu_fan_pct,
+                        gpu_power_w,
+                        gpu_clock_mhz,
+                    ) = if let Some(ref client) = nvml {
+                        client.poll()
+                    } else {
+                        (None, None, None, None, None, None, None)
+                    };
                     gpu_hist.pop_front();
                     gpu_hist.push_back(gpu_pct.unwrap_or(0.0));
 
@@ -279,6 +298,9 @@ impl SystemMonitor {
                         g.gpu_temp_c = gpu_temp_c;
                         g.gpu_vram_used_gb = gpu_vram_used;
                         g.gpu_vram_total_gb = gpu_vram_total;
+                        g.gpu_fan_pct = gpu_fan_pct;
+                        g.gpu_power_w = gpu_power_w;
+                        g.gpu_clock_mhz = gpu_clock_mhz;
                         g.gpu_history.clear();
                         g.gpu_history.extend(gpu_hist.iter().copied());
                         g.ram_pct = ram_pct;
@@ -330,10 +352,158 @@ impl SystemMonitor {
     }
 
     pub fn set_power_mode(&self, mode: PowerMode) {
-        apply_windows_power_mode(mode);
+        let applied = apply_windows_power_mode(mode);
         if let Ok(mut g) = self.state.lock() {
-            g.power_mode = mode;
+            if applied {
+                g.power_mode = mode;
+                g.oem_power_locked = false;
+            } else {
+                g.oem_power_locked = true;
+                g.clean_feedback = Some((
+                    String::from(crate::i18n::t(
+                        "Güç modu OEM tarafından yönetiliyor",
+                        "Power mode managed by OEM Hub",
+                    )),
+                    Instant::now(),
+                ));
+            }
         }
+    }
+
+    pub fn set_cooling_policy_async(&self, active: bool) {
+        let store = Arc::clone(&self.state);
+        let hwnd_raw = self.hwnd_raw;
+        if let Ok(mut g) = store.lock() {
+            g.cooling_active = active;
+        }
+        let _ = thread::Builder::new()
+            .name("cooling-policy".to_string())
+            .spawn(move || {
+                let val = if active { "1" } else { "0" };
+                let ok = apply_powercfg_subproc("SYSCOOLPOL", val);
+                let msg = if ok {
+                    if active {
+                        crate::i18n::t("✓ Soğutma: Etkin (Fan)", "✓ Cooling: Active (Fan)")
+                    } else {
+                        crate::i18n::t("✓ Soğutma: Sessiz (Pasif)", "✓ Cooling: Quiet (Passive)")
+                    }
+                } else {
+                    crate::i18n::t("Soğutma ayarı OEM kilitli", "Cooling locked by OEM")
+                };
+                if let Ok(mut g) = store.lock() {
+                    g.clean_feedback = Some((String::from(msg), Instant::now()));
+                }
+                unsafe {
+                    let _ = PostMessageW(
+                        HWND(hwnd_raw as *mut _),
+                        WM_APP_SYSMON_UPDATE,
+                        WPARAM(0),
+                        LPARAM(0),
+                    );
+                }
+            });
+    }
+
+    pub fn set_cpu_max_pct_async(&self, pct: u8) {
+        let clamped = pct.clamp(50, 100);
+        let store = Arc::clone(&self.state);
+        let hwnd_raw = self.hwnd_raw;
+        if let Ok(mut g) = store.lock() {
+            g.cpu_max_pct = clamped;
+        }
+        let _ = thread::Builder::new()
+            .name("cpu-cap".to_string())
+            .spawn(move || {
+                let s_val = clamped.to_string();
+                let ok = apply_powercfg_subproc("PROCTHROTTLEMAX", &s_val);
+                let msg = if ok {
+                    if clamped == 99 {
+                        String::from(crate::i18n::t(
+                            "✓ CPU %99 (Turbo Kapalı)",
+                            "✓ CPU 99% (Turbo Off)",
+                        ))
+                    } else {
+                        format!(
+                            "✓ CPU {} %{}",
+                            crate::i18n::t("Tavan", "Cap"),
+                            clamped
+                        )
+                    }
+                } else {
+                    String::from(crate::i18n::t("CPU tavanı uygulanamadı", "CPU cap unavailable"))
+                };
+                logger::info("sysmon", format!("CPU tavan limiti uygulandı: %{clamped} (ok={ok})"));
+                if let Ok(mut g) = store.lock() {
+                    g.clean_feedback = Some((msg, Instant::now()));
+                }
+                unsafe {
+                    let _ = PostMessageW(
+                        HWND(hwnd_raw as *mut _),
+                        WM_APP_SYSMON_UPDATE,
+                        WPARAM(0),
+                        LPARAM(0),
+                    );
+                }
+            });
+    }
+
+    pub fn run_game_boost_async(&self) {
+        let store = Arc::clone(&self.state);
+        let hwnd_raw = self.hwnd_raw;
+        if let Ok(mut g) = store.lock() {
+            g.clean_feedback = Some((
+                String::from(crate::i18n::t("Oyun Boost uygulanıyor...", "Applying Game Boost...")),
+                Instant::now(),
+            ));
+        }
+        unsafe {
+            let _ = PostMessageW(
+                HWND(hwnd_raw as *mut _),
+                WM_APP_SYSMON_UPDATE,
+                WPARAM(0),
+                LPARAM(0),
+            );
+        }
+        let _ = thread::Builder::new()
+            .name("game-boost".to_string())
+            .spawn(move || {
+                let freed = trim_system_working_sets();
+                let _ = apply_windows_power_mode(PowerMode::Performance);
+                let _ = apply_powercfg_subproc("SYSCOOLPOL", "1");
+                let _ = apply_powercfg_subproc("PROCTHROTTLEMAX", "100");
+                let (ram_pct, ram_used_gb, ram_total_gb) = read_ram();
+                let mb = freed / (1024 * 1024);
+                let msg = if mb > 0 {
+                    format!(
+                        "✓ Boost: {} MB RAM + {}",
+                        mb,
+                        crate::i18n::t("Performans", "Perf")
+                    )
+                } else {
+                    String::from(crate::i18n::t(
+                        "✓ Boost: Performans + Etkin Fan",
+                        "✓ Boost: Perf + Active Fan",
+                    ))
+                };
+                logger::info("sysmon", format!("Game Boost tamamlandı: {msg}"));
+                if let Ok(mut g) = store.lock() {
+                    g.ram_pct = ram_pct;
+                    g.ram_used_gb = ram_used_gb;
+                    g.ram_total_gb = ram_total_gb;
+                    g.power_mode = PowerMode::Performance;
+                    g.cooling_active = true;
+                    g.cpu_max_pct = 100;
+                    g.clean_feedback = Some((msg, Instant::now()));
+                }
+                unsafe {
+                    let _ = PostMessageW(
+                        HWND(hwnd_raw as *mut _),
+                        WM_APP_SYSMON_UPDATE,
+                        WPARAM(0),
+                        LPARAM(0),
+                    );
+                }
+            });
     }
 
     pub fn launch_oem_hub(&self) {
@@ -976,7 +1146,33 @@ fn read_windows_power_mode() -> PowerMode {
     PowerMode::Balanced
 }
 
-fn apply_windows_power_mode(mode: PowerMode) {
+fn apply_powercfg_subproc(setting_alias: &str, value: &str) -> bool {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let ac = std::process::Command::new("powercfg")
+        .args(["/setacvalueindex", "SCHEME_CURRENT", "SUB_PROCESSOR", setting_alias, value])
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    let dc = std::process::Command::new("powercfg")
+        .args(["/setdcvalueindex", "SCHEME_CURRENT", "SUB_PROCESSOR", setting_alias, value])
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    let act = std::process::Command::new("powercfg")
+        .args(["/setactive", "SCHEME_CURRENT"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    (ac || dc) && act
+}
+
+fn apply_windows_power_mode(mode: PowerMode) -> bool {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let guid = match mode {
         PowerMode::Efficiency => OVERLAY_EFFICIENCY,
         PowerMode::Balanced => OVERLAY_BALANCED,
@@ -989,15 +1185,31 @@ fn apply_windows_power_mode(mode: PowerMode) {
                 let res = func(&guid);
                 if res == 0 {
                     logger::info("sysmon", format!("Windows güç modu değiştirildi: {:?}", mode));
-                    return;
+                    return true;
                 }
                 logger::warn(
                     "sysmon",
-                    format!("PowerSetActiveOverlayScheme hata kodu: {}", res),
+                    format!("PowerSetActiveOverlayScheme hata kodu: {}, klasik güç planı deneniyor.", res),
                 );
             }
         }
     }
+    // Fallback to classic Windows Power Schemes when OEM/custom scheme disables overlay slider
+    let scheme_guid = match mode {
+        PowerMode::Efficiency => "a1841308-3541-4fab-bc81-f71556f20b4a",
+        PowerMode::Balanced => "381b4222-f694-41f0-9685-ff5bb260df2e",
+        PowerMode::Performance => "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c",
+    };
+    let ok = std::process::Command::new("powercfg")
+        .args(["/setactive", scheme_guid])
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if ok {
+        logger::info("sysmon", format!("Klasik Windows güç planına geçildi: {:?}", mode));
+    }
+    ok
 }
 
 fn ft_to_u64(ft: FILETIME) -> u64 {
@@ -1183,11 +1395,18 @@ type FnNvmlGetUtil = unsafe extern "C" fn(*mut c_void, *mut NvmlUtilization) -> 
 type FnNvmlGetTemp = unsafe extern "C" fn(*mut c_void, u32, *mut u32) -> i32;
 type FnNvmlGetMem = unsafe extern "C" fn(*mut c_void, *mut NvmlMemory) -> i32;
 
+type FnNvmlGetFan = unsafe extern "C" fn(*mut c_void, *mut u32) -> i32;
+type FnNvmlGetPower = unsafe extern "C" fn(*mut c_void, *mut u32) -> i32;
+type FnNvmlGetClock = unsafe extern "C" fn(*mut c_void, u32, *mut u32) -> i32;
+
 struct NvmlClient {
     device: *mut c_void,
     get_util: FnNvmlGetUtil,
     get_temp: FnNvmlGetTemp,
     get_mem: Option<FnNvmlGetMem>,
+    get_fan: Option<FnNvmlGetFan>,
+    get_power: Option<FnNvmlGetPower>,
+    get_clock: Option<FnNvmlGetClock>,
 }
 
 unsafe impl Send for NvmlClient {}
@@ -1219,6 +1438,15 @@ impl NvmlClient {
             let get_mem: Option<FnNvmlGetMem> =
                 GetProcAddress(hmod, s!("nvmlDeviceGetMemoryInfo"))
                     .map(|p| std::mem::transmute(p));
+            let get_fan: Option<FnNvmlGetFan> =
+                GetProcAddress(hmod, s!("nvmlDeviceGetFanSpeed"))
+                    .map(|p| std::mem::transmute(p));
+            let get_power: Option<FnNvmlGetPower> =
+                GetProcAddress(hmod, s!("nvmlDeviceGetPowerUsage"))
+                    .map(|p| std::mem::transmute(p));
+            let get_clock: Option<FnNvmlGetClock> =
+                GetProcAddress(hmod, s!("nvmlDeviceGetClockInfo"))
+                    .map(|p| std::mem::transmute(p));
 
             if init_fn() != 0 {
                 return None;
@@ -1232,11 +1460,24 @@ impl NvmlClient {
                 get_util,
                 get_temp,
                 get_mem,
+                get_fan,
+                get_power,
+                get_clock,
             })
         }
     }
 
-    fn poll(&self) -> (Option<f32>, Option<u32>, Option<f64>, Option<f64>) {
+    fn poll(
+        &self,
+    ) -> (
+        Option<f32>,
+        Option<u32>,
+        Option<f64>,
+        Option<f64>,
+        Option<u8>,
+        Option<f32>,
+        Option<u32>,
+    ) {
         unsafe {
             let mut util = NvmlUtilization { gpu: 0, memory: 0 };
             let pct = if (self.get_util)(self.device, &mut util) == 0 {
@@ -1265,7 +1506,31 @@ impl NvmlClient {
             } else {
                 (None, None)
             };
-            (pct, temp_c, vram_used, vram_total)
+            let fan_pct = self.get_fan.and_then(|f| {
+                let mut v = 0u32;
+                if f(self.device, &mut v) == 0 && v <= 100 {
+                    Some(v as u8)
+                } else {
+                    None
+                }
+            });
+            let power_w = self.get_power.and_then(|f| {
+                let mut mw = 0u32;
+                if f(self.device, &mut mw) == 0 && mw > 0 && mw < 1_000_000 {
+                    Some(mw as f32 / 1000.0)
+                } else {
+                    None
+                }
+            });
+            let clock_mhz = self.get_clock.and_then(|f| {
+                let mut mhz = 0u32;
+                if f(self.device, 0, &mut mhz) == 0 && mhz > 0 && mhz < 6000 {
+                    Some(mhz)
+                } else {
+                    None
+                }
+            });
+            (pct, temp_c, vram_used, vram_total, fan_pct, power_w, clock_mhz)
         }
     }
 }

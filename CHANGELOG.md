@@ -5,6 +5,24 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ---
 
+## [v1.12.0] - 2026-12-15
+
+### 🇬🇧 English — Added
+- **New Modular Tab #11 — Performance & Thermal (`src/sysmon.rs`, `src/icons.rs`, `src/renderer_pages.rs`):** Added a dedicated fan-icon **Thermal / Performance** tab (reorderable & toggleable in *Settings → Tabs*) with zero third-party kernel drivers (100% BYOVD-free, Medium Integrity, Anti-Cheat safe):
+  - **Live GPU Thermal, Fan %, Power (W) & Clock (MHz) Telemetry:** Extended `nvml.dll` polling to show live GPU temperature, fan speed %, wattage, and graphics clock alongside CPU/RAM load.
+  - **Dual-Layer Power Mode + OEM Lock Detection:** Switches Windows Overlay power modes (`Quiet / Eco · Balanced · Performance`) with automatic fallback to classic Windows Power Schemes (`powercfg /setactive`), and notifies cleanly when power policy is managed by an OEM hub.
+  - **Cooling Policy & CPU Max Cap:** 1-click toggle between **Active Fan (Max Cooling)** and **Passive (Quiet Fan)** cooling policy (`SYSCOOLPOL`), plus **CPU Max Cap (`60% · 80% · 99% No Turbo · 100%`)** (`PROCTHROTTLEMAX`) to instantly cut laptop heat & fan noise.
+  - **Auto Battery Eco + ⚡ Game Boost + OEM Hub Shortcut:** Includes an **Auto Bat Eco** toggle, a 1-click **⚡ Game Boost** action (trims background RAM + activates Performance + Active Fan + 100% CPU), and a direct shortcut to your detected OEM Control Hub (OMEN Gaming Hub, Vantage, Armoury Crate, MSI Center, etc.).
+
+### 🇹🇷 Türkçe — Eklenenler
+- **Yeni 11. Modüler Sekme — Performans & Termal (`src/sysmon.rs`, `src/icons.rs`, `src/renderer_pages.rs`):** Üst sekme çubuğuna fan ikonlu yeni **Termal / Performans** sekmesi eklendi (*Ayarlar → Sekmeler*'den sıralanıp açılıp kapatılabilir; sıfır 3. parti sürücü / BYOVD yok, Anti-Cheat ve Defender ile %100 uyumlu):
+  - **Canlı GPU Sıcaklık, Fan %, Güç (W) & Saat (MHz) Telemetrisi:** `nvml.dll` üzerinden canlı GPU sıcaklığı, fan yüzdesi, anlık Watt tüketimi ve MHz hızı.
+  - **Çift Katmanlı Güç Modu + OEM Kilit Algılama:** *Sessiz / Eco · Dengeli · Performans* geçişleri hem Windows Overlay hem de klasik güç planı (`powercfg`) yedeğiyle çalışır; OEM uygulaması kilitliyse kullanıcıyı bilgilendirir.
+  - **Soğutma İlkesi & CPU Tavan Limiti:** Tek tıkla **Etkin Fan (Hızlı Soğutma)** / **Pasif (Sessiz Fan)** (`SYSCOOLPOL`) ve **CPU Tavan (`%60 · %80 · %99 Turbo ✕ · %100`)** (`PROCTHROTTLEMAX`) ile laptop sıcaklığını ve fan sesini anında düşürme.
+  - **Pilde Oto Eco + ⚡ Oyun Boost + OEM Merkezi:** **Pilde Oto Eco** anahtarı, tek tıkla RAM boşaltıp Performans + Etkin Fan açan **⚡ Oyun Boost** ve algılanan üretici kontrol merkezine (OMEN Hub, Vantage, Armoury Crate vb.) doğrudan kısayol.
+
+---
+
 ## [v1.11.3] - 2026-12-15
 
 ### 🇬🇧 English — Fixed

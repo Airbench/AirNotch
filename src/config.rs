@@ -15,7 +15,7 @@ const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const DWM_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\DWM");
 const APP_VALUE: PCWSTR = w!("AirNotch");
 
-pub const NUM_TABS: usize = 10;
+pub const NUM_TABS: usize = 11;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CustomGradient {
@@ -95,6 +95,8 @@ pub struct AppConfig {
     pub frame_rate_mode: u8,
     /// Automatically cap animations to 60 FPS while running on laptop battery
     pub battery_saver_60hz: bool,
+    /// Automatically switch power mode to Efficiency when running on battery
+    pub auto_eco_on_battery: bool,
 
     // --- Interaction & Gestures ---
     /// 0 = Hover, 1 = Click to Open
@@ -133,7 +135,7 @@ impl Default for AppConfig {
             border_glow: 70,
             ambient_glow: 75,
             pastel_border: true,
-            tab_order: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+            tab_order: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
             tab_enabled: [true; NUM_TABS],
             last_tab: 0,
             music_player: String::from("auto"),
@@ -167,6 +169,7 @@ impl Default for AppConfig {
             x_offset: 0,
             frame_rate_mode: 0,
             battery_saver_60hz: true,
+            auto_eco_on_battery: false,
 
             vault_menu_style: 0,
             open_trigger: 0,
@@ -719,7 +722,7 @@ impl AppConfig {
         let custom_hex = format_hex_rgb(self.custom_accent);
 
         let body = format!(
-            "{{\n  \"version\": 3,\n  \"appearance\": {{\n    \"frost_level\": {},\n    \"border_glow\": {},\n    \"ambient_glow\": {},\n    \"pastel_border\": {},\n    \"fast_animation\": {},\n    \"eye_style\": \"{}\",\n    \"eye_follow_mouse\": {},\n    \"eye_notif_react\": {},\n    \"accent_mode\": \"{}\",\n    \"custom_accent\": \"{}\",\n    \"saved_colors\": {},\n    \"gradient_mode\": \"{}\",\n    \"saved_gradients\": {},\n    \"gradient_target\": {},\n    \"gradient_animated\": {},\n    \"audio_reactive_border\": {}\n  }},\n  \"display\": {{\n    \"monitor_index\": {},\n    \"notch_style\": {},\n    \"follow_mouse_monitor\": {},\n    \"scale_pct\": {},\n    \"x_offset\": {},\n    \"frame_rate_mode\": {},\n    \"battery_saver_60hz\": {}\n  }},\n  \"tabs\": {{\n    \"order\": {},\n    \"enabled\": {},\n    \"last_tab\": {}\n  }},\n  \"behavior\": {{\n    \"auto_hide_fullscreen\": {},\n    \"hud_enabled\": {},\n    \"open_trigger\": {},\n    \"vault_menu_style\": {},\n    \"hover_delay_ms\": {},\n    \"compact_scroll_action\": {},\n    \"music_player\": \"{}\",\n    \"idle_eyes_secs\": {},\n    \"sneak_peek\": {},\n    \"vinyl_art\": {}\n  }},\n  \"privacy\": {{\n    \"streamer_mode\": {},\n    \"gaming_mode\": {},\n    \"dnd_mode\": {},\n    \"privacy_dots\": {},\n    \"hud_glow\": {},\n    \"hud_lock_keys\": {},\n    \"usb_popup_enabled\": {},\n    \"debug_hud_enabled\": {}\n  }},\n  \"system\": {{\n    \"hotkey_mode\": \"{}\",\n    \"language\": \"{}\",\n    \"console_snippets\": {}\n  }}\n}}\n",
+            "{{\n  \"version\": 3,\n  \"appearance\": {{\n    \"frost_level\": {},\n    \"border_glow\": {},\n    \"ambient_glow\": {},\n    \"pastel_border\": {},\n    \"fast_animation\": {},\n    \"eye_style\": \"{}\",\n    \"eye_follow_mouse\": {},\n    \"eye_notif_react\": {},\n    \"accent_mode\": \"{}\",\n    \"custom_accent\": \"{}\",\n    \"saved_colors\": {},\n    \"gradient_mode\": \"{}\",\n    \"saved_gradients\": {},\n    \"gradient_target\": {},\n    \"gradient_animated\": {},\n    \"audio_reactive_border\": {}\n  }},\n  \"display\": {{\n    \"monitor_index\": {},\n    \"notch_style\": {},\n    \"follow_mouse_monitor\": {},\n    \"scale_pct\": {},\n    \"x_offset\": {},\n    \"frame_rate_mode\": {},\n    \"battery_saver_60hz\": {},\n    \"auto_eco_on_battery\": {}\n  }},\n  \"tabs\": {{\n    \"order\": {},\n    \"enabled\": {},\n    \"last_tab\": {}\n  }},\n  \"behavior\": {{\n    \"auto_hide_fullscreen\": {},\n    \"hud_enabled\": {},\n    \"open_trigger\": {},\n    \"vault_menu_style\": {},\n    \"hover_delay_ms\": {},\n    \"compact_scroll_action\": {},\n    \"music_player\": \"{}\",\n    \"idle_eyes_secs\": {},\n    \"sneak_peek\": {},\n    \"vinyl_art\": {}\n  }},\n  \"privacy\": {{\n    \"streamer_mode\": {},\n    \"gaming_mode\": {},\n    \"dnd_mode\": {},\n    \"privacy_dots\": {},\n    \"hud_glow\": {},\n    \"hud_lock_keys\": {},\n    \"usb_popup_enabled\": {},\n    \"debug_hud_enabled\": {}\n  }},\n  \"system\": {{\n    \"hotkey_mode\": \"{}\",\n    \"language\": \"{}\",\n    \"console_snippets\": {}\n  }}\n}}\n",
             self.frost_level,
             self.border_glow,
             self.ambient_glow,
@@ -743,6 +746,7 @@ impl AppConfig {
             self.x_offset,
             self.frame_rate_mode,
             self.battery_saver_60hz,
+            self.auto_eco_on_battery,
             order_json,
             enabled_json,
             self.last_tab,
@@ -1092,6 +1096,9 @@ fn parse_json_config(content: &str, cfg: &mut AppConfig) {
     }
     if let Some(v) = json_find_raw(content, "battery_saver_60hz").and_then(|s| s.parse().ok()) {
         cfg.battery_saver_60hz = v;
+    }
+    if let Some(v) = json_find_raw(content, "auto_eco_on_battery").and_then(|s| s.parse().ok()) {
+        cfg.auto_eco_on_battery = v;
     }
     if let Some(v) = json_find_raw(content, "open_trigger").and_then(|s| s.parse::<u8>().ok()) {
         cfg.open_trigger = v.min(1);

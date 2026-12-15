@@ -35,8 +35,8 @@ use fullscreen::is_fullscreen_active;
 use hud::{SystemHud, WM_APP_HUD_UPDATE};
 use media::{MediaAction, MediaCommand, MediaController, WM_APP_MEDIA_UPDATE};
 use renderer::{
-    ClipClick, ConsoleClick, IslandMode, IslandRenderer, IslandTab, NotifClick, PowerAction,
-    SettingsClick, SystemClick, CANVAS_LOGICAL_H, CANVAS_LOGICAL_W,
+    ClipClick, ConsoleClick, IslandMode, IslandRenderer, IslandTab, NotifClick, PerfClick,
+    PowerAction, SettingsClick, SystemClick, CANVAS_LOGICAL_H, CANVAS_LOGICAL_W,
 };
 use shelf::{
     FileShelf, WM_APP_SHELF_DRAG_ENTER, WM_APP_SHELF_DRAG_LEAVE, WM_APP_SHELF_UPDATED,
@@ -1513,7 +1513,7 @@ unsafe extern "system" fn wnd_proc(
                                         }
                                     }
                                     SettingsClick::ResetTabOrder => {
-                                        s.config.tab_order = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+                                        s.config.tab_order = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
                                         s.config.tab_enabled = [true; NUM_TABS];
                                         s.config.save();
                                     }
@@ -2075,6 +2075,33 @@ unsafe extern "system" fn wnd_proc(
                                     }
                                 }
                             }
+                        } else if s.active_tab == IslandTab::Performance {
+                            if let Some(click) = s.renderer.hit_test_perf_click(x, y) {
+                                match click {
+                                    PerfClick::SetPowerMode(mode) => {
+                                        s.renderer.set_power_mode(mode);
+                                    }
+                                    PerfClick::SetCoolingPolicy(active) => {
+                                        s.renderer.set_cooling_policy_async(active);
+                                    }
+                                    PerfClick::SetCpuMaxPct(pct) => {
+                                        s.renderer.set_cpu_max_pct_async(pct);
+                                    }
+                                    PerfClick::ToggleAutoEcoBattery => {
+                                        s.config.auto_eco_on_battery = !s.config.auto_eco_on_battery;
+                                        s.config.save();
+                                        if s.config.auto_eco_on_battery && vsync::is_on_battery() {
+                                            s.renderer.set_power_mode(sysmon::PowerMode::Efficiency);
+                                        }
+                                    }
+                                    PerfClick::RunGameBoost => {
+                                        s.renderer.run_game_boost_async();
+                                    }
+                                    PerfClick::OpenOemHub => {
+                                        s.renderer.launch_oem_hub();
+                                    }
+                                }
+                            }
                         } else if s.renderer.hit_test_launch_spotify(x, y) {
                             s.config.launch_preferred_player();
                         } else if s.renderer.hit_test_swap(x, y) {
@@ -2138,7 +2165,8 @@ unsafe extern "system" fn wnd_proc(
                     if let Some(s) = guard.as_mut() {
                         s.vsync.mark_frame_consumed();
                         let expanded = s.hovered || s.pinned_expanded;
-                        let sysmon_open = expanded && s.active_tab == IslandTab::System;
+                        let sysmon_open = expanded
+                            && matches!(s.active_tab, IslandTab::System | IslandTab::Performance);
                         let audio_open = expanded && s.active_tab == IslandTab::Audio;
                         s.renderer.set_sysmon_active(sysmon_open);
                         s.hud.set_panel_hints(audio_open, sysmon_open);
@@ -3002,6 +3030,7 @@ fn id_to_tab(id: u8) -> IslandTab {
         7 => IslandTab::Power,
         8 => IslandTab::Notifications,
         9 => IslandTab::Console,
+        10 => IslandTab::Performance,
         _ => IslandTab::Media,
     }
 }
@@ -3040,6 +3069,7 @@ fn tab_to_id(tab: IslandTab) -> Option<usize> {
         IslandTab::Power => Some(7),
         IslandTab::Notifications => Some(8),
         IslandTab::Console => Some(9),
+        IslandTab::Performance => Some(10),
         IslandTab::Settings => None,
     }
 }

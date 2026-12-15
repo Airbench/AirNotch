@@ -117,7 +117,18 @@ pub enum IslandTab {
     Power,
     Notifications,
     Console,
+    Performance,
     Settings,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PerfClick {
+    SetPowerMode(PowerMode),
+    SetCoolingPolicy(bool),
+    SetCpuMaxPct(u8),
+    ToggleAutoEcoBattery,
+    RunGameBoost,
+    OpenOemHub,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -503,6 +514,7 @@ pub struct IslandRenderer {
     debug_hud_active: bool,
     hud_bt_card_active: bool,
     sys_action_rects: Vec<(D2D_RECT_F, SystemClick)>,
+    perf_action_rects: Vec<(D2D_RECT_F, PerfClick)>,
     power_action_rects: Vec<(D2D_RECT_F, PowerAction)>,
     power_confirm: Option<(PowerAction, Instant)>,
     pub caffeine_on: bool,
@@ -898,6 +910,7 @@ impl IslandRenderer {
                 debug_hud_active: false,
                 hud_bt_card_active: false,
                 sys_action_rects: Vec::new(),
+                perf_action_rects: Vec::new(),
                 power_action_rects: Vec::new(),
                 power_confirm: None,
                 caffeine_on: false,
@@ -988,6 +1001,7 @@ impl IslandRenderer {
                 IslandTab::Power => (476.0, 126.0, 26.0, 1.0),
                 IslandTab::Notifications => (524.0, 224.0, 26.0, 1.0),
                 IslandTab::Console => (562.0, 240.0, 26.0, 1.0),
+                IslandTab::Performance => (552.0, 226.0, 26.0, 1.0),
                 IslandTab::Settings => (568.0, 248.0, 26.0, 1.0),
             },
         };
@@ -1322,6 +1336,20 @@ impl IslandRenderer {
         best_slot
     }
 
+    pub fn hit_test_perf_click(&self, client_x: i32, client_y: i32) -> Option<PerfClick> {
+        if self.expand_spring.value < 0.6 {
+            return None;
+        }
+        let lx = client_x as f32 / self.dpi_scale;
+        let ly = client_y as f32 / self.dpi_scale;
+        for &(r, click) in &self.perf_action_rects {
+            if point_in_rect(lx, ly, r) {
+                return Some(click);
+            }
+        }
+        None
+    }
+
     pub fn hit_test_system_click(&self, client_x: i32, client_y: i32) -> Option<SystemClick> {
         if self.expand_spring.value < 0.6 {
             return None;
@@ -1450,6 +1478,18 @@ impl IslandRenderer {
 
     pub fn trim_ram_async(&self) {
         self.sysmon.trim_ram_async();
+    }
+
+    pub fn set_cooling_policy_async(&self, active: bool) {
+        self.sysmon.set_cooling_policy_async(active);
+    }
+
+    pub fn set_cpu_max_pct_async(&self, pct: u8) {
+        self.sysmon.set_cpu_max_pct_async(pct);
+    }
+
+    pub fn run_game_boost_async(&self) {
+        self.sysmon.run_game_boost_async();
     }
 
     pub fn launch_oem_hub(&self) {
@@ -5169,6 +5209,9 @@ impl IslandRenderer {
                         );
                     }
                 }
+                IslandTab::Performance => {
+                    icons::draw_fan_icon(&self.d2d_ctx, cx, icon_cy, 13.5, brush);
+                }
                 IslandTab::Settings => {}
             }
         }
@@ -5301,6 +5344,7 @@ impl IslandRenderer {
         self.vault_card_rects.clear();
         self.vault_clear_rect = D2D_RECT_F::default();
         self.sys_action_rects.clear();
+        self.perf_action_rects.clear();
         self.power_action_rects.clear();
         self.notif_row_rects.clear();
         self.notif_search_rect = D2D_RECT_F::default();
@@ -5368,6 +5412,12 @@ impl IslandRenderer {
                 self.active_btn_groups = 0;
                 self.swap_btn_rect = D2D_RECT_F::default();
                 self.draw_console_page(config, left, body_top, w, body_h);
+                return;
+            }
+            IslandTab::Performance => {
+                self.active_btn_groups = 0;
+                self.swap_btn_rect = D2D_RECT_F::default();
+                self.draw_performance_page(config, left, body_top, w, body_h);
                 return;
             }
             IslandTab::Settings => {
@@ -10184,6 +10234,7 @@ fn tab_from_id(id: u8) -> IslandTab {
         7 => IslandTab::Power,
         8 => IslandTab::Notifications,
         9 => IslandTab::Console,
+        10 => IslandTab::Performance,
         _ => IslandTab::Media,
     }
 }
@@ -10200,6 +10251,7 @@ fn tab_label_tr(id: u8) -> &'static str {
         7 => crate::i18n::t("Güç", "Power"),
         8 => crate::i18n::t("Bildirim", "Alerts"),
         9 => crate::i18n::t("Konsol", "Console"),
+        10 => crate::i18n::t("Termal", "Thermal"),
         _ => "",
     }
 }
