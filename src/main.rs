@@ -249,6 +249,17 @@ fn main() -> windows::core::Result<()> {
         let shelf = FileShelf::register(hwnd);
         let hud = SystemHud::start(hwnd);
         hud.sync_config_flags(config.dnd_mode, config.hud_lock_keys, config.usb_popup_enabled);
+        if let Some(prev_crash) = logger::take_previous_crash_summary() {
+            hud.push_toast(
+                crate::i18n::t("Önceki oturumda çökme yakalandı", "Previous session crash detected")
+                    .to_string(),
+                format!(
+                    "{} · {}",
+                    crate::i18n::t("Ayarlar → Tanılama", "Settings → DevTools"),
+                    prev_crash.chars().take(42).collect::<String>()
+                ),
+            );
+        }
         apply_streamer_mode(hwnd, config.streamer_mode);
         let clipboard = ClipboardHistory::start(hwnd);
         let tray = TrayIcon::new(hwnd);
@@ -1416,6 +1427,45 @@ unsafe extern "system" fn wnd_proc(
                                                 crate::i18n::t("Dışa aktarma başarısız", "Export failed").to_string()
                                             },
                                             Instant::now() + Duration::from_millis(2600),
+                                        ));
+                                    }
+                                    SettingsClick::SetLogFilter(fid) => {
+                                        s.renderer.diag_log_filter = fid.min(2);
+                                        s.renderer.diag_log_scroll = 0.0;
+                                    }
+                                    SettingsClick::ToggleDebugHud => {
+                                        s.config.debug_hud_enabled = !s.config.debug_hud_enabled;
+                                        s.config.save();
+                                    }
+                                    SettingsClick::CopyBugReport => {
+                                        let report = logger::build_bug_report_text(
+                                            env!("CARGO_PKG_VERSION"),
+                                            s.renderer.active_refresh_hz,
+                                            s.renderer.dpi_scale(),
+                                        );
+                                        clipboard::copy_text_to_clipboard(&report);
+                                        s.renderer.settings_feedback = Some((
+                                            crate::i18n::t("Rapor panoya kopyalandı ✓", "Report copied ✓").to_string(),
+                                            Instant::now() + Duration::from_millis(2600),
+                                        ));
+                                    }
+                                    SettingsClick::OpenGitHubIssue => {
+                                        logger::open_github_bug_issue(
+                                            env!("CARGO_PKG_VERSION"),
+                                            s.renderer.active_refresh_hz,
+                                            s.renderer.dpi_scale(),
+                                        );
+                                        s.renderer.settings_feedback = Some((
+                                            crate::i18n::t("GitHub Issues açıldı ✓", "GitHub Issues opened ✓").to_string(),
+                                            Instant::now() + Duration::from_millis(2600),
+                                        ));
+                                    }
+                                    SettingsClick::ClearLogs => {
+                                        logger::clear_log();
+                                        s.renderer.diag_log_scroll = 0.0;
+                                        s.renderer.settings_feedback = Some((
+                                            crate::i18n::t("Loglar temizlendi ✓", "Logs cleared ✓").to_string(),
+                                            Instant::now() + Duration::from_millis(2400),
                                         ));
                                     }
                                     SettingsClick::MoveTabLeft(slot) => {

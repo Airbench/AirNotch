@@ -161,6 +161,7 @@ pub enum SettingsSubTab {
     EyesMedia,
     Tabs,
     Devices,
+    Diagnostics,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -192,6 +193,11 @@ pub enum SettingsClick {
     ToggleUsbPopup,
     ClearDeviceHistory,
     ExportDeviceHistory,
+    SetLogFilter(u8),
+    ToggleDebugHud,
+    CopyBugReport,
+    OpenGitHubIssue,
+    ClearLogs,
     MoveTabLeft(usize),
     MoveTabRight(usize),
     ToggleTabEnabled(u8),
@@ -414,7 +420,7 @@ pub struct IslandRenderer {
     settings_btn_rect: D2D_RECT_F,
     top_tab_slots: Vec<(usize, D2D_RECT_F, IslandTab)>,
     pub settings_subtab: SettingsSubTab,
-    settings_subtab_rects: [(D2D_RECT_F, SettingsSubTab); 6],
+    settings_subtab_rects: Vec<(D2D_RECT_F, SettingsSubTab)>,
     visual_slider_rects: [D2D_RECT_F; 6],
     settings_action_rects: Vec<(D2D_RECT_F, SettingsClick)>,
     pub settings_scroll_offset: f32,
@@ -488,6 +494,12 @@ pub struct IslandRenderer {
     pub device_history_filter: u8,
     pub device_history_scroll: f32,
     device_history_max_scroll: f32,
+    pub diag_log_filter: u8,
+    pub diag_log_scroll: f32,
+    diag_log_max_scroll: f32,
+    fps_frames: u32,
+    fps_window_start: Instant,
+    pub measured_fps: u32,
     hud_bt_card_active: bool,
     sys_action_rects: Vec<(D2D_RECT_F, SystemClick)>,
     power_action_rects: Vec<(D2D_RECT_F, PowerAction)>,
@@ -799,14 +811,7 @@ impl IslandRenderer {
                 settings_btn_rect: D2D_RECT_F::default(),
                 top_tab_slots: Vec::new(),
                 settings_subtab: SettingsSubTab::General,
-                settings_subtab_rects: [
-                    (D2D_RECT_F::default(), SettingsSubTab::General),
-                    (D2D_RECT_F::default(), SettingsSubTab::Appearance),
-                    (D2D_RECT_F::default(), SettingsSubTab::Display),
-                    (D2D_RECT_F::default(), SettingsSubTab::PrivacyHud),
-                    (D2D_RECT_F::default(), SettingsSubTab::EyesMedia),
-                    (D2D_RECT_F::default(), SettingsSubTab::Tabs),
-                ],
+                settings_subtab_rects: Vec::new(),
                 visual_slider_rects: [D2D_RECT_F::default(); 6],
                 settings_action_rects: Vec::new(),
                 settings_scroll_offset: 0.0,
@@ -883,6 +888,12 @@ impl IslandRenderer {
                 device_history_filter: 0,
                 device_history_scroll: 0.0,
                 device_history_max_scroll: 0.0,
+                diag_log_filter: 0,
+                diag_log_scroll: 0.0,
+                diag_log_max_scroll: 0.0,
+                fps_frames: 0,
+                fps_window_start: Instant::now(),
+                measured_fps: 0,
                 hud_bt_card_active: false,
                 sys_action_rects: Vec::new(),
                 power_action_rects: Vec::new(),
@@ -1227,6 +1238,9 @@ impl IslandRenderer {
         } else if self.settings_subtab == SettingsSubTab::Devices {
             self.device_history_scroll =
                 (self.device_history_scroll + step).clamp(0.0, self.device_history_max_scroll);
+        } else if self.settings_subtab == SettingsSubTab::Diagnostics {
+            self.diag_log_scroll =
+                (self.diag_log_scroll + step).clamp(0.0, self.diag_log_max_scroll);
         } else {
             self.settings_scroll_offset = (self.settings_scroll_offset + step).clamp(0.0, 130.0);
         }
@@ -1409,6 +1423,10 @@ impl IslandRenderer {
         if self.text_cache.len() > 96 {
             self.text_cache.clear();
         }
+    }
+
+    pub fn dpi_scale(&self) -> f32 {
+        self.dpi_scale
     }
 
     pub fn clean_temp_async(&self) {
@@ -2385,6 +2403,55 @@ impl IslandRenderer {
                         media.has_session(),
                         config,
                     );
+                }
+
+                // Live FPS counter + optional In-App Debug HUD Overlay strip
+                self.fps_frames = self.fps_frames.saturating_add(1);
+                let fps_el = now.duration_since(self.fps_window_start).as_secs_f32();
+                if fps_el >= 0.5 {
+                    self.measured_fps = ((self.fps_frames as f32 / fps_el).round() as u32).min(999);
+                    self.fps_frames = 0;
+                    self.fps_window_start = now;
+                }
+                if config.debug_hud_enabled {
+                    let (errs, warns) = crate::logger::error_and_warn_counts();
+                    let hud_txt = format!(
+                        "DEV · {}Hz · {} FPS · {} ERR · {} WRN · v{}",
+                        self.active_refresh_hz.max(24),
+                        self.measured_fps,
+                        errs,
+                        warns,
+                        env!("CARGO_PKG_VERSION")
+                    );
+                    let dw = 236.0_f32.min(w - 12.0).max(120.0);
+                    let dh = 15.0;
+                    let dr = D2D_RECT_F {
+                        left: left + (w - dw) * 0.5,
+                        top: top + h - dh - 2.0,
+                        right: left + (w + dw) * 0.5,
+                        bottom: top + h - 2.0,
+                    };
+                    let drr = D2D1_ROUNDED_RECT {
+                        rect: dr,
+                        radiusX: 7.5,
+                        radiusY: 7.5,
+                    };
+                    self.eq_bar_brush.SetColor(&D2D1_COLOR_F {
+                        r: 0.05,
+                        g: 0.07,
+                        b: 0.12,
+                        a: 0.86,
+                    });
+                    self.d2d_ctx.FillRoundedRectangle(&drr, &self.eq_bar_brush);
+                    let border_col = if errs > 0 {
+                        D2D1_COLOR_F { r: 0.98, g: 0.36, b: 0.36, a: 0.95 }
+                    } else {
+                        D2D1_COLOR_F { r: 0.22, g: 0.86, b: 0.98, a: 0.85 }
+                    };
+                    self.eq_bar_brush.SetColor(&border_col);
+                    self.d2d_ctx
+                        .DrawRoundedRectangle(&drr, &self.eq_bar_brush, 0.8, None);
+                    self.draw_glyph_colored(&hud_txt, dr, &self.eq_bar_brush);
                 }
             }
 
@@ -5210,14 +5277,7 @@ impl IslandRenderer {
         self.clip_clear_rect = D2D_RECT_F::default();
         self.launch_spotify_rect = D2D_RECT_F::default();
         self.visual_slider_rects = [D2D_RECT_F::default(); 6];
-        self.settings_subtab_rects = [
-            (D2D_RECT_F::default(), SettingsSubTab::General),
-            (D2D_RECT_F::default(), SettingsSubTab::Appearance),
-            (D2D_RECT_F::default(), SettingsSubTab::Display),
-            (D2D_RECT_F::default(), SettingsSubTab::PrivacyHud),
-            (D2D_RECT_F::default(), SettingsSubTab::EyesMedia),
-            (D2D_RECT_F::default(), SettingsSubTab::Tabs),
-        ];
+        self.settings_subtab_rects.clear();
         self.settings_action_rects.clear();
         self.console_action_rects.clear();
         self.shelf_card_rects.clear();

@@ -5,6 +5,22 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ---
 
+## [v1.11.0] - 2026-12-15
+
+### 🇬🇧 English — Fixed & Added
+- **Fixed Settings Crash (`src/renderer.rs`, `src/renderer_pages.rs`):** Replaced the fixed-size `[_; 6]` `settings_subtab_rects` array with a dynamic `Vec` so opening Settings with 7+ sidebar categories never panics with index-out-of-bounds.
+- **In-App DevTools Console, Debug HUD Overlay & Bug Reporter (`src/logger.rs`, `src/renderer_pages.rs`, `src/renderer.rs`):**
+  - Added an in-memory live ring-buffer logger (last 250 `INFO / WARN / ERROR / CRASH` events) plus automatic previous-session crash detection with a startup HUD alert toast.
+  - Added a new **Settings → DevTools** (`Tanılama`) tab with **`All · Err (N) · Warn (N)`** filter pills, scrollable color-coded live log stream, optional **Debug HUD** overlay strip (`DEV · Hz · FPS · ERR · WRN · vX.Y.Z`), one-click **Copy Log** diagnostic report, **Report Bug** (pre-filled GitHub Issue link), and **Clear**.
+
+### 🇹🇷 Türkçe — Düzeltilenler & Eklenenler
+- **Ayarlar Çökme Hatası Düzeltildi (`src/renderer.rs`, `src/renderer_pages.rs`):** Sabit 6 elemanlı `settings_subtab_rects` dizisi dinamik `Vec` yapısına çevrilerek 7+ kategoriyle Ayarlar açıldığında oluşan `index out of bounds` çökmesi kökten giderildi.
+- **Uygulama İçi DevTools Konsolu, Debug HUD & Hata Raporlayıcı (`src/logger.rs`, `src/renderer_pages.rs`, `src/renderer.rs`):**
+  - Bellekte canlı son 250 `INFO / WARN / ERROR / CRASH` kaydını tutan motor ve önceki oturumda çökme olduysa açılışta uyaran otomatik çökme algılayıcı eklendi.
+  - **Ayarlar → Tanılama (`DevTools`)** sekmesi eklendi: **`Tümü · Hata (N) · Uyarı (N)`** filtreleri, renk kodlu kaydırılabilir canlı log konsolu, isteğe bağlı **Debug HUD** performans/hata katmanı (`DEV · Hz · FPS · ERR · WRN`), tek tıkla **`Kopyala`** (tam tanılama raporu), **`Bug Bildir`** (hazır dolu GitHub Issue açar) ve **`Temizle`**.
+
+---
+
 ## [v1.10.0] - 2026-12-15
 
 ### 🇬🇧 English — Added

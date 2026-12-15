@@ -1,15 +1,59 @@
 use std::backtrace::Backtrace;
+use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 use windows::Win32::System::Diagnostics::Debug::{
     SetUnhandledExceptionFilter, EXCEPTION_CONTINUE_SEARCH, EXCEPTION_POINTERS,
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
+const MAX_RING_ENTRIES: usize = 250;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogLevel {
+    Info,
+    Warn,
+    Error,
+    Crash,
+}
+
+impl LogLevel {
+    pub fn from_str(s: &str) -> Self {
+        match s {
+            "CRASH" => LogLevel::Crash,
+            "ERROR" => LogLevel::Error,
+            "WARN" => LogLevel::Warn,
+            _ => LogLevel::Info,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LogLevel::Info => "INFO",
+            LogLevel::Warn => "WARN",
+            LogLevel::Error => "ERR",
+            LogLevel::Crash => "CRASH",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct LogEntry {
+    pub time: String,
+    pub level: LogLevel,
+    pub tag: String,
+    pub msg: String,
+}
+
 static LOGGER: OnceLock<Mutex<Option<BufWriter<File>>>> = OnceLock::new();
+static RING_LOGS: OnceLock<Mutex<VecDeque<LogEntry>>> = OnceLock::new();
+static ERROR_COUNT: AtomicU32 = AtomicU32::new(0);
+static WARN_COUNT: AtomicU32 = AtomicU32::new(0);
+static PREV_CRASH_SUMMARY: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 
 pub fn log_dir() -> PathBuf {
     let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".to_string());
@@ -54,7 +98,42 @@ fn timestamp_str() -> String {
     }
 }
 
+fn short_time_str() -> String {
+    unsafe {
+        let st = GetLocalTime();
+        format!("{:02}:{:02}:{:02}", st.wHour, st.wMinute, st.wSecond)
+    }
+}
+
+fn push_ring_entry(level_str: &str, tag: &str, msg: &str) {
+    let lvl = LogLevel::from_str(level_str);
+    match lvl {
+        LogLevel::Error | LogLevel::Crash => {
+            ERROR_COUNT.fetch_add(1, Ordering::Relaxed);
+        }
+        LogLevel::Warn => {
+            WARN_COUNT.fetch_add(1, Ordering::Relaxed);
+        }
+        LogLevel::Info => {}
+    }
+    let first_line = msg.lines().next().unwrap_or(msg).trim().to_string();
+    let entry = LogEntry {
+        time: short_time_str(),
+        level: lvl,
+        tag: tag.to_string(),
+        msg: first_line,
+    };
+    let ring = RING_LOGS.get_or_init(|| Mutex::new(VecDeque::with_capacity(MAX_RING_ENTRIES)));
+    if let Ok(mut g) = ring.try_lock() {
+        g.push_front(entry);
+        if g.len() > MAX_RING_ENTRIES {
+            g.pop_back();
+        }
+    }
+}
+
 pub fn write_line(level: &str, tag: &str, msg: &str) {
+    push_ring_entry(level, tag, msg);
     let line = format!("[{}] [{}] [{}] {}\n", timestamp_str(), level, tag, msg);
     if let Some(lock) = LOGGER.get() {
         if let Ok(mut guard) = lock.lock() {
@@ -84,13 +163,97 @@ pub fn error(tag: &str, msg: impl AsRef<str>) {
     write_line("ERROR", tag, msg.as_ref());
 }
 
+pub fn recent_entries() -> Vec<LogEntry> {
+    let ring = RING_LOGS.get_or_init(|| Mutex::new(VecDeque::new()));
+    ring.lock()
+        .map(|g| g.iter().cloned().collect())
+        .unwrap_or_default()
+}
+
+pub fn error_and_warn_counts() -> (u32, u32) {
+    (
+        ERROR_COUNT.load(Ordering::Relaxed),
+        WARN_COUNT.load(Ordering::Relaxed),
+    )
+}
+
+pub fn take_previous_crash_summary() -> Option<String> {
+    PREV_CRASH_SUMMARY
+        .get()
+        .and_then(|m| m.lock().ok())
+        .and_then(|mut g| g.take())
+}
+
 pub fn clear_log() {
     if let Some(lock) = LOGGER.get() {
         if let Ok(mut guard) = lock.lock() {
             *guard = open_log_file(true);
         }
     }
+    if let Some(ring) = RING_LOGS.get() {
+        if let Ok(mut g) = ring.lock() {
+            g.clear();
+        }
+    }
+    ERROR_COUNT.store(0, Ordering::Relaxed);
+    WARN_COUNT.store(0, Ordering::Relaxed);
     info("logger", "Log dosyası kullanıcı tarafından temizlendi.");
+}
+
+pub fn build_bug_report_text(version: &str, monitor_hz: u32, dpi_scale: f32) -> String {
+    let (errs, warns) = error_and_warn_counts();
+    let mut out = format!(
+        "### AirNotch Diagnostic Report\n- Version: v{version}\n- Monitor: {monitor_hz} Hz @ {:.0}% DPI\n- Errors: {errs} | Warnings: {warns}\n\n### Recent Logs\n```\n",
+        dpi_scale * 100.0
+    );
+    let entries = recent_entries();
+    for e in entries.iter().take(35).rev() {
+        out.push_str(&format!(
+            "[{}] [{}] [{}] {}\n",
+            e.time,
+            e.level.label(),
+            e.tag,
+            e.msg
+        ));
+    }
+    out.push_str("```\n");
+    out
+}
+
+pub fn url_encode_query(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 2);
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            b' ' => out.push_str("%20"),
+            b'\n' => out.push_str("%0A"),
+            other => out.push_str(&format!("%{:02X}", other)),
+        }
+    }
+    out
+}
+
+pub fn open_github_bug_issue(version: &str, monitor_hz: u32, dpi_scale: f32) {
+    let entries = recent_entries();
+    let headline = entries
+        .iter()
+        .find(|e| matches!(e.level, LogLevel::Crash | LogLevel::Error))
+        .map(|e| format!("[Bug v{version}]: {}", e.msg.chars().take(72).collect::<String>()))
+        .unwrap_or_else(|| format!("[Bug v{version}]: "));
+
+    let mut body = build_bug_report_text(version, monitor_hz, dpi_scale);
+    if body.len() > 1600 {
+        body.truncate(1600);
+        body.push_str("\n...\n```\n");
+    }
+    let url = format!(
+        "https://github.com/Airbench/AirNotch/issues/new?labels=bug&title={}&body={}",
+        url_encode_query(&headline),
+        url_encode_query(&body)
+    );
+    let _ = Command::new("cmd").args(["/C", "start", "", &url]).spawn();
 }
 
 pub fn open_live_log_window() {
@@ -107,6 +270,30 @@ pub fn open_live_log_window() {
 
 pub fn open_log_folder() {
     let _ = Command::new("explorer.exe").arg(log_dir()).spawn();
+}
+
+fn scan_previous_session_crash() {
+    let Ok(content) = fs::read_to_string(log_path()) else {
+        return;
+    };
+    // Inspect only the last session block (after the last "AirNotch başlatılıyor")
+    let tail = match content.rfind("AirNotch başlatılıyor") {
+        Some(pos) => &content[pos..],
+        None => content.as_str(),
+    };
+    if let Some(crash_line) = tail.lines().find(|l| l.contains("[CRASH]")) {
+        let summary = crash_line
+            .split("[CRASH]")
+            .nth(1)
+            .unwrap_or(crash_line)
+            .trim()
+            .chars()
+            .take(110)
+            .collect::<String>();
+        let _ = PREV_CRASH_SUMMARY.set(Mutex::new(Some(summary.clone())));
+        // Seed the in-app Diagnostics console with the previous crash so the user can inspect & report it!
+        push_ring_entry("CRASH", "prev-session", &summary);
+    }
 }
 
 unsafe extern "system" fn seh_exception_filter(info_ptr: *const EXCEPTION_POINTERS) -> i32 {
@@ -126,6 +313,8 @@ unsafe extern "system" fn seh_exception_filter(info_ptr: *const EXCEPTION_POINTE
 }
 
 pub fn init() {
+    let _ = RING_LOGS.set(Mutex::new(VecDeque::with_capacity(MAX_RING_ENTRIES)));
+    scan_previous_session_crash();
     let _ = LOGGER.set(Mutex::new(open_log_file(false)));
 
     std::panic::set_hook(Box::new(|panic_info| {

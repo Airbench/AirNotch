@@ -671,6 +671,18 @@ pub fn save_dib_as_png(dib: &[u8], path: &std::path::Path) -> bool {
     }
 }
 
+pub fn copy_text_to_clipboard(text: &str) -> bool {
+    unsafe {
+        if OpenClipboard(HWND::default()).is_err() {
+            return false;
+        }
+        let _ = EmptyClipboard();
+        let res = write_clipboard_text(text);
+        let _ = CloseClipboard();
+        res
+    }
+}
+
 pub fn set_clipboard_dib(dib: &[u8]) -> bool {
     unsafe {
         if OpenClipboard(HWND::default()).is_err() {

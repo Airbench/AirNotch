@@ -36,7 +36,7 @@ impl IslandRenderer {
             None,
         );
 
-        let cats: [(SettingsSubTab, &str, (f32, f32, f32)); 7] = [
+        let cats: [(SettingsSubTab, &str, (f32, f32, f32)); 8] = [
             (SettingsSubTab::General, crate::i18n::t("Genel", "General"), (0.56, 0.56, 0.58)),
             (SettingsSubTab::Appearance, crate::i18n::t("Görünüm", "Appearance"), (0.66, 0.33, 0.97)),
             (SettingsSubTab::Display, crate::i18n::t("Ekran", "Display"), (0.37, 0.36, 0.90)),
@@ -44,6 +44,7 @@ impl IslandRenderer {
             (SettingsSubTab::EyesMedia, crate::i18n::t("Göz & Medya", "Eyes & Media"), (0.22, 0.74, 0.97)),
             (SettingsSubTab::Tabs, crate::i18n::t("Sekmeler", "Tabs"), (0.19, 0.78, 0.35)),
             (SettingsSubTab::Devices, crate::i18n::t("Cihazlar", "Devices"), (0.10, 0.76, 0.65)),
+            (SettingsSubTab::Diagnostics, crate::i18n::t("Tanılama", "DevTools"), (0.98, 0.56, 0.14)),
         ];
 
         let item_h = 25.0;
@@ -98,8 +99,8 @@ impl IslandRenderer {
             // Only register hit-test rect clamped to the visible viewport
             let hit_top = r.top.max(side_top);
             let hit_bot = r.bottom.min(side_view_bottom);
-            self.settings_subtab_rects[i] = if hit_bot > hit_top + 2.0 {
-                (
+            if hit_bot > hit_top + 2.0 {
+                self.settings_subtab_rects.push((
                     D2D_RECT_F {
                         left: r.left,
                         top: hit_top,
@@ -107,10 +108,8 @@ impl IslandRenderer {
                         bottom: hit_bot,
                     },
                     sub,
-                )
-            } else {
-                (D2D_RECT_F::default(), sub)
-            };
+                ));
+            }
             if r.bottom <= side_top || r.top >= side_view_bottom {
                 continue;
             }
@@ -191,6 +190,9 @@ impl IslandRenderer {
                 }
                 SettingsSubTab::Devices => {
                     icons::draw_usb_icon(&self.d2d_ctx, icx, icy, 11.5, &self.text_brush);
+                }
+                SettingsSubTab::Diagnostics => {
+                    icons::draw_activity_icon(&self.d2d_ctx, icx, icy, 11.5, &self.text_brush);
                 }
             }
 
@@ -312,6 +314,7 @@ impl IslandRenderer {
             }
             SettingsSubTab::Tabs => self.draw_settings_tabs(config, rx, ry_top, rw, rh),
             SettingsSubTab::Devices => self.draw_settings_devices(config, hud, rx, ry_top, rw, rh),
+            SettingsSubTab::Diagnostics => self.draw_settings_diagnostics(config, rx, ry_top, rw, rh),
         }
     }
 
@@ -3000,6 +3003,291 @@ impl IslandRenderer {
         };
         self.settings_action_rects
             .push((clear_r, SettingsClick::ClearDeviceHistory));
+        self.d2d_ctx
+            .FillRoundedRectangle(&clear_rr, self.brush_for_btn(clear_r));
+        self.eq_bar_brush.SetColor(&D2D1_COLOR_F {
+            r: 0.98,
+            g: 0.36,
+            b: 0.36,
+            a: 0.92,
+        });
+        self.d2d_ctx
+            .DrawRoundedRectangle(&clear_rr, &self.eq_bar_brush, 0.95, None);
+        self.draw_glyph_colored(
+            crate::i18n::t("Temizle", "Clear"),
+            clear_r,
+            &self.eq_bar_brush,
+        );
+    }
+
+    unsafe fn draw_settings_diagnostics(
+        &mut self,
+        config: &AppConfig,
+        rx: f32,
+        ry_top: f32,
+        rw: f32,
+        rh: f32,
+    ) {
+        use crate::logger::{error_and_warn_counts, recent_entries, LogLevel};
+
+        let (errs, warns) = error_and_warn_counts();
+
+        // Top Filter Bar: [Tümü] [Hata (N)] [Uyarı (N)]   ...   [Debug HUD]
+        let top_h = 21.0;
+        let gap = 4.0;
+        let mut fx = rx;
+        let err_lbl = format!("{} ({})", crate::i18n::t("Hata", "Err"), errs);
+        let warn_lbl = format!("{} ({})", crate::i18n::t("Uyarı", "Warn"), warns);
+        let filters: [(u8, &str, f32); 3] = [
+            (0, crate::i18n::t("Tümü", "All"), 48.0),
+            (1, &err_lbl, 64.0),
+            (2, &warn_lbl, 68.0),
+        ];
+        for (fid, lbl, bw) in filters {
+            self.draw_settings_pill(
+                D2D_RECT_F {
+                    left: fx,
+                    top: ry_top,
+                    right: fx + bw,
+                    bottom: ry_top + top_h,
+                },
+                lbl,
+                self.diag_log_filter == fid,
+                SettingsClick::SetLogFilter(fid),
+            );
+            fx += bw + gap;
+        }
+
+        let hud_w = 88.0;
+        self.draw_settings_pill(
+            D2D_RECT_F {
+                left: rx + rw - hud_w,
+                top: ry_top,
+                right: rx + rw,
+                bottom: ry_top + top_h,
+            },
+            "Debug HUD",
+            config.debug_hud_enabled,
+            SettingsClick::ToggleDebugHud,
+        );
+
+        let foot_h = 21.0;
+        let foot_y = ry_top + rh - foot_h;
+        let list_top = ry_top + top_h + 6.0;
+        let list_bottom = foot_y - 6.0;
+        let list_h = (list_bottom - list_top).max(40.0);
+
+        let all_logs = recent_entries();
+        let filtered: Vec<_> = all_logs
+            .iter()
+            .filter(|e| match self.diag_log_filter {
+                1 => matches!(e.level, LogLevel::Error | LogLevel::Crash),
+                2 => e.level == LogLevel::Warn,
+                _ => true,
+            })
+            .collect();
+
+        let row_h = 21.0;
+        let row_gap = 2.5;
+        let total_h = if filtered.is_empty() {
+            0.0
+        } else {
+            filtered.len() as f32 * row_h + (filtered.len() - 1) as f32 * row_gap
+        };
+        let max_scroll = (total_h - list_h).max(0.0);
+        self.diag_log_max_scroll = max_scroll;
+        self.diag_log_scroll = self.diag_log_scroll.clamp(0.0, max_scroll);
+
+        let clip_r = D2D_RECT_F {
+            left: rx,
+            top: list_top,
+            right: rx + rw,
+            bottom: list_bottom,
+        };
+        let list_bg_rr = D2D1_ROUNDED_RECT {
+            rect: clip_r,
+            radiusX: 10.0,
+            radiusY: 10.0,
+        };
+        self.d2d_ctx
+            .FillRoundedRectangle(&list_bg_rr, &self.btn_bg_brush);
+        self.d2d_ctx
+            .DrawRoundedRectangle(&list_bg_rr, &self.border_brush, 0.65, None);
+
+        self.d2d_ctx
+            .PushAxisAlignedClip(&clip_r, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+
+        if filtered.is_empty() {
+            let empty_msg = crate::i18n::t(
+                "Temiz — bu filtrede hata veya uyarı kaydı yok ✓",
+                "All clear — no errors or warnings in this filter ✓",
+            );
+            self.draw_glyph_colored(empty_msg, clip_r, &self.subtext_brush);
+        } else {
+            let inner_w = if max_scroll > 0.5 { rw - 14.0 } else { rw - 10.0 };
+            for (idx, entry) in filtered.iter().enumerate() {
+                let y = list_top + 4.0 + idx as f32 * (row_h + row_gap) - self.diag_log_scroll;
+                if y + row_h < list_top || y > list_bottom {
+                    continue;
+                }
+                let row_r = D2D_RECT_F {
+                    left: rx + 5.0,
+                    top: y,
+                    right: rx + 5.0 + inner_w,
+                    bottom: y + row_h,
+                };
+                let (lvl_col, bg_alpha) = match entry.level {
+                    LogLevel::Crash => (
+                        D2D1_COLOR_F { r: 1.0, g: 0.28, b: 0.34, a: 1.0 },
+                        0.22,
+                    ),
+                    LogLevel::Error => (
+                        D2D1_COLOR_F { r: 0.98, g: 0.42, b: 0.38, a: 1.0 },
+                        0.18,
+                    ),
+                    LogLevel::Warn => (
+                        D2D1_COLOR_F { r: 0.98, g: 0.74, b: 0.22, a: 1.0 },
+                        0.15,
+                    ),
+                    LogLevel::Info => (
+                        D2D1_COLOR_F { r: 0.62, g: 0.72, b: 0.84, a: 1.0 },
+                        0.08,
+                    ),
+                };
+
+                let badge_r = D2D_RECT_F {
+                    left: row_r.left + 2.0,
+                    top: y + 3.0,
+                    right: row_r.left + 40.0,
+                    bottom: y + row_h - 3.0,
+                };
+                let badge_rr = D2D1_ROUNDED_RECT {
+                    rect: badge_r,
+                    radiusX: 4.5,
+                    radiusY: 4.5,
+                };
+                self.eq_bar_brush.SetColor(&D2D1_COLOR_F {
+                    r: lvl_col.r,
+                    g: lvl_col.g,
+                    b: lvl_col.b,
+                    a: bg_alpha,
+                });
+                self.d2d_ctx
+                    .FillRoundedRectangle(&badge_rr, &self.eq_bar_brush);
+                self.eq_bar_brush.SetColor(&lvl_col);
+                self.draw_glyph_colored(entry.level.label(), badge_r, &self.eq_bar_brush);
+
+                let time_w = 54.0;
+                let time_r = D2D_RECT_F {
+                    left: row_r.right - time_w - 2.0,
+                    top: y,
+                    right: row_r.right - 2.0,
+                    bottom: y + row_h,
+                };
+                self.draw_glyph_colored(&entry.time, time_r, &self.subtext_brush);
+
+                let line = format!("[{}] {}", entry.tag, entry.msg);
+                let msg_r = D2D_RECT_F {
+                    left: badge_r.right + 6.0,
+                    top: y,
+                    right: time_r.left - 4.0,
+                    bottom: y + row_h,
+                };
+                self.draw_left_text(
+                    &line,
+                    msg_r,
+                    if matches!(entry.level, LogLevel::Crash | LogLevel::Error) {
+                        &self.eq_bar_brush
+                    } else {
+                        &self.text_brush
+                    },
+                );
+            }
+        }
+
+        self.d2d_ctx.PopAxisAlignedClip();
+
+        if max_scroll > 0.5 {
+            let thumb_h = ((list_h / total_h.max(1.0)) * list_h).clamp(16.0, list_h);
+            let ratio = self.diag_log_scroll / max_scroll;
+            let thumb_y = list_top + 2.0 + ratio * (list_h - thumb_h - 4.0);
+            let thumb_rr = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: rx + rw - 5.0,
+                    top: thumb_y,
+                    right: rx + rw - 2.0,
+                    bottom: thumb_y + thumb_h,
+                },
+                radiusX: 1.5,
+                radiusY: 1.5,
+            };
+            self.d2d_ctx
+                .FillRoundedRectangle(&thumb_rr, &self.subtext_brush);
+        }
+
+        // Bottom Bug Reporter Bar: feedback/Hz (left) + [Raporu Kopyala] [GitHub Bildir] [Temizle]
+        let status_lbl = if let Some((ref fb, _)) = self.settings_feedback {
+            fb.clone()
+        } else {
+            format!(
+                "v{} · {}Hz",
+                env!("CARGO_PKG_VERSION"),
+                self.active_refresh_hz.max(24)
+            )
+        };
+        let clear_w = 58.0;
+        let gh_w = 88.0;
+        let copy_w = 82.0;
+        self.draw_left_text(
+            &status_lbl,
+            D2D_RECT_F {
+                left: rx + 2.0,
+                top: foot_y,
+                right: rx + rw - clear_w - gh_w - copy_w - 14.0,
+                bottom: foot_y + foot_h,
+            },
+            &self.subtext_brush,
+        );
+
+        let copy_r = D2D_RECT_F {
+            left: rx + rw - clear_w - gh_w - copy_w - 10.0,
+            top: foot_y,
+            right: rx + rw - clear_w - gh_w - 10.0,
+            bottom: foot_y + foot_h,
+        };
+        self.draw_settings_pill(
+            copy_r,
+            crate::i18n::t("Kopyala", "Copy Log"),
+            false,
+            SettingsClick::CopyBugReport,
+        );
+
+        let gh_r = D2D_RECT_F {
+            left: rx + rw - clear_w - gh_w - 5.0,
+            top: foot_y,
+            right: rx + rw - clear_w - 5.0,
+            bottom: foot_y + foot_h,
+        };
+        self.draw_settings_pill(
+            gh_r,
+            crate::i18n::t("Bug Bildir", "Report Bug"),
+            errs > 0,
+            SettingsClick::OpenGitHubIssue,
+        );
+
+        let clear_r = D2D_RECT_F {
+            left: rx + rw - clear_w,
+            top: foot_y,
+            right: rx + rw,
+            bottom: foot_y + foot_h,
+        };
+        let clear_rr = D2D1_ROUNDED_RECT {
+            rect: clear_r,
+            radiusX: 10.0,
+            radiusY: 10.0,
+        };
+        self.settings_action_rects
+            .push((clear_r, SettingsClick::ClearLogs));
         self.d2d_ctx
             .FillRoundedRectangle(&clear_rr, self.brush_for_btn(clear_r));
         self.eq_bar_brush.SetColor(&D2D1_COLOR_F {
