@@ -15,11 +15,11 @@
 
 <br/>
 
-<a href="https://github.com/Airbench/AirNotch/releases/download/v2.0.0/airnotch-v2-demo-en.mp4">
+<a href="https://github.com/Airbench/AirNotch/releases/download/v2.0.0/airnotch_v2_en.mp4">
   <img src="docs/en_thermal.png" alt="AirNotch v2.0.0 HD Showcase Video (Click to Watch)" width="760" />
 </a>
 
-<sub>▶ **Watch HD 1080p/720p Demo Video:** <a href="https://github.com/Airbench/AirNotch/releases/download/v2.0.0/airnotch-v2-demo-en.mp4">English (MP4)</a> · <a href="https://github.com/Airbench/AirNotch/releases/download/v2.0.0/airnotch-v2-demo-tr.mp4">Türkçe (MP4)</a></sub>
+<sub>▶ **Watch HD 1080p/720p Demo Video:** <a href="https://github.com/Airbench/AirNotch/releases/download/v2.0.0/airnotch_v2_en.mp4">English (MP4)</a> · <a href="https://github.com/Airbench/AirNotch/releases/download/v2.0.0/airnotch_v2_tr.mp4">Türkçe (MP4)</a></sub>
 
 </div>
 
@@ -117,10 +117,10 @@ cargo build --release
 ## Türkçe
 
 <p align="center">
-  <a href="https://github.com/Airbench/AirNotch/releases/download/v2.0.0/airnotch-v2-demo-tr.mp4">
+  <a href="https://github.com/Airbench/AirNotch/releases/download/v2.0.0/airnotch_v2_tr.mp4">
     <img src="docs/tr_thermal.png" alt="AirNotch v2.0.0 HD Tanıtım Videosu (İzlemek için tıkla)" width="760" />
   </a><br/>
-  <sub>▶ <b>HD Tanıtım Videosunu İzle:</b> <a href="https://github.com/Airbench/AirNotch/releases/download/v2.0.0/airnotch-v2-demo-tr.mp4">Türkçe (MP4)</a> · <a href="https://github.com/Airbench/AirNotch/releases/download/v2.0.0/airnotch-v2-demo-en.mp4">English (MP4)</a></sub>
+  <sub>▶ <b>HD Tanıtım Videosunu İzle:</b> <a href="https://github.com/Airbench/AirNotch/releases/download/v2.0.0/airnotch_v2_tr.mp4">Türkçe (MP4)</a> · <a href="https://github.com/Airbench/AirNotch/releases/download/v2.0.0/airnotch_v2_en.mp4">English (MP4)</a></sub>
 </p>
 
 ### Ekran Görüntüleri
