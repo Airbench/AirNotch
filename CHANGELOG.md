@@ -5,6 +5,22 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ---
 
+## [v2.0.0] - 2026-12-15
+
+### 🇬🇧 English — Major Stable Release (v2.0)
+- **Live AC ↔ Battery Auto-Eco Automation (`src/main.rs`):** When **Auto Bat Eco** is enabled in the **Thermal** tab, unplugging your laptop automatically switches to **Efficiency + 60 FPS** with a HUD toast, and plugging back in restores **Balanced + Native Hz**.
+- **Live Connected Devices Summary (`src/hud.rs`, `src/renderer_pages.rs`):** Added a real-time **`Live: X BT · Y USB`** counter pill directly inside **Settings → Devices** alongside the persistent connection history log.
+- **Complete v2.0 Feature Set:** 11 modular reorderable tabs (Media, Clock & Weather, Audio & 5-Band EQ, Clipboard History + Live Search + Auto-Paste, OLE File Shelf + Region Snip + Color Picker, System Monitor + 1-Click RAM Trim + Right-Click Recycle Bin, App Vault, Power & Shutdown Timer, Searchable Notifications, Multi-Engine Console, and Driverless Performance & Thermal Control), per-monitor hardware VSync (`60–360 Hz`), native Apple AirPods/Beats BLE + USB/Bluetooth separation, In-App DevTools & Crash Reporter, and full Security Hardening (DLL hijacking lock, ShellExecute URL allowlist, downgrade-proof SHA-256 Self-Updater, PII redaction).
+- **Updated HD Showcase Media:** Refreshed `README.md` showcase video & screenshots for `v2.0.0`.
+
+### 🇹🇷 Türkçe — Büyük Kararlı Sürüm (v2.0)
+- **Canlı Priz ↔ Pil Oto Eco Otomasyonu (`src/main.rs`):** **Termal** sekmesinde **Pilde Oto Eco** açıkken laptop prizden çekildiği anda otomatik **Güç Verimliliği + 60 FPS** moduna geçer ve bildirim verir; prize takıldığında **Dengeli + Tam Hz** moduna döner.
+- **Canlı Bağlı Cihaz Özeti (`src/hud.rs`, `src/renderer_pages.rs`):** **Ayarlar → Cihazlar** sekmesinin üst şeridine o an aktif bağlı cihaz sayısını gösteren canlı **`Bağlı: X BT · Y USB`** göstergesi eklendi.
+- **Tamamlanmış v2.0 Özellik Paketi:** 11 modüler ve sıralanabilir sekme (Medya, Saat & Hava Durumu, Ses & 5-Bant EQ, Aranabilir Pano & Otomatik Yapıştırma, OLE Dosya Rafı & Snip & Renk Seçici, Sistem İzleyici & Tek Tık RAM Boşaltma & Sağ Tık Geri Dönüşüm Kutusu, Uygulama Kasası, Güç & Zamanlı Kapatma, Bildirim Merkezi, Çoklu Motorlu Konsol ve Sürücüsüz Termal/Performans Paneli), monitöre özel donanımsal VSync (`60–360 Hz`), yerel Apple AirPods/Beats BLE + USB/Bluetooth ayrımı, uygulama içi DevTools & Bug Raporlayıcı ve tam Güvenlik Sertleştirmesi.
+- **Güncel HD Vitrin Medyası:** `v2.0.0` için yenilenmiş HD tanıtım videosu ve güncel ekran görüntüleri.
+
+---
+
 ## [v1.13.0] - 2026-12-15
 
 ### 🇬🇧 English — Security Hardening

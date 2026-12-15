@@ -2752,7 +2752,24 @@ impl IslandRenderer {
             fx += bw + gap;
         }
 
-        let pop_w = 88.0;
+        let pop_w = 82.0;
+        let (live_bt, live_usb) = hud.connected_transport_counts();
+        let live_lbl = format!(
+            "{}: {} BT · {} USB",
+            crate::i18n::t("Bağlı", "Live"),
+            live_bt,
+            live_usb
+        );
+        self.draw_glyph_colored(
+            &live_lbl,
+            D2D_RECT_F {
+                left: fx + 2.0,
+                top: ry_top,
+                right: rx + rw - pop_w - 4.0,
+                bottom: ry_top + top_h,
+            },
+            &self.subtext_brush,
+        );
         self.draw_settings_pill(
             D2D_RECT_F {
                 left: rx + rw - pop_w,

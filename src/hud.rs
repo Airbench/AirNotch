@@ -267,6 +267,7 @@ pub struct SystemHud {
     app_sessions: Arc<Mutex<Vec<AppAudioSession>>>,
     radio_status: Arc<Mutex<RadioStatus>>,
     bt_devices: Arc<Mutex<Vec<BluetoothDeviceInfo>>>,
+    usb_device_count: Arc<std::sync::atomic::AtomicUsize>,
     active_download: Arc<Mutex<Option<ActiveDownload>>>,
     notification_history: Arc<Mutex<Vec<NotificationRecord>>>,
     device_history: crate::devices::DeviceHistoryStore,
@@ -290,6 +291,7 @@ impl SystemHud {
         let app_sessions = Arc::new(Mutex::new(Vec::new()));
         let radio_status = Arc::new(Mutex::new(RadioStatus::default()));
         let bt_devices = Arc::new(Mutex::new(Vec::new()));
+        let usb_device_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let active_download = Arc::new(Mutex::new(None));
         let notification_history = Arc::new(Mutex::new(Vec::new()));
         let device_history = crate::devices::DeviceHistoryStore::load_or_new();
@@ -310,6 +312,7 @@ impl SystemHud {
         let apps_bg = Arc::clone(&app_sessions);
         let radio_bg = Arc::clone(&radio_status);
         let bt_bg = Arc::clone(&bt_devices);
+        let usb_cnt_bg = Arc::clone(&usb_device_count);
         let dl_bg = Arc::clone(&active_download);
         let notifs_bg = Arc::clone(&notification_history);
         let dev_hist_bg = device_history.clone();
@@ -336,6 +339,7 @@ impl SystemHud {
                     apps_bg,
                     radio_bg,
                     bt_bg,
+                    usb_cnt_bg,
                     dl_bg,
                     notifs_bg,
                     dev_hist_bg,
@@ -360,6 +364,7 @@ impl SystemHud {
             app_sessions,
             radio_status,
             bt_devices,
+            usb_device_count,
             active_download,
             notification_history,
             device_history,
@@ -408,6 +413,12 @@ impl SystemHud {
             .lock()
             .map(|g| g.clone())
             .unwrap_or_default()
+    }
+
+    pub fn connected_transport_counts(&self) -> (usize, usize) {
+        let bt = self.bt_devices.lock().map(|g| g.len()).unwrap_or(0);
+        let usb = self.usb_device_count.load(Ordering::Relaxed);
+        (bt, usb)
     }
 
     /// Returns the live Bluetooth battery % matching an audio output device name (e.g. "TECNO Sonic 1").
@@ -2204,6 +2215,7 @@ fn run_hud_monitor(
     app_sessions: Arc<Mutex<Vec<AppAudioSession>>>,
     radio_status: Arc<Mutex<RadioStatus>>,
     bt_devices: Arc<Mutex<Vec<BluetoothDeviceInfo>>>,
+    usb_device_count: Arc<std::sync::atomic::AtomicUsize>,
     active_download: Arc<Mutex<Option<ActiveDownload>>>,
     notification_history: Arc<Mutex<Vec<NotificationRecord>>>,
     device_history: crate::devices::DeviceHistoryStore,
@@ -2256,6 +2268,7 @@ fn run_hud_monitor(
     let mut last_drive_mask: u32 = unsafe { GetLogicalDrives() };
     let mut last_usb = read_removable_drives();
     let mut last_usb_devs = crate::devices::read_connected_usb_devices();
+    usb_device_count.store(last_usb_devs.len() + last_usb.len(), Ordering::Relaxed);
     let mut last_bt = read_connected_bluetooth_devices();
     if let Ok(mut g) = bt_devices.lock() {
         *g = last_bt
@@ -2767,6 +2780,7 @@ fn run_hud_monitor(
                     }
                 }
                 last_usb_devs = cur_usb_devs;
+                usb_device_count.store(last_usb_devs.len() + last_usb.len(), Ordering::Relaxed);
             }
 
             // Radio status & Bluetooth device connect/disconnect + live battery: ~2.8s

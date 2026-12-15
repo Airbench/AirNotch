@@ -142,6 +142,7 @@ struct AppState {
     track_toast_until: Option<Instant>,
     nav_hotkeys_registered: bool,
     last_mem_trim: Instant,
+    last_on_battery: bool,
 }
 
 static TASKBAR_CREATED_MSG: AtomicU32 = AtomicU32::new(0);
@@ -320,6 +321,7 @@ fn main() -> windows::core::Result<()> {
                 track_toast_until: None,
                 nav_hotkeys_registered: false,
                 last_mem_trim: Instant::now() - Duration::from_secs(30),
+                last_on_battery: vsync::is_on_battery(),
             });
         });
 
@@ -2251,6 +2253,26 @@ unsafe extern "system" fn wnd_proc(
                             if s.last_clock_minute != cur_min {
                                 s.last_clock_minute = cur_min;
                                 wake_animation(s);
+                            }
+                            let cur_bat = s.vsync.on_battery_cached();
+                            if cur_bat != s.last_on_battery {
+                                s.last_on_battery = cur_bat;
+                                if s.config.auto_eco_on_battery {
+                                    if cur_bat {
+                                        s.renderer.set_power_mode(sysmon::PowerMode::Efficiency);
+                                        s.hud.push_toast(
+                                            crate::i18n::t("Pilde Oto Eco", "Auto Battery Eco").to_string(),
+                                            crate::i18n::t("Güç Verimliliği · 60 FPS", "Efficiency · 60 FPS").to_string(),
+                                        );
+                                    } else {
+                                        s.renderer.set_power_mode(sysmon::PowerMode::Balanced);
+                                        s.hud.push_toast(
+                                            crate::i18n::t("Prize Takıldı", "Plugged In").to_string(),
+                                            crate::i18n::t("Dengeli · Tam Hz", "Balanced · Native Hz").to_string(),
+                                        );
+                                    }
+                                    wake_animation(s);
+                                }
                             }
                             if s.config.follow_mouse_monitor && !s.hovered && !s.pinned_expanded {
                                 if let Some(mi) = monitor_index_at_cursor() {

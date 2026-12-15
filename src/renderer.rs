@@ -10244,7 +10244,7 @@ fn tab_label_tr(id: u8) -> &'static str {
         0 => crate::i18n::t("Medya", "Media"),
         1 => crate::i18n::t("Saat", "Clock"),
         2 => crate::i18n::t("Ses", "Audio"),
-        3 => crate::i18n::t("Pano", "Clipboard"),
+        3 => crate::i18n::t("Pano", "Clip"),
         4 => crate::i18n::t("Raf", "Shelf"),
         5 => crate::i18n::t("Sistem", "System"),
         6 => crate::i18n::t("Kasa", "Vault"),

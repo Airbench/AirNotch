@@ -15,7 +15,11 @@
 
 <br/>
 
-<img src="docs/demo_en.gif" alt="AirNotch Live Demo (English)" width="760" />
+<a href="https://github.com/Airbench/AirNotch/releases/download/v2.0.0/airnotch-v2-demo-en.mp4">
+  <img src="docs/en_thermal.png" alt="AirNotch v2.0.0 HD Showcase Video (Click to Watch)" width="760" />
+</a>
+
+<sub>▶ **Watch HD 1080p/720p Demo Video:** <a href="https://github.com/Airbench/AirNotch/releases/download/v2.0.0/airnotch-v2-demo-en.mp4">English (MP4)</a> · <a href="https://github.com/Airbench/AirNotch/releases/download/v2.0.0/airnotch-v2-demo-tr.mp4">Türkçe (MP4)</a></sub>
 
 </div>
 
@@ -26,12 +30,12 @@
 
 ### Screenshots
 
-| System Monitor | Multi-Engine Console | 2-Column Settings |
-| :---: | :---: | :---: |
-| ![System Monitor](docs/en_sysmon.png) | ![Console](docs/en_console.png) | ![Settings](docs/en_settings.png) |
+| Performance & Thermal | System Monitor | Multi-Engine Console | Display & VSync Settings |
+| :---: | :---: | :---: | :---: |
+| ![Thermal](docs/en_thermal.png) | ![System Monitor](docs/en_sysmon.png) | ![Console](docs/en_console.png) | ![Settings](docs/en_settings.png) |
 
 ### Overview
-**AirNotch** is an ultra-lightweight, zero-dependency native Windows desktop notch & floating island utility written from scratch in **Rust** using **Win32** and **Direct2D**. Inspired by modern notch/island workflows, it ships as a single ~1.3 MB executable with hardware-accelerated spring animations and 10 modular productivity tabs.
+**AirNotch** is an ultra-lightweight, zero-dependency native Windows desktop notch & floating island utility written from scratch in **Rust** using **Win32** and **Direct2D**. Inspired by modern notch/island workflows, it ships as a single ~1.4 MB executable with hardware-accelerated per-monitor VSync animations (`60–360 Hz`) and **11 modular productivity tabs**.
 
 ### Key Features
 - **11 Modular, Reorderable Tabs:**
@@ -113,17 +117,20 @@ cargo build --release
 ## Türkçe
 
 <p align="center">
-  <img src="docs/demo_tr.gif" alt="AirNotch Canlı Demo (Türkçe)" width="760" />
+  <a href="https://github.com/Airbench/AirNotch/releases/download/v2.0.0/airnotch-v2-demo-tr.mp4">
+    <img src="docs/tr_thermal.png" alt="AirNotch v2.0.0 HD Tanıtım Videosu (İzlemek için tıkla)" width="760" />
+  </a><br/>
+  <sub>▶ <b>HD Tanıtım Videosunu İzle:</b> <a href="https://github.com/Airbench/AirNotch/releases/download/v2.0.0/airnotch-v2-demo-tr.mp4">Türkçe (MP4)</a> · <a href="https://github.com/Airbench/AirNotch/releases/download/v2.0.0/airnotch-v2-demo-en.mp4">English (MP4)</a></sub>
 </p>
 
 ### Ekran Görüntüleri
 
-| Sistem İzleyici | Çoklu Motorlu Konsol | 2 Sütunlu Ayarlar |
-| :---: | :---: | :---: |
-| ![Sistem İzleyici](docs/tr_sysmon.png) | ![Konsol](docs/tr_console.png) | ![Ayarlar](docs/tr_settings.png) |
+| Performans & Termal | Sistem İzleyici | Çoklu Motorlu Konsol | Ekran & VSync Ayarları |
+| :---: | :---: | :---: | :---: |
+| ![Termal](docs/tr_thermal.png) | ![Sistem İzleyici](docs/tr_sysmon.png) | ![Konsol](docs/tr_console.png) | ![Ayarlar](docs/tr_settings.png) |
 
 ### Genel Bakış
-**AirNotch**, sıfırdan **Rust + Win32 + Direct2D** ile geliştirilmiş, harici DLL bağımlılığı olmayan (~1.3 MB tek `.exe`) ultra hafif bir Windows masaüstü çentik ve yüzen ada uygulamasıdır. Donanım hızlandırmalı yay animasyonları ve 10 modüler verimlilik sekmesi sunar.
+**AirNotch**, sıfırdan **Rust + Win32 + Direct2D** ile geliştirilmiş, harici DLL bağımlılığı olmayan (~1.4 MB tek `.exe`) ultra hafif bir Windows masaüstü çentik ve yüzen ada uygulamasıdır. Monitöre özel donanımsal VSync (`60–360 Hz`) yay animasyonları ve **11 modüler verimlilik sekmesi** sunar.
 
 ### Öne Çıkan Özellikler
 - **11 Modüler ve Sıralanabilir Sekme:**
