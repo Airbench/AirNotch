@@ -2784,8 +2784,8 @@ impl IslandRenderer {
             })
             .collect();
 
-        let row_h = 24.0;
-        let row_gap = 3.5;
+        let row_h = 26.0;
+        let row_gap = 4.0;
         let total_h = if filtered.is_empty() {
             0.0
         } else {
@@ -2865,7 +2865,7 @@ impl IslandRenderer {
                 let badge_r = D2D_RECT_F {
                     left: row_r.left + 4.0,
                     top: y + 4.0,
-                    right: row_r.left + 32.0,
+                    right: row_r.left + 38.0,
                     bottom: y + row_h - 4.0,
                 };
                 let badge_rr = D2D1_ROUNDED_RECT {
@@ -2914,15 +2914,23 @@ impl IslandRenderer {
                     &self.eq_bar_brush,
                 );
 
-                // Right-aligned timestamp (e.g., "15.12 13:04:12")
-                let time_w = 88.0;
+                // Right-aligned single-line timestamp using crisp compact artist_format (no wrapping)
+                let time_w = 96.0;
                 let time_r = D2D_RECT_F {
-                    left: row_r.right - time_w - 4.0,
+                    left: row_r.right - time_w - 6.0,
                     top: y,
-                    right: row_r.right - 4.0,
+                    right: row_r.right - 6.0,
                     bottom: y + row_h,
                 };
-                self.draw_glyph_colored(&ev.time_label, time_r, &self.subtext_brush);
+                let tw: Vec<u16> = ev.time_label.encode_utf16().collect();
+                self.d2d_ctx.DrawText(
+                    &tw,
+                    &self.artist_format,
+                    &time_r,
+                    &self.subtext_brush,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                    DWRITE_MEASURING_MODE_NATURAL,
+                );
 
                 // Middle text: Device Name · Status (duration or battery %)
                 let status_txt = match ev.event {

@@ -5,6 +5,16 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ---
 
+## [v1.12.1] - 2026-12-15
+
+### 🇬🇧 English — Fixed
+- **Devices Tab Timestamp Wrapping & Badge Spacing (`src/renderer_pages.rs`):** Switched the right-side timestamp in **Settings → Devices** to compact single-line `artist_format` (`96 px` column) and widened the `USB / BT` transport badge to `34 px` (`row_h = 26 px`) so dates/times never wrap onto two lines or collide between rows.
+
+### 🇹🇷 Türkçe — Düzeltilenler
+- **Cihazlar Sekmesi Tarih-Saat Taşması ve Rozet Genişliği (`src/renderer_pages.rs`):** **Ayarlar → Cihazlar** geçmiş listesindeki sağ tarih-saat sütunu tek satırlık net `artist_format` yazı tipine geçirildi ve `USB / BT` rozeti ferahlatılarak satırlar arası üst üste binme tamamen giderildi.
+
+---
+
 ## [v1.12.0] - 2026-12-15
 
 ### 🇬🇧 English — Added
