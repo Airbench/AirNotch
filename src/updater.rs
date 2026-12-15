@@ -204,9 +204,47 @@ impl UpdateChecker {
     }
 }
 
+/// Strict allowlist for release URLs opened in the user's browser.
+pub fn is_trusted_release_url(url: &str) -> bool {
+    url.starts_with("https://github.com/Airbench/AirNotch/")
+        && !url.contains("..")
+        && !url.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
+/// Strict tag format validation (`vX.Y.Z`) to block URL path traversal / injection.
+pub fn is_valid_release_tag(tag: &str) -> bool {
+    let Some(rest) = tag.strip_prefix('v') else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split('.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.len() <= 5 && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn constant_time_eq_ascii_ci(a: &str, b: &str) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.bytes().zip(b.bytes()) {
+        diff |= x.to_ascii_lowercase() ^ y.to_ascii_lowercase();
+    }
+    diff == 0
+}
+
 pub fn open_releases_page(url: Option<&str>) {
-    let target = url.unwrap_or(RELEASES_URL);
-    let _ = std::process::Command::new("explorer.exe").arg(target).spawn();
+    let target = url
+        .filter(|u| is_trusted_release_url(u))
+        .unwrap_or(RELEASES_URL);
+    use windows::core::{w, HSTRING};
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let h_url = HSTRING::from(target);
+    unsafe {
+        ShellExecuteW(None, w!("open"), &h_url, None, None, SW_SHOWNORMAL);
+    }
 }
 
 fn cleanup_old_exe() {
@@ -231,6 +269,12 @@ fn new_exe_path(cur: &std::path::Path) -> PathBuf {
 }
 
 fn perform_self_update(tag: &str) -> Result<(), String> {
+    if !is_valid_release_tag(tag) {
+        return Err(String::from("Geçersiz sürüm etiketi"));
+    }
+    if !is_newer_version(tag, env!("CARGO_PKG_VERSION")) {
+        return Err(String::from("Eski sürüme düşürme engellendi"));
+    }
     let cur_exe = std::env::current_exe().map_err(|e| format!("exe path: {e}"))?;
     let exe_path_url = format!("/Airbench/AirNotch/releases/download/{tag}/airnotch-windows-x64.exe");
     let sum_path_url = format!("/Airbench/AirNotch/releases/download/{tag}/SHA256SUMS.txt");
@@ -248,7 +292,7 @@ fn perform_self_update(tag: &str) -> Result<(), String> {
     }
 
     let actual_hash = sha256_hex(&exe_bytes);
-    if !actual_hash.eq_ignore_ascii_case(&expected_hash) {
+    if !constant_time_eq_ascii_ci(&actual_hash, &expected_hash) {
         return Err(String::from("SHA-256 doğrulaması başarısız"));
     }
 
@@ -546,5 +590,24 @@ mod tests {
             sha256_hex(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    #[test]
+    fn release_url_and_tag_validation_blocks_injection() {
+        assert!(is_trusted_release_url(
+            "https://github.com/Airbench/AirNotch/releases/tag/v1.13.0"
+        ));
+        assert!(!is_trusted_release_url("https://evil.example.com/airnotch.exe"));
+        assert!(!is_trusted_release_url("file:///C:/Windows/System32/calc.exe"));
+        assert!(!is_trusted_release_url(
+            "https://github.com/Airbench/AirNotch/../evil"
+        ));
+
+        assert!(is_valid_release_tag("v1.13.0"));
+        assert!(!is_valid_release_tag("v1.13.0/../../evil"));
+        assert!(!is_valid_release_tag("v1.13.0?foo=bar"));
+        assert!(!is_valid_release_tag("1.13.0"));
+        assert!(constant_time_eq_ascii_ci("aBcD", "AbCd"));
+        assert!(!constant_time_eq_ascii_ci("abcd", "abce"));
     }
 }

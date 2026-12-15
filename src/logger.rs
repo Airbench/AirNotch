@@ -200,6 +200,42 @@ pub fn clear_log() {
     info("logger", "Log dosyası kullanıcı tarafından temizlendi.");
 }
 
+/// Redact local Windows usernames (`C:\Users\<name>\`) and common secret token prefixes
+/// before copying diagnostic logs or pre-filling a public GitHub Issue.
+pub fn redact_sensitive_text(input: &str) -> String {
+    let mut out = input.to_string();
+
+    // 1. Mask Windows user profile name (both `C:\Users\name` and `%USERNAME%`)
+    if let Ok(user) = std::env::var("USERNAME") {
+        if user.len() >= 2 {
+            let pat_bs = format!("\\Users\\{user}");
+            let pat_fs = format!("/Users/{user}");
+            out = out.replace(&pat_bs, "\\Users\\<USER>");
+            out = out.replace(&pat_fs, "/Users/<USER>");
+        }
+    }
+
+    // 2. Redact common API / GitHub / OAuth token prefixes if ever logged
+    for prefix in ["ghp_", "github_pat_", "gho_", "AIza", "sk-", "Bearer "] {
+        while let Some(pos) = out.find(prefix) {
+            let start = pos;
+            let mut end = pos + prefix.len();
+            let bytes = out.as_bytes();
+            while end < bytes.len()
+                && !bytes[end].is_ascii_whitespace()
+                && bytes[end] != b'"'
+                && bytes[end] != b'\''
+                && bytes[end] != b')'
+            {
+                end += 1;
+            }
+            out.replace_range(start..end, "<REDACTED>");
+        }
+    }
+
+    out
+}
+
 pub fn build_bug_report_text(version: &str, monitor_hz: u32, dpi_scale: f32) -> String {
     let (errs, warns) = error_and_warn_counts();
     let mut out = format!(
@@ -213,7 +249,7 @@ pub fn build_bug_report_text(version: &str, monitor_hz: u32, dpi_scale: f32) -> 
             e.time,
             e.level.label(),
             e.tag,
-            e.msg
+            redact_sensitive_text(&e.msg)
         ));
     }
     out.push_str("```\n");
@@ -253,7 +289,16 @@ pub fn open_github_bug_issue(version: &str, monitor_hz: u32, dpi_scale: f32) {
         url_encode_query(&headline),
         url_encode_query(&body)
     );
-    let _ = Command::new("cmd").args(["/C", "start", "", &url]).spawn();
+    // Launch directly via ShellExecuteW (never cmd.exe /C start) to eliminate shell metacharacter injection
+    if url.starts_with("https://github.com/Airbench/AirNotch/") {
+        use windows::core::{w, HSTRING};
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let target = HSTRING::from(url);
+        unsafe {
+            ShellExecuteW(None, w!("open"), &target, None, None, SW_SHOWNORMAL);
+        }
+    }
 }
 
 pub fn open_live_log_window() {
@@ -355,4 +400,18 @@ pub fn init() {
             std::process::id()
         ),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redacts_tokens_and_paths() {
+        let sample = "auth header Bearer secret12345 and ghp_abc123XYZ done";
+        let redacted = redact_sensitive_text(sample);
+        assert!(!redacted.contains("secret12345"));
+        assert!(!redacted.contains("ghp_abc123XYZ"));
+        assert!(redacted.contains("<REDACTED>"));
+    }
 }

@@ -155,7 +155,13 @@ fn main() -> windows::core::Result<()> {
     logger::init();
     let t0 = Instant::now();
     unsafe {
+        // Harden DLL search order against DLL hijacking (System32 only + strip CWD)
         let _ = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+        extern "system" {
+            fn SetDllDirectoryW(lp_path_name: *const u16) -> i32;
+        }
+        let empty: [u16; 1] = [0];
+        let _ = SetDllDirectoryW(empty.as_ptr());
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
         let is_restarting = std::env::args().any(|a| a == "--updated");

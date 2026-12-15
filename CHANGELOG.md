@@ -5,6 +5,22 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ---
 
+## [v1.13.0] - 2026-12-15
+
+### 🇬🇧 English — Security Hardening
+- **DLL Hijacking Hardening (`src/main.rs`):** Added `SetDllDirectoryW("")` alongside `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)` at startup to strip the current working directory from the Windows DLL search path.
+- **Command & URL Injection Elimination (`src/logger.rs`, `src/updater.rs`):** Removed `cmd.exe /C start` and unchecked `explorer.exe` URL launches in favor of direct Win32 `ShellExecuteW` gated by a strict `https://github.com/Airbench/AirNotch/` allowlist.
+- **Self-Updater Supply-Chain Hardening (`src/updater.rs`):** Enforced strict `vX.Y.Z` tag format validation (blocking path traversal/query injection), in-updater downgrade protection, and constant-time SHA-256 verification.
+- **Automatic PII & Token Redaction (`src/logger.rs`):** Diagnostic bug reports (`Copy Log` / `Report Bug`) now automatically mask local Windows usernames (`\Users\<USER>`) and common API/GitHub token prefixes (`ghp_`, `github_pat_`, `AIza`, `Bearer`) before leaving the machine.
+
+### 🇹🇷 Türkçe — Güvenlik Sertleştirmesi
+- **DLL Hijacking Koruması (`src/main.rs`):** Uygulama başlangıcında `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)` yanına `SetDllDirectoryW("")` eklenerek mevcut çalışma dizini DLL arama yolundan tamamen çıkarıldı.
+- **Komut & URL Enjeksiyon Koruması (`src/logger.rs`, `src/updater.rs`):** `cmd.exe /C start` ve kontrolsüz URL açma kaldırılıp, yalnızca `https://github.com/Airbench/AirNotch/` beyaz listesini kabul eden doğrudan `ShellExecuteW` çağrısına geçildi.
+- **Self-Updater Tedarik Zinciri Sertleştirmesi (`src/updater.rs`):** Sıkı `vX.Y.Z` etiket doğrulaması (path traversal/enjeksiyon engeli), sürüm düşürme (downgrade) koruması ve sabit-zamanlı (constant-time) SHA-256 doğrulaması eklendi.
+- **Otomatik Kişisel Veri & Token Maskeleme (`src/logger.rs`):** Tanılama raporları (`Kopyala` / `Bug Bildir`) panoya kopyalanmadan veya GitHub'a açılmadan önce Windows kullanıcı adlarını (`\Users\<USER>`) ve olası API/GitHub token'larını (`ghp_`, `github_pat_`, `AIza`, `Bearer`) otomatik maskeler.
+
+---
+
 ## [v1.12.1] - 2026-12-15
 
 ### 🇬🇧 English — Fixed
