@@ -34,7 +34,7 @@
 **AirNotch** is an ultra-lightweight, zero-dependency native Windows desktop notch & floating island utility written from scratch in **Rust** using **Win32** and **Direct2D**. Inspired by modern notch/island workflows, it ships as a single ~1.3 MB executable with hardware-accelerated spring animations and 10 modular productivity tabs.
 
 ### Key Features
-- **10 Modular, Reorderable Tabs:**
+- **11 Modular, Reorderable Tabs:**
   1. **Media:** Controls Spotify, YouTube Music, Apple Music, VLC, and Windows SMTC sessions with draggable seek bar, +10/-10s skip, optional vinyl cover art, and adaptive album-color theming.
   2. **Clock & Weather:** Live clock, date, and cached weather panel.
   3. **Audio & Equalizer:** Live volume control, audio visualizer, and EQ preset integration.
@@ -43,6 +43,7 @@
   6. **System Monitor:** Real-time CPU, GPU & VRAM, RAM, and multi-disk telemetry, **1-click RAM Trim (`EmptyWorkingSet`)**, `%TEMP%` cleaner (left-click) + **silent Recycle Bin empty** (right-click), and live Bluetooth battery pills.
   7. **App Vault, Power & Notifications:** Quick launcher, power shortcuts, and silent notification history (with DND mode).
   8. **Multi-Engine Quick Console:** Instant in-notch runner supporting `=` (0 ms native Rust math/hex/binary evaluator), `PS` (PowerShell), `PY` (Python), and `JS` (Node.js) with pinned snippets, 15s timeout protection, and Windows Terminal handoff.
+  9. **Performance & Thermal Control:** Driverless, BYOVD-free thermal dashboard with live **NVML GPU Temp / Fan % / Watt / MHz**, dual-layer **Power Mode** (`Quiet / Eco · Balanced · Performance`), **Cooling Policy** (`Active Fan` vs `Passive`), **CPU Max Cap (`60% / 80% / 99% No Turbo / 100%`)**, **Auto Battery Eco**, **⚡ Game Boost**, and 1-click **OEM Hub** launch.
 - **Hardware Privacy Dots & Smart HUD:** Live webcam (green) & microphone (orange) detection via Windows ConsentStore registry, **large animated AirPods / Galaxy Buds Bluetooth pop-up card** with levitating device silhouettes (`L / R` earbuds, headphones, speaker, wireless mouse, keyboard, gamepad, phone, tablet, smartwatch), **native Apple AirPods & Beats BLE L/R/Case battery decoder**, connected **Volume %** mini-bar, 44 px circular battery ring (`DEVPKEY_Bluetooth_Battery`), automatic **≤20% low-battery alert**, plus live BT battery pills in the **Audio** & **System** tabs, draggable volume HUD with high-volume glow, and Caps/Num/Scroll Lock HUD.
 - **2-Column In-Notch Settings & Gradient Studio:** 8 scrollable categories (`General`, `Appearance` with 6 themes + 2-color custom gradient builder + eyedropper, `Display` with clickable multi-monitor map + **per-monitor hardware VSync `60–360 Hz`** + **Battery 60 FPS**, `Privacy`, `Eyes & Media`, `Tabs`, **`Devices`** with **USB vs. Bluetooth separation & persistent history**, and **`DevTools`** with **In-App Debug Console, live FPS/Hz Debug HUD overlay, previous-crash alert & 1-click GitHub Bug Reporter**).
 - **Streamer & Gaming Modes:** `WDA_EXCLUDEFROMCAPTURE` makes AirNotch 100% invisible on screen shares/recordings; Gaming Mode enables full-screen auto-hide or click-through (`HTTRANSPARENT`).
@@ -125,7 +126,7 @@ cargo build --release
 **AirNotch**, sıfırdan **Rust + Win32 + Direct2D** ile geliştirilmiş, harici DLL bağımlılığı olmayan (~1.3 MB tek `.exe`) ultra hafif bir Windows masaüstü çentik ve yüzen ada uygulamasıdır. Donanım hızlandırmalı yay animasyonları ve 10 modüler verimlilik sekmesi sunar.
 
 ### Öne Çıkan Özellikler
-- **10 Modüler ve Sıralanabilir Sekme:**
+- **11 Modüler ve Sıralanabilir Sekme:**
   1. **Medya:** Spotify, YouTube Music, Apple Music, VLC ve Windows medya oturumlarını kontrol eder; sürüklenebilir zaman çubuğu, +10/-10 sn atlama, isteğe bağlı dönen plak albüm kapağı ve kapak rengine göre dinamik tema uyumu içerir.
   2. **Saat, Hava Durumu & Pil:** Canlı saat/tarih, hava durumu ve pil/şarj durum şeridi.
   3. **Ses Mikseri & 5-Bant Ekolayzır:** Ana ses kontrolü, çıkış cihazı değiştirici, hazır profiller (`Düz / Bas+ / Vokal / Tiz+`), 5 bant EQ ve uygulama bazlı ses sürgüleri.
@@ -136,6 +137,7 @@ cargo build --release
   8. **Güç Kontrolü & Zamanlı Kapatma:** Kapat, Yeniden Başlat, Uyku, Kilitle, Ekranı Kapat, Uyanık Tut ve Zamanlı Kapatma.
   9. **Bildirim Merkezi:** Aranabilir canlı Windows bildirim geçmişi ve Rahatsız Etme (DND) modu.
   10. **Çoklu Motorlu Hızlı Konsol:** Çentik içinden `=` (0 ms saf Rust matematik/hex/binary çözücü), `PS` (PowerShell), `PY` (Python) ve `JS` (Node.js) çalıştırma, sabitlenebilir hızlı komutlar ve Windows Terminal'de açma.
+  11. **Performans & Termal Kontrol:** Sürücüsüz ve Anti-Cheat dostu termal panel; canlı **NVML GPU Sıcaklık / Fan % / Watt / MHz**, çift katmanlı **Güç Modu** (*Sessiz / Eco · Dengeli · Performans*), **Soğutma İlkesi** (*Etkin Fan* / *Pasif*), **CPU Tavan Limiti (`%60 / %80 / %99 Turbo ✕ / %100`)**, **Pilde Oto Eco**, **⚡ Oyun Boost** ve tek tık **OEM Merkezi** kısayolu.
 - **Donanım Gizlilik Noktaları & Akıllı HUD:** Kamera (yeşil) ve mikrofon (turuncu) kullanımını sıfır izinle canlı algılar; **AirPods / Galaxy Buds tarzı büyük animasyonlu Bluetooth bağlantı kartı** (süzülen `L / R` kulak içi, kafaüstü, hoparlör, kablosuz fare, klavye, gamepad, telefon, tablet ve saat silüetleri, **yerel Apple AirPods & Beats BLE Sol/Sağ/Kutu pil çözücüsü**, canlı **Ses Seviyesi %** çubuğu, 44 px dairesel pil halkası, otomatik **≤%20 düşük pil uyarısı**, **Ses** ve **Sistem** sekmelerinde canlı Bluetooth pil rozetleri), sürüklenebilir ses HUD'u (%80+ uyarı parlaması) ve kilit tuşları (`Caps / Num / Scroll Lock`) HUD'u içerir.
 - **8 Sayfalık 2 Sütunlu Ayarlar & Gradyan Stüdyosu:** `Genel`, `Görünüm` (6 tema + 2 renkli özel gradyan oluşturucu + ekran damlalığı), `Ekran` (tıklanabilir çoklu monitör haritası + **monitöre özel donanımsal VSync `60–360 Hz`** + **Pilde 60 FPS** + yapışık çentik / yüzen ada + ölçek), `Gizlilik`, `Göz & Medya` (fareyi takip eden canlı gözler), `Sekmeler`, **`Cihazlar`** (**USB / Bluetooth ayrımı & kalıcı bağlantı geçmişi**) ve **`Tanılama (DevTools)`** (**uygulama içi canlı log konsolu, FPS/Hz Debug HUD katmanı, önceki çökme uyarısı ve tek tık GitHub Bug Raporlayıcı**).
 - **Çift Dilli Arayüz (İngilizce & Türkçe):** Windows sistem dilini otomatik algılar (`Oto`) ve Ayarlar sol altından yeniden başlatma olmadan tek tıkla `EN / TR` geçişi sunar.
