@@ -221,6 +221,7 @@ pub enum HudKind {
     Mic { muted: bool },
     Screenshot { clip_id: u64, width: u32, height: u32 },
     UsbDrive { letter: char, label: String, connected: bool },
+    UsbDevice { name: String, connected: bool },
     BluetoothDevice {
         name: String,
         kind: BluetoothDeviceKind,
@@ -268,11 +269,14 @@ pub struct SystemHud {
     bt_devices: Arc<Mutex<Vec<BluetoothDeviceInfo>>>,
     active_download: Arc<Mutex<Option<ActiveDownload>>>,
     notification_history: Arc<Mutex<Vec<NotificationRecord>>>,
+    device_history: crate::devices::DeviceHistoryStore,
     power_state: Arc<Mutex<Option<PowerInfo>>>,
     audio_panel_open: Arc<AtomicBool>,
     system_panel_open: Arc<AtomicBool>,
     dnd_enabled: Arc<AtomicBool>,
     lock_keys_enabled: Arc<AtomicBool>,
+    usb_popup_enabled: Arc<AtomicBool>,
+    device_change_flag: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
 }
 
@@ -288,11 +292,14 @@ impl SystemHud {
         let bt_devices = Arc::new(Mutex::new(Vec::new()));
         let active_download = Arc::new(Mutex::new(None));
         let notification_history = Arc::new(Mutex::new(Vec::new()));
+        let device_history = crate::devices::DeviceHistoryStore::load_or_new();
         let power_state = Arc::new(Mutex::new(read_power()));
         let audio_panel_open = Arc::new(AtomicBool::new(false));
         let system_panel_open = Arc::new(AtomicBool::new(false));
         let dnd_enabled = Arc::new(AtomicBool::new(false));
         let lock_keys_enabled = Arc::new(AtomicBool::new(true));
+        let usb_popup_enabled = Arc::new(AtomicBool::new(true));
+        let device_change_flag = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
 
         let active_bg = Arc::clone(&active);
@@ -305,11 +312,14 @@ impl SystemHud {
         let bt_bg = Arc::clone(&bt_devices);
         let dl_bg = Arc::clone(&active_download);
         let notifs_bg = Arc::clone(&notification_history);
+        let dev_hist_bg = device_history.clone();
         let pwr_bg = Arc::clone(&power_state);
         let audio_open_bg = Arc::clone(&audio_panel_open);
         let sys_open_bg = Arc::clone(&system_panel_open);
         let dnd_bg = Arc::clone(&dnd_enabled);
         let locks_bg = Arc::clone(&lock_keys_enabled);
+        let usb_pop_bg = Arc::clone(&usb_popup_enabled);
+        let dev_chg_bg = Arc::clone(&device_change_flag);
         let stop_bg = Arc::clone(&stop);
         let hwnd_raw = hwnd.0 as isize;
 
@@ -328,11 +338,14 @@ impl SystemHud {
                     bt_bg,
                     dl_bg,
                     notifs_bg,
+                    dev_hist_bg,
                     pwr_bg,
                     audio_open_bg,
                     sys_open_bg,
                     dnd_bg,
                     locks_bg,
+                    usb_pop_bg,
+                    dev_chg_bg,
                     stop_bg,
                 );
             });
@@ -349,18 +362,38 @@ impl SystemHud {
             bt_devices,
             active_download,
             notification_history,
+            device_history,
             power_state,
             audio_panel_open,
             system_panel_open,
             dnd_enabled,
             lock_keys_enabled,
+            usb_popup_enabled,
+            device_change_flag,
             stop,
         }
     }
 
-    pub fn sync_config_flags(&self, dnd: bool, lock_keys: bool) {
+    pub fn sync_config_flags(&self, dnd: bool, lock_keys: bool, usb_popup: bool) {
         self.dnd_enabled.store(dnd, Ordering::Relaxed);
         self.lock_keys_enabled.store(lock_keys, Ordering::Relaxed);
+        self.usb_popup_enabled.store(usb_popup, Ordering::Relaxed);
+    }
+
+    pub fn notify_device_change(&self) {
+        self.device_change_flag.store(true, Ordering::Release);
+    }
+
+    pub fn device_history_snapshot(&self) -> Vec<crate::devices::DeviceEvent> {
+        self.device_history.snapshot()
+    }
+
+    pub fn clear_device_history(&self) {
+        self.device_history.clear();
+    }
+
+    pub fn export_device_history_csv(&self) -> Option<std::path::PathBuf> {
+        self.device_history.export_csv_to_desktop()
     }
 
     pub fn privacy_state(&self) -> PrivacyState {
@@ -2173,11 +2206,14 @@ fn run_hud_monitor(
     bt_devices: Arc<Mutex<Vec<BluetoothDeviceInfo>>>,
     active_download: Arc<Mutex<Option<ActiveDownload>>>,
     notification_history: Arc<Mutex<Vec<NotificationRecord>>>,
+    device_history: crate::devices::DeviceHistoryStore,
     power_state: Arc<Mutex<Option<PowerInfo>>>,
     audio_panel_open: Arc<AtomicBool>,
     system_panel_open: Arc<AtomicBool>,
     dnd_enabled: Arc<AtomicBool>,
     lock_keys_enabled: Arc<AtomicBool>,
+    usb_popup_enabled: Arc<AtomicBool>,
+    device_change_flag: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
 ) {
     unsafe {
@@ -2219,6 +2255,7 @@ fn run_hud_monitor(
     let mut app_icon_cache: HashMap<String, Option<(u32, u32, Vec<u8>)>> = HashMap::new();
     let mut last_drive_mask: u32 = unsafe { GetLogicalDrives() };
     let mut last_usb = read_removable_drives();
+    let mut last_usb_devs = crate::devices::read_connected_usb_devices();
     let mut last_bt = read_connected_bluetooth_devices();
     if let Ok(mut g) = bt_devices.lock() {
         *g = last_bt
@@ -2629,40 +2666,107 @@ fn run_hud_monitor(
 
             // USB removable drive connect/disconnect: zero-I/O bitmask check, only query volume on change!
             let cur_drive_mask = unsafe { GetLogicalDrives() };
+            let show_usb_pop = usb_popup_enabled.load(Ordering::Relaxed);
             if cur_drive_mask != last_drive_mask {
                 last_drive_mask = cur_drive_mask;
                 let cur_usb = read_removable_drives();
                 for (&letter, label) in &cur_usb {
                     if !last_usb.contains_key(&letter) {
                         logger::info("hud", format!("USB disk takıldı: {}: ({})", letter, label));
-                        push_hud(
-                            hwnd_raw,
-                            &active,
-                            HudKind::UsbDrive {
-                                letter,
-                                label: label.clone(),
-                                connected: true,
-                            },
-                            Duration::from_millis(5500),
+                        device_history.record(
+                            format!("{} ({}:)", label, letter),
+                            crate::devices::DeviceTransport::Usb,
+                            crate::devices::DeviceEventKind::Connected,
+                            None,
                         );
+                        if show_usb_pop {
+                            push_hud(
+                                hwnd_raw,
+                                &active,
+                                HudKind::UsbDrive {
+                                    letter,
+                                    label: label.clone(),
+                                    connected: true,
+                                },
+                                Duration::from_millis(5500),
+                            );
+                        }
                     }
                 }
                 for (&letter, label) in &last_usb {
                     if !cur_usb.contains_key(&letter) {
                         logger::info("hud", format!("USB disk çıkarıldı: {}: ({})", letter, label));
-                        push_hud(
-                            hwnd_raw,
-                            &active,
-                            HudKind::UsbDrive {
-                                letter,
-                                label: label.clone(),
-                                connected: false,
-                            },
-                            Duration::from_millis(2200),
+                        device_history.record(
+                            format!("{} ({}:)", label, letter),
+                            crate::devices::DeviceTransport::Usb,
+                            crate::devices::DeviceEventKind::Disconnected,
+                            None,
                         );
+                        if show_usb_pop {
+                            push_hud(
+                                hwnd_raw,
+                                &active,
+                                HudKind::UsbDrive {
+                                    letter,
+                                    label: label.clone(),
+                                    connected: false,
+                                },
+                                Duration::from_millis(2200),
+                            );
+                        }
                     }
                 }
                 last_usb = cur_usb;
+            }
+
+            // General USB PnP devices (headsets, mice, keyboards, 2.4G dongles, phones/tablets)
+            if tick % 30 == 0 || device_change_flag.swap(false, Ordering::AcqRel) {
+                let cur_usb_devs = crate::devices::read_connected_usb_devices();
+                for (key, name) in &cur_usb_devs {
+                    if !last_usb_devs.contains_key(key) {
+                        logger::info("hud", format!("USB cihazı bağlandı: {} ({})", name, key));
+                        let recorded = device_history.record(
+                            name.clone(),
+                            crate::devices::DeviceTransport::Usb,
+                            crate::devices::DeviceEventKind::Connected,
+                            None,
+                        );
+                        if recorded && show_usb_pop {
+                            push_hud(
+                                hwnd_raw,
+                                &active,
+                                HudKind::UsbDevice {
+                                    name: name.clone(),
+                                    connected: true,
+                                },
+                                Duration::from_millis(4000),
+                            );
+                        }
+                    }
+                }
+                for (key, name) in &last_usb_devs {
+                    if !cur_usb_devs.contains_key(key) {
+                        logger::info("hud", format!("USB cihazı çıkarıldı: {} ({})", name, key));
+                        let recorded = device_history.record(
+                            name.clone(),
+                            crate::devices::DeviceTransport::Usb,
+                            crate::devices::DeviceEventKind::Disconnected,
+                            None,
+                        );
+                        if recorded && show_usb_pop {
+                            push_hud(
+                                hwnd_raw,
+                                &active,
+                                HudKind::UsbDevice {
+                                    name: name.clone(),
+                                    connected: false,
+                                },
+                                Duration::from_millis(2200),
+                            );
+                        }
+                    }
+                }
+                last_usb_devs = cur_usb_devs;
             }
 
             // Radio status & Bluetooth device connect/disconnect + live battery: ~2.8s
@@ -2710,6 +2814,12 @@ fn run_hud_monitor(
                         logger::info(
                             "hud",
                             format!("Bluetooth cihazı bağlandı: {} ({:?}, pil: {:?}, ses: {:?})", name, kind, battery, vol_now),
+                        );
+                        device_history.record(
+                            name.clone(),
+                            crate::devices::DeviceTransport::Bluetooth,
+                            crate::devices::DeviceEventKind::Connected,
+                            *battery,
                         );
                         let ap_detail = if name.to_lowercase().contains("airpods") || name.to_lowercase().contains("beats") {
                             airpods_watcher.latest().and_then(|ap| format_airpods_detail(&ap))
@@ -2820,6 +2930,12 @@ fn run_hud_monitor(
                         warned_bt_low.remove(id);
                         let kind = classify_bt_device(name);
                         logger::info("hud", format!("Bluetooth bağlantısı kesildi: {}", name));
+                        device_history.record(
+                            name.clone(),
+                            crate::devices::DeviceTransport::Bluetooth,
+                            crate::devices::DeviceEventKind::Disconnected,
+                            None,
+                        );
                         push_hud(
                             hwnd_raw,
                             &active,

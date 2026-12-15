@@ -4,6 +4,7 @@ impl IslandRenderer {
     pub(super) unsafe fn draw_settings_page(
         &mut self,
         config: &AppConfig,
+        hud: &SystemHud,
         left: f32,
         top: f32,
         w: f32,
@@ -35,13 +36,14 @@ impl IslandRenderer {
             None,
         );
 
-        let cats: [(SettingsSubTab, &str, (f32, f32, f32)); 6] = [
+        let cats: [(SettingsSubTab, &str, (f32, f32, f32)); 7] = [
             (SettingsSubTab::General, crate::i18n::t("Genel", "General"), (0.56, 0.56, 0.58)),
             (SettingsSubTab::Appearance, crate::i18n::t("Görünüm", "Appearance"), (0.66, 0.33, 0.97)),
             (SettingsSubTab::Display, crate::i18n::t("Ekran", "Display"), (0.37, 0.36, 0.90)),
             (SettingsSubTab::PrivacyHud, crate::i18n::t("Gizlilik", "Privacy"), (1.0, 0.27, 0.23)),
             (SettingsSubTab::EyesMedia, crate::i18n::t("Göz & Medya", "Eyes & Media"), (0.22, 0.74, 0.97)),
             (SettingsSubTab::Tabs, crate::i18n::t("Sekmeler", "Tabs"), (0.19, 0.78, 0.35)),
+            (SettingsSubTab::Devices, crate::i18n::t("Cihazlar", "Devices"), (0.10, 0.76, 0.65)),
         ];
 
         let item_h = 25.0;
@@ -187,6 +189,9 @@ impl IslandRenderer {
                 SettingsSubTab::Tabs => {
                     icons::draw_apps_grid_icon(&self.d2d_ctx, icx, icy, 11.0, &self.text_brush);
                 }
+                SettingsSubTab::Devices => {
+                    icons::draw_usb_icon(&self.d2d_ctx, icx, icy, 11.5, &self.text_brush);
+                }
             }
 
             let lbl_r = D2D_RECT_F {
@@ -306,6 +311,7 @@ impl IslandRenderer {
                 self.draw_settings_eyes_media(config, rx, ry_top, rw, rh);
             }
             SettingsSubTab::Tabs => self.draw_settings_tabs(config, rx, ry_top, rw, rh),
+            SettingsSubTab::Devices => self.draw_settings_devices(config, hud, rx, ry_top, rw, rh),
         }
     }
 
@@ -2684,5 +2690,330 @@ impl IslandRenderer {
                 None,
             );
         }
+    }
+
+    unsafe fn draw_settings_devices(
+        &mut self,
+        config: &AppConfig,
+        hud: &SystemHud,
+        rx: f32,
+        ry_top: f32,
+        rw: f32,
+        rh: f32,
+    ) {
+        use crate::devices::{format_duration_short, DeviceEventKind, DeviceTransport};
+
+        // Top Filter Bar: [Tümü] [BT] [USB]   ...   [USB Kartı]
+        let top_h = 21.0;
+        let gap = 4.0;
+        let mut fx = rx;
+        let filter_defs: [(u8, &str, f32); 3] = [
+            (0, crate::i18n::t("Tümü", "All"), 52.0),
+            (1, "BT", 40.0),
+            (2, "USB", 44.0),
+        ];
+        for (fid, lbl, bw) in filter_defs {
+            self.draw_settings_pill(
+                D2D_RECT_F {
+                    left: fx,
+                    top: ry_top,
+                    right: fx + bw,
+                    bottom: ry_top + top_h,
+                },
+                lbl,
+                self.device_history_filter == fid,
+                SettingsClick::SetDeviceFilter(fid),
+            );
+            fx += bw + gap;
+        }
+
+        let pop_w = 88.0;
+        self.draw_settings_pill(
+            D2D_RECT_F {
+                left: rx + rw - pop_w,
+                top: ry_top,
+                right: rx + rw,
+                bottom: ry_top + top_h,
+            },
+            crate::i18n::t("USB Kartı", "USB Pop-up"),
+            config.usb_popup_enabled,
+            SettingsClick::ToggleUsbPopup,
+        );
+
+        // Footer Bar: Count | Export CSV | Clear
+        let foot_h = 21.0;
+        let foot_y = ry_top + rh - foot_h;
+
+        // Scrollable Persistent History List
+        let list_top = ry_top + top_h + 6.0;
+        let list_bottom = foot_y - 6.0;
+        let list_h = (list_bottom - list_top).max(40.0);
+
+        let all_events = hud.device_history_snapshot();
+        let filtered: Vec<_> = all_events
+            .iter()
+            .filter(|e| match self.device_history_filter {
+                1 => e.transport == DeviceTransport::Bluetooth,
+                2 => e.transport == DeviceTransport::Usb,
+                _ => true,
+            })
+            .collect();
+
+        let row_h = 24.0;
+        let row_gap = 3.5;
+        let total_h = if filtered.is_empty() {
+            0.0
+        } else {
+            filtered.len() as f32 * row_h + (filtered.len() - 1) as f32 * row_gap
+        };
+        let max_scroll = (total_h - list_h).max(0.0);
+        self.device_history_max_scroll = max_scroll;
+        self.device_history_scroll = self.device_history_scroll.clamp(0.0, max_scroll);
+
+        let clip_r = D2D_RECT_F {
+            left: rx,
+            top: list_top,
+            right: rx + rw,
+            bottom: list_bottom,
+        };
+        let list_bg_rr = D2D1_ROUNDED_RECT {
+            rect: clip_r,
+            radiusX: 10.0,
+            radiusY: 10.0,
+        };
+        self.d2d_ctx
+            .FillRoundedRectangle(&list_bg_rr, &self.btn_bg_brush);
+        self.d2d_ctx
+            .DrawRoundedRectangle(&list_bg_rr, &self.border_brush, 0.65, None);
+
+        self.d2d_ctx
+            .PushAxisAlignedClip(&clip_r, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+
+        if filtered.is_empty() {
+            let empty_msg = crate::i18n::t(
+                "Henüz cihaz kaydı yok · Bluetooth veya USB takınca kalıcı olarak burada listelenir",
+                "No device events yet · Connected BT & USB devices are logged persistently here",
+            );
+            self.draw_glyph_colored(empty_msg, clip_r, &self.subtext_brush);
+        } else {
+            let inner_w = if max_scroll > 0.5 { rw - 14.0 } else { rw - 10.0 };
+            for (idx, ev) in filtered.iter().enumerate() {
+                let y = list_top + 4.0 + idx as f32 * (row_h + row_gap) - self.device_history_scroll;
+                if y + row_h < list_top || y > list_bottom {
+                    continue;
+                }
+                let row_r = D2D_RECT_F {
+                    left: rx + 5.0,
+                    top: y,
+                    right: rx + 5.0 + inner_w,
+                    bottom: y + row_h,
+                };
+                let row_rr = D2D1_ROUNDED_RECT {
+                    rect: row_r,
+                    radiusX: 7.0,
+                    radiusY: 7.0,
+                };
+                self.d2d_ctx
+                    .FillRoundedRectangle(&row_rr, &self.btn_bg_brush);
+
+                // Transport Badge: BT (blue) vs USB (emerald)
+                let (tr_lbl, tr_col) = match ev.transport {
+                    DeviceTransport::Bluetooth => (
+                        "BT",
+                        D2D1_COLOR_F {
+                            r: 0.28,
+                            g: 0.68,
+                            b: 1.0,
+                            a: 1.0,
+                        },
+                    ),
+                    DeviceTransport::Usb => (
+                        "USB",
+                        D2D1_COLOR_F {
+                            r: 0.22,
+                            g: 0.88,
+                            b: 0.60,
+                            a: 1.0,
+                        },
+                    ),
+                };
+                let badge_r = D2D_RECT_F {
+                    left: row_r.left + 4.0,
+                    top: y + 4.0,
+                    right: row_r.left + 32.0,
+                    bottom: y + row_h - 4.0,
+                };
+                let badge_rr = D2D1_ROUNDED_RECT {
+                    rect: badge_r,
+                    radiusX: 5.0,
+                    radiusY: 5.0,
+                };
+                self.eq_bar_brush.SetColor(&D2D1_COLOR_F {
+                    r: tr_col.r,
+                    g: tr_col.g,
+                    b: tr_col.b,
+                    a: 0.20,
+                });
+                self.d2d_ctx
+                    .FillRoundedRectangle(&badge_rr, &self.eq_bar_brush);
+                self.eq_bar_brush.SetColor(&tr_col);
+                self.d2d_ctx
+                    .DrawRoundedRectangle(&badge_rr, &self.eq_bar_brush, 0.8, None);
+                self.draw_glyph_colored(tr_lbl, badge_r, &self.eq_bar_brush);
+
+                // Status dot: green = Connected, coral = Disconnected
+                let dot_col = match ev.event {
+                    DeviceEventKind::Connected => D2D1_COLOR_F {
+                        r: 0.26,
+                        g: 0.90,
+                        b: 0.50,
+                        a: 1.0,
+                    },
+                    DeviceEventKind::Disconnected => D2D1_COLOR_F {
+                        r: 0.98,
+                        g: 0.42,
+                        b: 0.42,
+                        a: 1.0,
+                    },
+                };
+                self.eq_bar_brush.SetColor(&dot_col);
+                self.d2d_ctx.FillEllipse(
+                    &D2D1_ELLIPSE {
+                        point: D2D_POINT_2F {
+                            x: badge_r.right + 7.5,
+                            y: y + row_h * 0.5,
+                        },
+                        radiusX: 3.0,
+                        radiusY: 3.0,
+                    },
+                    &self.eq_bar_brush,
+                );
+
+                // Right-aligned timestamp (e.g., "15.12 13:04:12")
+                let time_w = 88.0;
+                let time_r = D2D_RECT_F {
+                    left: row_r.right - time_w - 4.0,
+                    top: y,
+                    right: row_r.right - 4.0,
+                    bottom: y + row_h,
+                };
+                self.draw_glyph_colored(&ev.time_label, time_r, &self.subtext_brush);
+
+                // Middle text: Device Name · Status (duration or battery %)
+                let status_txt = match ev.event {
+                    DeviceEventKind::Connected => {
+                        if let Some(b) = ev.battery {
+                            format!("{} · {b}%", crate::i18n::t("Bağlandı", "In"))
+                        } else {
+                            String::from(crate::i18n::t("Bağlandı", "In"))
+                        }
+                    }
+                    DeviceEventKind::Disconnected => {
+                        if let Some(d) = ev.duration_secs {
+                            format!(
+                                "{} · {}",
+                                crate::i18n::t("Çıktı", "Out"),
+                                format_duration_short(d)
+                            )
+                        } else {
+                            String::from(crate::i18n::t("Çıktı", "Out"))
+                        }
+                    }
+                };
+                let line = format!("{} · {}", ev.name, status_txt);
+                let name_r = D2D_RECT_F {
+                    left: badge_r.right + 14.0,
+                    top: y,
+                    right: time_r.left - 4.0,
+                    bottom: y + row_h,
+                };
+                self.draw_left_text(&line, name_r, &self.text_brush);
+            }
+        }
+
+        self.d2d_ctx.PopAxisAlignedClip();
+
+        // Thin scrollbar thumb when list overflows
+        if max_scroll > 0.5 {
+            let thumb_h = ((list_h / total_h.max(1.0)) * list_h).clamp(16.0, list_h);
+            let ratio = self.device_history_scroll / max_scroll;
+            let thumb_y = list_top + 2.0 + ratio * (list_h - thumb_h - 4.0);
+            let thumb_rr = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: rx + rw - 5.0,
+                    top: thumb_y,
+                    right: rx + rw - 2.0,
+                    bottom: thumb_y + thumb_h,
+                },
+                radiusX: 1.5,
+                radiusY: 1.5,
+            };
+            self.d2d_ctx
+                .FillRoundedRectangle(&thumb_rr, &self.subtext_brush);
+        }
+
+        // Bottom bar: record count (left) + Export CSV + Clear (right)
+        let count_lbl = if let Some((ref fb, _)) = self.settings_feedback {
+            fb.clone()
+        } else {
+            format!(
+                "{} {}",
+                filtered.len(),
+                crate::i18n::t("kayıt (kalıcı)", "events (saved)")
+            )
+        };
+        self.draw_left_text(
+            &count_lbl,
+            D2D_RECT_F {
+                left: rx + 2.0,
+                top: foot_y,
+                right: rx + rw - 166.0,
+                bottom: foot_y + foot_h,
+            },
+            &self.subtext_brush,
+        );
+
+        let clear_w = 68.0;
+        let exp_w = 90.0;
+        let exp_r = D2D_RECT_F {
+            left: rx + rw - clear_w - exp_w - 6.0,
+            top: foot_y,
+            right: rx + rw - clear_w - 6.0,
+            bottom: foot_y + foot_h,
+        };
+        self.draw_settings_pill(
+            exp_r,
+            crate::i18n::t("Dışa Aktar", "Export CSV"),
+            false,
+            SettingsClick::ExportDeviceHistory,
+        );
+        let clear_r = D2D_RECT_F {
+            left: rx + rw - clear_w,
+            top: foot_y,
+            right: rx + rw,
+            bottom: foot_y + foot_h,
+        };
+        let clear_rr = D2D1_ROUNDED_RECT {
+            rect: clear_r,
+            radiusX: 10.0,
+            radiusY: 10.0,
+        };
+        self.settings_action_rects
+            .push((clear_r, SettingsClick::ClearDeviceHistory));
+        self.d2d_ctx
+            .FillRoundedRectangle(&clear_rr, self.brush_for_btn(clear_r));
+        self.eq_bar_brush.SetColor(&D2D1_COLOR_F {
+            r: 0.98,
+            g: 0.36,
+            b: 0.36,
+            a: 0.92,
+        });
+        self.d2d_ctx
+            .DrawRoundedRectangle(&clear_rr, &self.eq_bar_brush, 0.95, None);
+        self.draw_glyph_colored(
+            crate::i18n::t("Temizle", "Clear"),
+            clear_r,
+            &self.eq_bar_brush,
+        );
     }
 }

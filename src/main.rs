@@ -5,6 +5,7 @@ mod audio_viz;
 mod clipboard;
 mod config;
 mod console;
+mod devices;
 mod drop_actions;
 mod eq;
 mod eyes;
@@ -94,6 +95,7 @@ const WM_APP_FOREGROUND_CHANGED: u32 = WM_APP + 3;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const WM_MOUSEWHEEL: u32 = 0x020A;
 const WM_CLIPBOARDUPDATE: u32 = 0x031D;
+const WM_DEVICECHANGE: u32 = 0x0219;
 const WM_HOTKEY: u32 = 0x0312;
 const WM_KEYDOWN: u32 = 0x0100;
 const HOTKEY_TOGGLE: i32 = 1;
@@ -246,7 +248,7 @@ fn main() -> windows::core::Result<()> {
         let media = MediaController::start(hwnd);
         let shelf = FileShelf::register(hwnd);
         let hud = SystemHud::start(hwnd);
-        hud.sync_config_flags(config.dnd_mode, config.hud_lock_keys);
+        hud.sync_config_flags(config.dnd_mode, config.hud_lock_keys, config.usb_popup_enabled);
         apply_streamer_mode(hwnd, config.streamer_mode);
         let clipboard = ClipboardHistory::start(hwnd);
         let tray = TrayIcon::new(hwnd);
@@ -1384,6 +1386,38 @@ unsafe extern "system" fn wnd_proc(
                                         s.config.battery_saver_60hz = !s.config.battery_saver_60hz;
                                         s.config.save();
                                     }
+                                    SettingsClick::SetDeviceFilter(fid) => {
+                                        s.renderer.device_history_filter = fid.min(2);
+                                        s.renderer.device_history_scroll = 0.0;
+                                    }
+                                    SettingsClick::ToggleUsbPopup => {
+                                        s.config.usb_popup_enabled = !s.config.usb_popup_enabled;
+                                        s.hud.sync_config_flags(
+                                            s.config.dnd_mode,
+                                            s.config.hud_lock_keys,
+                                            s.config.usb_popup_enabled,
+                                        );
+                                        s.config.save();
+                                    }
+                                    SettingsClick::ClearDeviceHistory => {
+                                        s.hud.clear_device_history();
+                                        s.renderer.device_history_scroll = 0.0;
+                                        s.renderer.settings_feedback = Some((
+                                            crate::i18n::t("Geçmiş temizlendi ✓", "History cleared ✓").to_string(),
+                                            Instant::now() + Duration::from_millis(2400),
+                                        ));
+                                    }
+                                    SettingsClick::ExportDeviceHistory => {
+                                        let ok = s.hud.export_device_history_csv().is_some();
+                                        s.renderer.settings_feedback = Some((
+                                            if ok {
+                                                crate::i18n::t("Masaüstüne CSV kaydedildi ✓", "CSV exported to Desktop ✓").to_string()
+                                            } else {
+                                                crate::i18n::t("Dışa aktarma başarısız", "Export failed").to_string()
+                                            },
+                                            Instant::now() + Duration::from_millis(2600),
+                                        ));
+                                    }
                                     SettingsClick::MoveTabLeft(slot) => {
                                         if slot > 0 && slot < NUM_TABS {
                                             s.config.tab_order.swap(slot, slot - 1);
@@ -1435,6 +1469,7 @@ unsafe extern "system" fn wnd_proc(
                                         s.hud.sync_config_flags(
                                             s.config.dnd_mode,
                                             s.config.hud_lock_keys,
+                                            s.config.usb_popup_enabled,
                                         );
                                         s.config.save();
                                     }
@@ -1456,6 +1491,7 @@ unsafe extern "system" fn wnd_proc(
                                         s.hud.sync_config_flags(
                                             s.config.dnd_mode,
                                             s.config.hud_lock_keys,
+                                            s.config.usb_popup_enabled,
                                         );
                                         s.config.save();
                                     }
@@ -1547,6 +1583,7 @@ unsafe extern "system" fn wnd_proc(
                                             s.hud.sync_config_flags(
                                                 s.config.dnd_mode,
                                                 s.config.hud_lock_keys,
+                                                s.config.usb_popup_enabled,
                                             );
                                             apply_streamer_mode(hwnd, s.config.streamer_mode);
                                             s.renderer.sync_geometry_config(&s.config);
@@ -1567,6 +1604,7 @@ unsafe extern "system" fn wnd_proc(
                                         s.hud.sync_config_flags(
                                             s.config.dnd_mode,
                                             s.config.hud_lock_keys,
+                                            s.config.usb_popup_enabled,
                                         );
                                         apply_streamer_mode(hwnd, s.config.streamer_mode);
                                         s.renderer.sync_geometry_config(&s.config);
@@ -2684,6 +2722,16 @@ unsafe extern "system" fn wnd_proc(
                         {
                             wake_animation(s);
                         }
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_DEVICECHANGE => {
+            APP_STATE.with(|cell| {
+                if let Ok(guard) = cell.try_borrow() {
+                    if let Some(s) = guard.as_ref() {
+                        s.hud.notify_device_change();
                     }
                 }
             });

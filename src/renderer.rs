@@ -160,6 +160,7 @@ pub enum SettingsSubTab {
     PrivacyHud,
     EyesMedia,
     Tabs,
+    Devices,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -187,6 +188,10 @@ pub enum SettingsClick {
     ResetXOffset,
     SetFrameRateMode(u8),
     ToggleBatterySaver60Hz,
+    SetDeviceFilter(u8),
+    ToggleUsbPopup,
+    ClearDeviceHistory,
+    ExportDeviceHistory,
     MoveTabLeft(usize),
     MoveTabRight(usize),
     ToggleTabEnabled(u8),
@@ -480,6 +485,9 @@ pub struct IslandRenderer {
     pub settings_sidebar_scroll: f32,
     settings_sidebar_max_scroll: f32,
     settings_sidebar_rect: D2D_RECT_F,
+    pub device_history_filter: u8,
+    pub device_history_scroll: f32,
+    device_history_max_scroll: f32,
     hud_bt_card_active: bool,
     sys_action_rects: Vec<(D2D_RECT_F, SystemClick)>,
     power_action_rects: Vec<(D2D_RECT_F, PowerAction)>,
@@ -872,6 +880,9 @@ impl IslandRenderer {
                 settings_sidebar_scroll: 0.0,
                 settings_sidebar_max_scroll: 0.0,
                 settings_sidebar_rect: D2D_RECT_F::default(),
+                device_history_filter: 0,
+                device_history_scroll: 0.0,
+                device_history_max_scroll: 0.0,
                 hud_bt_card_active: false,
                 sys_action_rects: Vec::new(),
                 power_action_rects: Vec::new(),
@@ -1213,6 +1224,9 @@ impl IslandRenderer {
         if over_sidebar && self.settings_sidebar_max_scroll > 0.5 {
             self.settings_sidebar_scroll =
                 (self.settings_sidebar_scroll + step).clamp(0.0, self.settings_sidebar_max_scroll);
+        } else if self.settings_subtab == SettingsSubTab::Devices {
+            self.device_history_scroll =
+                (self.device_history_scroll + step).clamp(0.0, self.device_history_max_scroll);
         } else {
             self.settings_scroll_offset = (self.settings_scroll_offset + step).clamp(0.0, 130.0);
         }
@@ -3633,7 +3647,7 @@ impl IslandRenderer {
                         .FillRoundedRectangle(&ej_rr, self.brush_for_btn(ej_r));
                     self.d2d_ctx
                         .DrawRoundedRectangle(&ej_rr, &self.accent_brush, 0.95, None);
-                    self.draw_glyph_colored("Çıkar", ej_r, &self.text_brush);
+                    self.draw_glyph_colored(crate::i18n::t("Çıkar", "Eject"), ej_r, &self.text_brush);
                     ej_r.left - 8.0
                 } else {
                     left + w - 14.0
@@ -3661,9 +3675,84 @@ impl IslandRenderer {
                     bottom: top + h - 4.0,
                 };
                 let sub_str = if *connected {
-                    "USB Disk Bağlandı"
+                    crate::i18n::t("USB Disk Bağlandı", "USB Drive Connected")
                 } else {
-                    "USB Disk Çıkarıldı"
+                    crate::i18n::t("USB Disk Çıkarıldı", "USB Drive Removed")
+                };
+                let sub_w: Vec<u16> = sub_str.encode_utf16().collect();
+                self.d2d_ctx.DrawText(
+                    &sub_w,
+                    &self.artist_format,
+                    &sub_r,
+                    &self.eq_bar_brush,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                    DWRITE_MEASURING_MODE_NATURAL,
+                );
+            }
+            HudKind::UsbDevice { name, connected } => {
+                let tint = if *connected {
+                    D2D1_COLOR_F {
+                        r: 0.24,
+                        g: 0.90,
+                        b: 0.62,
+                        a: 1.0,
+                    }
+                } else {
+                    D2D1_COLOR_F {
+                        r: 0.98,
+                        g: 0.45,
+                        b: 0.45,
+                        a: 1.0,
+                    }
+                };
+                self.eq_bar_brush.SetColor(&tint);
+                icons::draw_usb_icon(&self.d2d_ctx, left + 26.0, cy, 18.0, &self.eq_bar_brush);
+
+                // Crisp right-side USB transport badge
+                let badge_w = 38.0;
+                let badge_h = 18.0;
+                let badge_r = D2D_RECT_F {
+                    left: left + w - 12.0 - badge_w,
+                    top: cy - badge_h * 0.5,
+                    right: left + w - 12.0,
+                    bottom: cy + badge_h * 0.5,
+                };
+                let badge_rr = D2D1_ROUNDED_RECT {
+                    rect: badge_r,
+                    radiusX: 9.0,
+                    radiusY: 9.0,
+                };
+                self.d2d_ctx.FillRoundedRectangle(&badge_rr, &self.btn_bg_brush);
+                self.d2d_ctx
+                    .DrawRoundedRectangle(&badge_rr, &self.eq_bar_brush, 1.0, None);
+                self.draw_glyph_colored("USB", badge_r, &self.eq_bar_brush);
+
+                let text_right = badge_r.left - 8.0;
+                let title_r = D2D_RECT_F {
+                    left: left + 44.0,
+                    top: top + 5.0,
+                    right: text_right,
+                    bottom: top + 24.0,
+                };
+                let title_w: Vec<u16> = name.encode_utf16().collect();
+                self.d2d_ctx.DrawText(
+                    &title_w,
+                    &self.title_format,
+                    &title_r,
+                    &self.text_brush,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                    DWRITE_MEASURING_MODE_NATURAL,
+                );
+                let sub_r = D2D_RECT_F {
+                    left: left + 44.0,
+                    top: top + 24.0,
+                    right: text_right,
+                    bottom: top + h - 4.0,
+                };
+                let sub_str = if *connected {
+                    crate::i18n::t("USB Cihazı Bağlandı", "USB Device Connected")
+                } else {
+                    crate::i18n::t("USB Cihazı Çıkarıldı", "USB Device Removed")
                 };
                 let sub_w: Vec<u16> = sub_str.encode_utf16().collect();
                 self.d2d_ctx.DrawText(
@@ -5210,7 +5299,7 @@ impl IslandRenderer {
             IslandTab::Settings => {
                 self.active_btn_groups = 0;
                 self.swap_btn_rect = D2D_RECT_F::default();
-                self.draw_settings_page(config, left, body_top, w, body_h);
+                self.draw_settings_page(config, hud, left, body_top, w, body_h);
                 return;
             }
             IslandTab::Media => {}

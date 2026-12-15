@@ -5,6 +5,20 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ---
 
+## [v1.10.0] - 2026-12-15
+
+### 🇬🇧 English — Added
+- **USB vs. Bluetooth Transport Separation & USB Pop-up Card (`src/devices.rs`, `src/hud.rs`, `src/renderer.rs`):** AirNotch now distinguishes wired/2.4 GHz **USB** peripherals (headsets, mice, keyboards, dongles, phones/tablets, removable drives via `cfgmgr32.dll` + instant `WM_DEVICECHANGE`) from wireless **Bluetooth (`BT`)** devices, displaying a dedicated emerald/coral **`USB` badge pop-up card** whenever a USB device connects or disconnects.
+- **Persistent Device Connection History (`%LOCALAPPDATA%\AirNotch\device_history.json`):** Every Bluetooth and USB connect/disconnect event is permanently stored on disk (up to 500 events, surviving app restarts and reboots until manually cleared) with transport badge (`BT` / `USB`), exact local date & time, optional battery %, and automatically calculated **connected session duration** on disconnect.
+- **Settings → Devices Tab (`src/renderer_pages.rs`):** Added a new **Devices** category in the scrollable Settings sidebar featuring **`All · BT · USB`** filter pills, a **`USB Pop-up`** on/off toggle, a scrollable persistent event log, one-click **Export CSV** to Desktop, and a manual **Clear** button.
+
+### 🇹🇷 Türkçe — Eklenenler
+- **USB / Bluetooth Ayrımı & USB Bağlantı Kartı (`src/devices.rs`, `src/hud.rs`, `src/renderer.rs`):** AirNotch artık kablolu/2.4 GHz **USB** cihazları (kulaklık, fare, klavye, dongle, telefon/tablet ve flash bellekler — `cfgmgr32.dll` + anlık `WM_DEVICECHANGE`) ile kablosuz **Bluetooth (`BT`)** cihazları net biçimde ayırır; bir USB cihazı takıldığında veya çıkarıldığında zümrüt/kırmızı **`USB` rozetli bildirim kartı** gösterir.
+- **Kalıcı Cihaz Bağlantı Geçmişi (`%LOCALAPPDATA%\AirNotch\device_history.json`):** Tüm Bluetooth ve USB bağlanma/çıkma olayları diskte kalıcı olarak saklanır (son 500 kayıt — uygulama kapansa veya PC yeniden başlasa bile sen silmedikçe silinmez); her kayıtta `BT` / `USB` rozeti, tam tarih-saat, varsa pil % ve çıkış olaylarında otomatik hesaplanan **bağlı kalma süresi** yer alır.
+- **Ayarlar → Cihazlar Sekmesi (`src/renderer_pages.rs`):** Kaydırılabilir Ayarlar sol menüsüne yeni **Cihazlar** sekmesi eklendi: **`Tümü · BT · USB`** filtre butonları, **`USB Kartı`** aç/kapa anahtarı, kaydırılabilir kalıcı geçmiş listesi, Masaüstü'ne **`Dışa Aktar` (.csv)** ve manuel **`Temizle`** butonu.
+
+---
+
 ## [v1.9.0] - 2026-12-15
 
 ### 🇬🇧 English — Added & Fixed
