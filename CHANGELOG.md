@@ -5,6 +5,16 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ---
 
+## [v1.11.2] - 2026-12-15
+
+### 🇬🇧 English — Fixed
+- **Debug HUD Overlay Positioning & Single-Line Pill (`src/renderer.rs`):** Moved the **Debug HUD** (`DEV · Hz · FPS · ERR · WRN · vX.Y.Z`) into a dedicated floating `272 × 18` glass pill positioned cleanly *below* the notch (`top + h + 4 px`) and extended `pill_physical_rect()` when active—eliminating overlap with footer buttons and preventing text wrapping.
+
+### 🇹🇷 Türkçe — Düzeltilenler
+- **Debug HUD Konumu ve Tek Satır Düzeni Düzeltildi (`src/renderer.rs`):** **Debug HUD** katmanı (`DEV · Hz · FPS · ERR · WRN · vX.Y.Z`) artık çentiğin içindeki alt butonların üstüne binmeden, çentiğin hemen *altında* (`272 × 18`) yüzen tek satırlık temiz bir cam hap olarak konumlanıyor.
+
+---
+
 ## [v1.11.1] - 2026-12-15
 
 ### 🇬🇧 English — Fixed

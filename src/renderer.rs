@@ -500,6 +500,7 @@ pub struct IslandRenderer {
     fps_frames: u32,
     fps_window_start: Instant,
     pub measured_fps: u32,
+    debug_hud_active: bool,
     hud_bt_card_active: bool,
     sys_action_rects: Vec<(D2D_RECT_F, SystemClick)>,
     power_action_rects: Vec<(D2D_RECT_F, PowerAction)>,
@@ -894,6 +895,7 @@ impl IslandRenderer {
                 fps_frames: 0,
                 fps_window_start: Instant::now(),
                 measured_fps: 0,
+                debug_hud_active: false,
                 hud_bt_card_active: false,
                 sys_action_rects: Vec::new(),
                 power_action_rects: Vec::new(),
@@ -1022,12 +1024,21 @@ impl IslandRenderer {
         let floating = self.last_notch_style == 1;
         let ear = if floating { 2.0 } else { 12.0 };
         let top_y = if floating { 6.0 } else { 0.0 };
-        let left = self.notch_left_for_w(w) - ear;
+        let mut left = self.notch_left_for_w(w) - ear;
+        let mut right = left + w + ear * 2.0;
+        let mut bottom = top_y + h;
+        if self.debug_hud_active {
+            let cx = self.notch_left_for_w(w) + w * 0.5;
+            let dw = 276.0_f32;
+            left = left.min((cx - dw * 0.5 - 2.0).max(0.0));
+            right = right.max((cx + dw * 0.5 + 2.0).min(CANVAS_LOGICAL_W));
+            bottom = (top_y + h + 24.0).min(CANVAS_LOGICAL_H);
+        }
         RECT {
             left: (left * self.dpi_scale).floor() as i32,
             top: (top_y * self.dpi_scale).floor() as i32,
-            right: ((left + w + ear * 2.0) * self.dpi_scale).ceil() as i32,
-            bottom: ((top_y + h) * self.dpi_scale).ceil() as i32,
+            right: (right * self.dpi_scale).ceil() as i32,
+            bottom: (bottom * self.dpi_scale).ceil() as i32,
         }
     }
 
@@ -2405,7 +2416,8 @@ impl IslandRenderer {
                     );
                 }
 
-                // Live FPS counter + optional In-App Debug HUD Overlay strip
+                // Live FPS counter + optional In-App Debug HUD Overlay pill floating cleanly below the notch
+                self.debug_hud_active = config.debug_hud_enabled;
                 self.fps_frames = self.fps_frames.saturating_add(1);
                 let fps_el = now.duration_since(self.fps_window_start).as_secs_f32();
                 if fps_el >= 0.5 {
@@ -2423,34 +2435,36 @@ impl IslandRenderer {
                         warns,
                         env!("CARGO_PKG_VERSION")
                     );
-                    let dw = 236.0_f32.min(w - 12.0).max(120.0);
-                    let dh = 15.0;
+                    let dw = 272.0_f32;
+                    let dh = 18.0_f32;
+                    let cx = left + w * 0.5;
+                    let dtop = (top + h + 4.0).min(CANVAS_LOGICAL_H - dh - 2.0);
                     let dr = D2D_RECT_F {
-                        left: left + (w - dw) * 0.5,
-                        top: top + h - dh - 2.0,
-                        right: left + (w + dw) * 0.5,
-                        bottom: top + h - 2.0,
+                        left: (cx - dw * 0.5).max(4.0),
+                        top: dtop,
+                        right: (cx + dw * 0.5).min(CANVAS_LOGICAL_W - 4.0),
+                        bottom: dtop + dh,
                     };
                     let drr = D2D1_ROUNDED_RECT {
                         rect: dr,
-                        radiusX: 7.5,
-                        radiusY: 7.5,
+                        radiusX: 9.0,
+                        radiusY: 9.0,
                     };
                     self.eq_bar_brush.SetColor(&D2D1_COLOR_F {
                         r: 0.05,
                         g: 0.07,
                         b: 0.12,
-                        a: 0.86,
+                        a: 0.90,
                     });
                     self.d2d_ctx.FillRoundedRectangle(&drr, &self.eq_bar_brush);
                     let border_col = if errs > 0 {
                         D2D1_COLOR_F { r: 0.98, g: 0.36, b: 0.36, a: 0.95 }
                     } else {
-                        D2D1_COLOR_F { r: 0.22, g: 0.86, b: 0.98, a: 0.85 }
+                        D2D1_COLOR_F { r: 0.22, g: 0.86, b: 0.98, a: 0.92 }
                     };
                     self.eq_bar_brush.SetColor(&border_col);
                     self.d2d_ctx
-                        .DrawRoundedRectangle(&drr, &self.eq_bar_brush, 0.8, None);
+                        .DrawRoundedRectangle(&drr, &self.eq_bar_brush, 0.85, None);
                     self.draw_glyph_colored(&hud_txt, dr, &self.eq_bar_brush);
                 }
             }
