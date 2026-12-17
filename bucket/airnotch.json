@@ -1,12 +1,12 @@
 {
-    "version": "2.1.0",
+    "version": "2.1.1",
     "description": "Ultra-lightweight (~1.3 MB) native Windows 10/11 desktop notch & floating island utility built in Rust + Win32 + Direct2D.",
     "homepage": "https://github.com/Airbench/AirNotch",
     "license": "MIT",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/Airbench/AirNotch/releases/download/v2.1.0/airnotch-windows-x64.exe#/airnotch.exe",
-            "hash": "6818906e3b0dcc59e323d60f2423322dbd3183f9826324cf959811b6b8e0abee"
+            "url": "https://github.com/Airbench/AirNotch/releases/download/v2.1.1/airnotch-windows-x64.exe#/airnotch.exe",
+            "hash": "7051b25727e491a8ee1d1655a2f00fa0b2738a2a73ff102d63cca0d7071cff86"
         }
     },
     "bin": "airnotch.exe",
