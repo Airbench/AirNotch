@@ -1925,9 +1925,9 @@ impl IslandRenderer {
             let _ = self.artist_format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
         }
 
-        // Row 6: Animasyon Hızı (4 pills) + Canlı Sistem Günlüğü button
+        // Row 6: Animasyon Hızı sürgüsü (her stil için ayrı) + Canlı Sistem Günlüğü butonu
         let y6 = ry_top + 6.0 * (row_h + gap);
-        let log_w = 88.0;
+        let log_w = 80.0;
         let spd_w = (rw - log_w - 6.0).max(180.0);
         let r6 = D2D_RECT_F {
             left: rx,
@@ -1954,68 +1954,113 @@ impl IslandRenderer {
             },
             &self.text_brush,
         );
-        let spd_opts: [(u8, &str); 4] = [
-            (0, crate::i18n::t("Yavaş", "Slow")),
-            (1, "Normal"),
-            (2, crate::i18n::t("Hızlı", "Fast")),
-            (3, "2x"),
-        ];
-        let sp_gap = 3.0;
-        let sp_left = rx + spd_lbl_w + 2.0;
-        let sp_area = (rx + spd_w - 6.0 - sp_left).max(100.0);
-        let spw = (sp_area - sp_gap * 3.0) / 4.0;
-        let sph = (row_h - 6.0).max(14.0);
-        let spy = y6 + (row_h - sph) * 0.5;
+        let is_off = config.lyrics_anim_style >= 4;
+        let cur_pct = config.active_lyrics_speed_pct();
+        let val_w = 40.0;
+        let val_h = (row_h - 6.0).max(14.0);
+        let val_r = D2D_RECT_F {
+            left: rx + spd_w - 6.0 - val_w,
+            top: y6 + (row_h - val_h) * 0.5,
+            right: rx + spd_w - 6.0,
+            bottom: y6 + (row_h + val_h) * 0.5,
+        };
+        let val_rr = D2D1_ROUNDED_RECT {
+            rect: val_r,
+            radiusX: val_h * 0.5,
+            radiusY: val_h * 0.5,
+        };
+        if !is_off {
+            self.settings_action_rects
+                .push((val_r, SettingsClick::ResetLyricsAnimSpeed));
+        }
+        self.d2d_ctx.FillRoundedRectangle(
+            &val_rr,
+            if is_off {
+                &self.btn_bg_brush
+            } else {
+                self.brush_for_btn(val_r)
+            },
+        );
+        self.d2d_ctx
+            .DrawRoundedRectangle(&val_rr, &self.border_brush, 0.55, None);
         let _ = self
             .artist_format
             .SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-        for (i, &(id, lbl)) in spd_opts.iter().enumerate() {
-            let pr = D2D_RECT_F {
-                left: sp_left + i as f32 * (spw + sp_gap),
-                top: spy,
-                right: sp_left + i as f32 * (spw + sp_gap) + spw,
-                bottom: spy + sph,
-            };
-            self.settings_action_rects
-                .push((pr, SettingsClick::SetLyricsAnimSpeed(id)));
-            let active = config.lyrics_anim_speed == id;
-            let prr = D2D1_ROUNDED_RECT {
-                rect: pr,
-                radiusX: sph * 0.5,
-                radiusY: sph * 0.5,
-            };
-            self.d2d_ctx.FillRoundedRectangle(
-                &prr,
-                if active {
-                    &self.btn_hover_brush
-                } else {
-                    self.brush_for_btn(pr)
-                },
-            );
-            self.d2d_ctx.DrawRoundedRectangle(
-                &prr,
-                if active {
-                    &self.accent_brush
-                } else {
-                    &self.border_brush
-                },
-                if active { 1.0 } else { 0.55 },
-                None,
-            );
-            let lw: Vec<u16> = lbl.encode_utf16().collect();
-            self.d2d_ctx.DrawText(
-                &lw,
-                &self.artist_format,
-                &pr,
-                if active {
-                    &self.text_brush
-                } else {
-                    &self.subtext_brush
-                },
-                D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                DWRITE_MEASURING_MODE_NATURAL,
-            );
+        let val_txt = if is_off {
+            "—".to_string()
+        } else if cur_pct % 10 == 0 {
+            format!("{:.1}×", cur_pct as f32 / 100.0)
+        } else {
+            format!("{:.2}×", cur_pct as f32 / 100.0)
+        };
+        let val_w16: Vec<u16> = val_txt.encode_utf16().collect();
+        self.d2d_ctx.DrawText(
+            &val_w16,
+            &self.artist_format,
+            &val_r,
+            if is_off {
+                &self.subtext_brush
+            } else {
+                &self.text_brush
+            },
+            D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            DWRITE_MEASURING_MODE_NATURAL,
+        );
+
+        let cy6 = y6 + row_h * 0.5;
+        let bl = rx + spd_lbl_w + 6.0;
+        let br = (val_r.left - 8.0).max(bl + 30.0);
+        let bar_r = D2D_RECT_F {
+            left: bl,
+            top: cy6 - 2.4,
+            right: br,
+            bottom: cy6 + 2.4,
+        };
+        if !is_off {
+            self.visual_slider_rects[6] = bar_r;
         }
+        let track = D2D1_ROUNDED_RECT {
+            rect: bar_r,
+            radiusX: 2.4,
+            radiusY: 2.4,
+        };
+        self.eq_bar_brush.SetColor(&D2D1_COLOR_F {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a: if is_off { 0.08 } else { 0.16 },
+        });
+        self.d2d_ctx
+            .FillRoundedRectangle(&track, &self.eq_bar_brush);
+        let ratio = ((cur_pct as f32 - 30.0) / 270.0).clamp(0.0, 1.0);
+        let kx = bl + (br - bl) * ratio;
+        if !is_off && kx > bl + 1.0 {
+            let fill_rr = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: bl,
+                    top: cy6 - 2.4,
+                    right: kx,
+                    bottom: cy6 + 2.4,
+                },
+                radiusX: 2.4,
+                radiusY: 2.4,
+            };
+            self.d2d_ctx
+                .FillRoundedRectangle(&fill_rr, &self.accent_brush);
+        }
+        self.d2d_ctx.FillEllipse(
+            &D2D1_ELLIPSE {
+                point: D2D_POINT_2F { x: kx, y: cy6 },
+                radiusX: 4.5,
+                radiusY: 4.5,
+            },
+            if is_off {
+                &self.subtext_brush
+            } else {
+                &self.accent_brush
+            },
+        );
+
         let log_r = D2D_RECT_F {
             left: rx + spd_w + 6.0,
             top: y6,
@@ -3934,7 +3979,7 @@ impl IslandRenderer {
         w: f32,
         h: f32,
         anim_style: u8,
-        anim_speed: u8,
+        anim_speed_pct: u16,
         now: Instant,
     ) {
         let pad_x = 18.0;
@@ -4028,7 +4073,7 @@ impl IslandRenderer {
                         self.lyrics_active_idx = Some(active);
                         self.lyrics_anim_since = now;
                     }
-                    let anim_dur = Self::lyrics_anim_duration(anim_style, anim_speed);
+                    let anim_dur = Self::lyrics_anim_duration(anim_style, anim_speed_pct);
                     let active_prog = (now.duration_since(self.lyrics_anim_since).as_secs_f32()
                         / anim_dur)
                         .clamp(0.0, 1.0);

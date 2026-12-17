@@ -121,8 +121,8 @@ pub struct AppConfig {
     pub vinyl_art: bool,
     /// 0 = Slide, 1 = Fade, 2 = Pop, 3 = Typewriter, 4 = Off
     pub lyrics_anim_style: u8,
-    /// 0 = Slow (0.55x), 1 = Normal (1.0x), 2 = Fast (1.6x), 3 = 2x (2.3x)
-    pub lyrics_anim_speed: u8,
+    /// Per-style animation speed percentage (30..=300 => 0.3x..=3.0x, default 100 = 1.0x)
+    pub lyrics_anim_speeds: [u16; 5],
 
     // --- Console Quick Snippets ---
     pub console_snippets: Vec<ConsoleSnippet>,
@@ -191,7 +191,7 @@ impl Default for AppConfig {
             sneak_peek: true,
             vinyl_art: false,
             lyrics_anim_style: 0,
-            lyrics_anim_speed: 1,
+            lyrics_anim_speeds: [100; 5],
 
             console_snippets: default_console_snippets(),
         }
@@ -235,6 +235,9 @@ pub fn default_console_snippets() -> Vec<ConsoleSnippet> {
 }
 
 impl AppConfig {
+    pub fn active_lyrics_speed_pct(&self) -> u16 {
+        self.lyrics_anim_speeds[(self.lyrics_anim_style as usize).min(4)].clamp(30, 300)
+    }
     pub fn cycle_hotkey_mode(&mut self) {
         self.hotkey_mode = match self.hotkey_mode.as_str() {
             "alt_space" => "alt_shift_n",
@@ -728,7 +731,7 @@ impl AppConfig {
         let custom_hex = format_hex_rgb(self.custom_accent);
 
         let body = format!(
-            "{{\n  \"version\": 3,\n  \"appearance\": {{\n    \"frost_level\": {},\n    \"border_glow\": {},\n    \"ambient_glow\": {},\n    \"pastel_border\": {},\n    \"fast_animation\": {},\n    \"eye_style\": \"{}\",\n    \"eye_follow_mouse\": {},\n    \"eye_notif_react\": {},\n    \"accent_mode\": \"{}\",\n    \"custom_accent\": \"{}\",\n    \"saved_colors\": {},\n    \"gradient_mode\": \"{}\",\n    \"saved_gradients\": {},\n    \"gradient_target\": {},\n    \"gradient_animated\": {},\n    \"audio_reactive_border\": {}\n  }},\n  \"display\": {{\n    \"monitor_index\": {},\n    \"notch_style\": {},\n    \"follow_mouse_monitor\": {},\n    \"scale_pct\": {},\n    \"x_offset\": {},\n    \"frame_rate_mode\": {},\n    \"battery_saver_60hz\": {},\n    \"auto_eco_on_battery\": {}\n  }},\n  \"tabs\": {{\n    \"order\": {},\n    \"enabled\": {},\n    \"last_tab\": {}\n  }},\n  \"behavior\": {{\n    \"auto_hide_fullscreen\": {},\n    \"hud_enabled\": {},\n    \"open_trigger\": {},\n    \"vault_menu_style\": {},\n    \"hover_delay_ms\": {},\n    \"compact_scroll_action\": {},\n    \"music_player\": \"{}\",\n    \"idle_eyes_secs\": {},\n    \"sneak_peek\": {},\n    \"vinyl_art\": {},\n    \"lyrics_anim_style\": {},\n    \"lyrics_anim_speed\": {}\n  }},\n  \"privacy\": {{\n    \"streamer_mode\": {},\n    \"gaming_mode\": {},\n    \"dnd_mode\": {},\n    \"privacy_dots\": {},\n    \"hud_glow\": {},\n    \"hud_lock_keys\": {},\n    \"usb_popup_enabled\": {},\n    \"debug_hud_enabled\": {}\n  }},\n  \"system\": {{\n    \"hotkey_mode\": \"{}\",\n    \"language\": \"{}\",\n    \"console_snippets\": {}\n  }}\n}}\n",
+            "{{\n  \"version\": 3,\n  \"appearance\": {{\n    \"frost_level\": {},\n    \"border_glow\": {},\n    \"ambient_glow\": {},\n    \"pastel_border\": {},\n    \"fast_animation\": {},\n    \"eye_style\": \"{}\",\n    \"eye_follow_mouse\": {},\n    \"eye_notif_react\": {},\n    \"accent_mode\": \"{}\",\n    \"custom_accent\": \"{}\",\n    \"saved_colors\": {},\n    \"gradient_mode\": \"{}\",\n    \"saved_gradients\": {},\n    \"gradient_target\": {},\n    \"gradient_animated\": {},\n    \"audio_reactive_border\": {}\n  }},\n  \"display\": {{\n    \"monitor_index\": {},\n    \"notch_style\": {},\n    \"follow_mouse_monitor\": {},\n    \"scale_pct\": {},\n    \"x_offset\": {},\n    \"frame_rate_mode\": {},\n    \"battery_saver_60hz\": {},\n    \"auto_eco_on_battery\": {}\n  }},\n  \"tabs\": {{\n    \"order\": {},\n    \"enabled\": {},\n    \"last_tab\": {}\n  }},\n  \"behavior\": {{\n    \"auto_hide_fullscreen\": {},\n    \"hud_enabled\": {},\n    \"open_trigger\": {},\n    \"vault_menu_style\": {},\n    \"hover_delay_ms\": {},\n    \"compact_scroll_action\": {},\n    \"music_player\": \"{}\",\n    \"idle_eyes_secs\": {},\n    \"sneak_peek\": {},\n    \"vinyl_art\": {},\n    \"lyrics_anim_style\": {},\n    \"lyrics_anim_speeds\": {}\n  }},\n  \"privacy\": {{\n    \"streamer_mode\": {},\n    \"gaming_mode\": {},\n    \"dnd_mode\": {},\n    \"privacy_dots\": {},\n    \"hud_glow\": {},\n    \"hud_lock_keys\": {},\n    \"usb_popup_enabled\": {},\n    \"debug_hud_enabled\": {}\n  }},\n  \"system\": {{\n    \"hotkey_mode\": \"{}\",\n    \"language\": \"{}\",\n    \"console_snippets\": {}\n  }}\n}}\n",
             self.frost_level,
             self.border_glow,
             self.ambient_glow,
@@ -767,7 +770,14 @@ impl AppConfig {
             self.sneak_peek,
             self.vinyl_art,
             self.lyrics_anim_style,
-            self.lyrics_anim_speed,
+            format!(
+                "[{},{},{},{},{}]",
+                self.lyrics_anim_speeds[0],
+                self.lyrics_anim_speeds[1],
+                self.lyrics_anim_speeds[2],
+                self.lyrics_anim_speeds[3],
+                self.lyrics_anim_speeds[4]
+            ),
             self.streamer_mode,
             self.gaming_mode,
             self.dnd_mode,
@@ -1157,8 +1167,16 @@ fn parse_json_config(content: &str, cfg: &mut AppConfig) {
     if let Some(v) = json_find_raw(content, "lyrics_anim_style").and_then(|s| s.parse::<u8>().ok()) {
         cfg.lyrics_anim_style = v.min(4);
     }
-    if let Some(v) = json_find_raw(content, "lyrics_anim_speed").and_then(|s| s.parse::<u8>().ok()) {
-        cfg.lyrics_anim_speed = v.min(3);
+    if let Some(raw) = json_find_raw(content, "lyrics_anim_speeds") {
+        let inner = raw.trim().trim_start_matches('[').trim_end_matches(']');
+        for (i, part) in inner.split(',').enumerate() {
+            if i >= 5 {
+                break;
+            }
+            if let Ok(v) = part.trim().parse::<u16>() {
+                cfg.lyrics_anim_speeds[i] = v.clamp(30, 300);
+            }
+        }
     }
     if let Some(raw) = json_find_raw(content, "console_snippets") {
         let mut snips = Vec::new();

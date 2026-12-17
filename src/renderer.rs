@@ -235,7 +235,7 @@ pub enum SettingsClick {
     ToggleSneakPeek,
     ToggleVinylArt,
     SetLyricsAnim(u8),
-    SetLyricsAnimSpeed(u8),
+    ResetLyricsAnimSpeed,
     CycleIdleEyes,
     SetEyeStyle(&'static str),
     ToggleEyeFollowMouse,
@@ -434,7 +434,7 @@ pub struct IslandRenderer {
     top_tab_slots: Vec<(usize, D2D_RECT_F, IslandTab)>,
     pub settings_subtab: SettingsSubTab,
     settings_subtab_rects: Vec<(D2D_RECT_F, SettingsSubTab)>,
-    visual_slider_rects: [D2D_RECT_F; 6],
+    visual_slider_rects: [D2D_RECT_F; 7],
     settings_action_rects: Vec<(D2D_RECT_F, SettingsClick)>,
     pub settings_scroll_offset: f32,
     pub color_builder_open: bool,
@@ -840,7 +840,7 @@ impl IslandRenderer {
                 top_tab_slots: Vec::new(),
                 settings_subtab: SettingsSubTab::General,
                 settings_subtab_rects: Vec::new(),
-                visual_slider_rects: [D2D_RECT_F::default(); 6],
+                visual_slider_rects: [D2D_RECT_F::default(); 7],
                 settings_action_rects: Vec::new(),
                 settings_scroll_offset: 0.0,
                 color_builder_open: false,
@@ -2538,7 +2538,7 @@ impl IslandRenderer {
                         }
                         let anim_dur = Self::lyrics_anim_duration(
                             config.lyrics_anim_style,
-                            config.lyrics_anim_speed,
+                            config.active_lyrics_speed_pct(),
                         );
                         let progress = (now.duration_since(self.sub_anim_since).as_secs_f32() / anim_dur).clamp(0.0, 1.0);
                         let prev_opt = if self.sub_anim_prev.is_empty() {
@@ -2699,8 +2699,10 @@ impl IslandRenderer {
         let anim_grad = config.gradient_animated
             && config.active_gradient_colors().is_some()
             && mode == IslandMode::Expanded;
-        let sub_anim_dur =
-            Self::lyrics_anim_duration(config.lyrics_anim_style, config.lyrics_anim_speed) + 0.02;
+        let sub_anim_dur = Self::lyrics_anim_duration(
+            config.lyrics_anim_style,
+            config.active_lyrics_speed_pct(),
+        ) + 0.02;
         let lyric_anim_active = config.lyrics_anim_style != 4
             && (now.duration_since(self.sub_anim_since).as_secs_f32() < sub_anim_dur
                 || now.duration_since(self.lyrics_anim_since).as_secs_f32() < sub_anim_dur);
@@ -5521,7 +5523,7 @@ impl IslandRenderer {
         self.clip_row_rects.clear();
         self.clip_clear_rect = D2D_RECT_F::default();
         self.launch_spotify_rect = D2D_RECT_F::default();
-        self.visual_slider_rects = [D2D_RECT_F::default(); 6];
+        self.visual_slider_rects = [D2D_RECT_F::default(); 7];
         self.settings_subtab_rects.clear();
         self.settings_action_rects.clear();
         self.console_action_rects.clear();
@@ -5714,7 +5716,7 @@ impl IslandRenderer {
                     w,
                     content_h,
                     config.lyrics_anim_style,
-                    config.lyrics_anim_speed,
+                    config.active_lyrics_speed_pct(),
                     now,
                 );
             } else {
@@ -10019,15 +10021,10 @@ impl IslandRenderer {
         self.draw_glyph_colored(glyph, rect, &self.text_brush);
     }
 
-    pub(super) fn lyrics_anim_duration(style: u8, speed: u8) -> f32 {
+    pub(super) fn lyrics_anim_duration(style: u8, speed_pct: u16) -> f32 {
         let base = if style == 3 { 0.42_f32 } else { 0.34_f32 };
-        let mult = match speed {
-            0 => 0.55_f32, // Slow
-            2 => 1.60_f32, // Fast
-            3 => 2.30_f32, // 2x
-            _ => 1.00_f32, // Normal
-        };
-        (base / mult).clamp(0.10, 0.90)
+        let mult = (speed_pct.clamp(30, 300) as f32) / 100.0;
+        (base / mult).clamp(0.08, 1.45)
     }
 
     pub fn trigger_lyrics_anim_preview(&mut self) {

@@ -5,6 +5,18 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ---
 
+## [v2.1.4] - 2026-12-17
+
+### ENG — Per-Animation Speed Slider
+- **Draggable Speed Slider (`src/config.rs`, `src/renderer.rs`, `src/renderer_pages.rs`, `src/main.rs`):** Replaced the 4 fixed speed buttons in **Settings → Eyes & Media → Anim Speed** with a smooth draggable slider bar (`0.3×` to `3.0×` in `0.05×` steps) and a live readout badge (click the badge to instantly reset that animation style back to `1.0×`).
+- **Independent Speed Per Style (`lyrics_anim_speeds`):** Each animation style (`Slide`, `Fade`, `Pop`, `Type`) now stores its own speed independently in `settings.json` (`[100,100,100,100,100]` default). Switching between styles automatically restores each style's saved speed; when **Off** is selected, the slider cleanly dims and displays `—`.
+
+### TR — Her Animasyon İçin Ayrı Hız Sürgüsü
+- **Sürüklenebilir Hız Çubuğu (`src/config.rs`, `src/renderer.rs`, `src/renderer_pages.rs`, `src/main.rs`):** **Ayarlar → Göz & Medya → Animasyon Hızı** satırındaki 4 sabit buton yerine `0.3×` – `3.0×` arası (`0.05×` adımlı) akıcı sürüklenebilir hız çubuğu ve canlı değer göstergesi eklendi (değere tıklayınca seçili animasyon anında `1.0×` hızına sıfırlanır).
+- **Her Stil İçin Bağımsız Hız (`lyrics_anim_speeds`):** `Kayma`, `Solma`, `Yay` ve `Daktilo` animasyonlarının her biri artık `settings.json` içinde kendi hızını ayrı ayrı saklar. Stiller arasında geçiş yaptığında her biri kendi kayıtlı hızıyla devam eder; **Yok** seçiliyken sürgü pasif görünür ve `—` gösterir.
+
+---
+
 ## [v2.1.3] - 2026-12-17
 
 ### ENG — Lyrics & Captions Animation Speed Control

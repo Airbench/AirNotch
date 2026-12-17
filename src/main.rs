@@ -1635,8 +1635,9 @@ unsafe extern "system" fn wnd_proc(
                                         s.config.save();
                                         s.renderer.trigger_lyrics_anim_preview();
                                     }
-                                    SettingsClick::SetLyricsAnimSpeed(speed) => {
-                                        s.config.lyrics_anim_speed = speed.min(3);
+                                    SettingsClick::ResetLyricsAnimSpeed => {
+                                        let slot = (s.config.lyrics_anim_style as usize).min(4);
+                                        s.config.lyrics_anim_speeds[slot] = 100;
                                         s.config.save();
                                         s.renderer.trigger_lyrics_anim_preview();
                                     }
@@ -3238,6 +3239,15 @@ fn apply_visual_slider(cfg: &mut AppConfig, renderer: &mut IslandRenderer, idx: 
             let off = ((pct as f32 / 100.0) * 200.0 - 100.0).round() as i16;
             cfg.x_offset = off.clamp(-100, 100);
             renderer.sync_geometry_config(cfg);
+        }
+        6 => {
+            if cfg.lyrics_anim_style < 4 {
+                let raw = (30.0 + (pct as f32 / 100.0) * 270.0).round() as u16;
+                let snapped = (((raw + 2) / 5) * 5).clamp(30, 300);
+                let slot = cfg.lyrics_anim_style as usize;
+                cfg.lyrics_anim_speeds[slot] = snapped;
+                renderer.trigger_lyrics_anim_preview();
+            }
         }
         _ => {}
     }
