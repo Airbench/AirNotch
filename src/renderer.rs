@@ -522,7 +522,7 @@ pub struct IslandRenderer {
     lyrics_toggle_rect: D2D_RECT_F,
     cc_toggle_rect: D2D_RECT_F,
     lyric_line_rects: Vec<(D2D_RECT_F, u64)>,
-    floating_sub_active: bool,
+    inline_sub_width: f32,
     power_action_rects: Vec<(D2D_RECT_F, PowerAction)>,
     power_confirm: Option<(PowerAction, Instant)>,
     pub caffeine_on: bool,
@@ -926,7 +926,7 @@ impl IslandRenderer {
                 lyrics_toggle_rect: D2D_RECT_F::default(),
                 cc_toggle_rect: D2D_RECT_F::default(),
                 lyric_line_rects: Vec::new(),
-                floating_sub_active: false,
+                inline_sub_width: 0.0,
                 power_action_rects: Vec::new(),
                 power_confirm: None,
                 caffeine_on: false,
@@ -985,14 +985,25 @@ impl IslandRenderer {
         let max_w = CANVAS_LOGICAL_W - 28.0;
         let (raw_w, raw_h, raw_r, exp) = match mode {
             IslandMode::Idle => {
-                let has_weather = self.weather.snapshot().is_some();
-                let base_w = if has_weather { 224.0 } else { 176.0 };
-                let extra_w = if any_playing { 26.0 } else { 0.0 };
-                (base_w + extra_w, 32.0, 15.5, 0.0)
+                if !self.lyrics_panel_open && !self.captions_enabled {
+                    self.inline_sub_width = 0.0;
+                }
+                if self.inline_sub_width > 0.0 {
+                    (self.inline_sub_width, 34.0, 16.0, 0.0)
+                } else {
+                    let has_weather = self.weather.snapshot().is_some();
+                    let base_w = if has_weather { 224.0 } else { 176.0 };
+                    let extra_w = if any_playing { 26.0 } else { 0.0 };
+                    (base_w + extra_w, 32.0, 15.5, 0.0)
+                }
             }
             IslandMode::Compact => {
-                let w = if session_count >= 2 { 214.0 } else { 184.0 };
-                (w, 38.0, 16.0, 0.0)
+                if self.inline_sub_width > 0.0 {
+                    (self.inline_sub_width, 38.0, 16.0, 0.0)
+                } else {
+                    let w = if session_count >= 2 { 214.0 } else { 184.0 };
+                    (w, 38.0, 16.0, 0.0)
+                }
             }
             IslandMode::TrackToast => (292.0, 46.0, 18.0, 0.0),
             IslandMode::Hud => {
@@ -1063,14 +1074,6 @@ impl IslandRenderer {
             left = left.min((cx - dw * 0.5 - 2.0).max(0.0));
             right = right.max((cx + dw * 0.5 + 2.0).min(CANVAS_LOGICAL_W));
             bottom = (top_y + h + 26.0).min(CANVAS_LOGICAL_H);
-        }
-        if self.floating_sub_active {
-            let cx = self.notch_left_for_w(w) + w * 0.5;
-            let sw = 488.0_f32;
-            let extra = if self.debug_hud_active { 54.0 } else { 30.0 };
-            left = left.min((cx - sw * 0.5 - 2.0).max(0.0));
-            right = right.max((cx + sw * 0.5 + 2.0).min(CANVAS_LOGICAL_W));
-            bottom = bottom.max((top_y + h + extra).min(CANVAS_LOGICAL_H));
         }
         RECT {
             left: (left * self.dpi_scale).floor() as i32,
@@ -2431,7 +2434,101 @@ impl IslandRenderer {
                     } else if mode == IslandMode::TrackToast && media.has_session() {
                         self.active_btn_groups = 0;
                         self.draw_track_toast(media, left, top, w, h, now);
+                    } else if let Some((sub_txt, is_cc)) = {
+                        if let Some(ref cc) = self.caption_text {
+                            if self.captions_enabled && !cc.trim().is_empty() {
+                                Some((cc.trim().to_string(), true))
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                        .or_else(|| {
+                            if self.lyrics_panel_open {
+                                if let Some(s0) = media
+                                    .sessions
+                                    .iter()
+                                    .find(|s| s.is_playing)
+                                    .or_else(|| media.sessions.first())
+                                {
+                                    let pos_ms =
+                                        (s0.current_position_ticks().max(0) / 10_000) as u64;
+                                    if let crate::lyrics::LyricsData::Synced(ref lines) =
+                                        self.lyrics_data
+                                    {
+                                        if let Some(idx) =
+                                            crate::lyrics::active_line_index(lines, pos_ms)
+                                        {
+                                            let line = lines[idx].text.trim();
+                                            if !line.is_empty() {
+                                                return Some((line.to_string(), false));
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            None
+                        })
+                    } {
+                        self.active_btn_groups = 0;
+                        let char_count = sub_txt.chars().count() as f32;
+                        let desired_w = (58.0 + char_count * 7.2).clamp(240.0, 490.0);
+                        self.inline_sub_width = desired_w;
+                        let sf = self.cur_scale_factor();
+                        let max_w = CANVAS_LOGICAL_W - 28.0;
+                        self.width_spring.set_target((desired_w * sf).min(max_w));
+
+                        // Left badge inside the notch (CC dot or ♪ note)
+                        let badge_x = left + 12.0;
+                        let badge_w = if is_cc { 26.0 } else { 18.0 };
+                        let badge_r = D2D_RECT_F {
+                            left: badge_x,
+                            top,
+                            right: badge_x + badge_w,
+                            bottom: top + h,
+                        };
+                        if is_cc {
+                            self.eq_bar_brush.SetColor(&D2D1_COLOR_F {
+                                r: 0.24,
+                                g: 0.90,
+                                b: 0.62,
+                                a: 1.0,
+                            });
+                            self.draw_glyph_colored("CC", badge_r, &self.eq_bar_brush);
+                        } else {
+                            self.draw_glyph_colored("♪", badge_r, &self.accent_brush);
+                        }
+
+                        // Right privacy dot if active (same as idle)
+                        let mut right_pad = 16.0;
+                        if config.privacy_dots && (priv_state.cam_in_use || priv_state.mic_in_use)
+                        {
+                            let _ = self.draw_privacy_dots(left + w - 12.0, top + h * 0.5, &priv_state);
+                            right_pad = 26.0;
+                        }
+
+                        let text_l = badge_x + badge_w + 4.0;
+                        let text_r = (left + w - right_pad).max(text_l + 20.0);
+                        let tr = D2D_RECT_F {
+                            left: text_l,
+                            top,
+                            right: text_r,
+                            bottom: top + h,
+                        };
+                        let _ = self.title_format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                        let tw: Vec<u16> = sub_txt.encode_utf16().collect();
+                        self.d2d_ctx.DrawText(
+                            &tw,
+                            &self.title_format,
+                            &tr,
+                            &self.text_brush,
+                            D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                            DWRITE_MEASURING_MODE_NATURAL,
+                        );
+                        let _ = self.title_format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
                     } else {
+                        self.inline_sub_width = 0.0;
                         self.active_btn_groups = 0;
                         let active_dl = hud.active_download();
                         self.draw_idle_with_eyes(
@@ -2559,79 +2656,6 @@ impl IslandRenderer {
                     self.d2d_ctx
                         .DrawRoundedRectangle(&drr, &self.eq_bar_brush, 0.85, None);
                     self.draw_glyph_colored(&hud_txt, dr, &self.eq_bar_brush);
-                }
-
-                // Optional floating glass bar below the notch for Live Captions (CC) or active Lyrics line
-                let sub_line: Option<(String, bool)> = if let Some(ref cc) = self.caption_text {
-                    if self.captions_enabled && !cc.is_empty() {
-                        Some((format!("CC · {cc}"), true))
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-                .or_else(|| {
-                    if self.lyrics_panel_open && mode != IslandMode::Expanded {
-                        if let Some(s0) = media.sessions.iter().find(|s| s.is_playing).or_else(|| media.sessions.first()) {
-                            let pos_ms = (s0.current_position_ticks().max(0) / 10_000) as u64;
-                            if let crate::lyrics::LyricsData::Synced(ref lines) = self.lyrics_data {
-                                if let Some(idx) = crate::lyrics::active_line_index(lines, pos_ms) {
-                                    return Some((format!("♪ {}", lines[idx].text), false));
-                                }
-                            }
-                        }
-                    }
-                    None
-                });
-                self.floating_sub_active = sub_line.is_some();
-                if let Some((txt, is_cc)) = sub_line {
-                    let sw = 480.0_f32;
-                    let sh = 24.0_f32;
-                    let cx = left + w * 0.5;
-                    let y_off = if config.debug_hud_enabled { 28.0 } else { 4.0 };
-                    let stop = (top + h + y_off).min(CANVAS_LOGICAL_H - sh - 2.0);
-                    let sr = D2D_RECT_F {
-                        left: (cx - sw * 0.5).max(4.0),
-                        top: stop,
-                        right: (cx + sw * 0.5).min(CANVAS_LOGICAL_W - 4.0),
-                        bottom: stop + sh,
-                    };
-                    let srr = D2D1_ROUNDED_RECT {
-                        rect: sr,
-                        radiusX: 12.0,
-                        radiusY: 12.0,
-                    };
-                    self.eq_bar_brush.SetColor(&D2D1_COLOR_F {
-                        r: 0.05,
-                        g: 0.08,
-                        b: 0.14,
-                        a: 0.90,
-                    });
-                    self.d2d_ctx.FillRoundedRectangle(&srr, &self.eq_bar_brush);
-                    let bcol = if is_cc {
-                        D2D1_COLOR_F { r: 0.24, g: 0.90, b: 0.62, a: 0.85 }
-                    } else {
-                        D2D1_COLOR_F { r: 0.36, g: 0.74, b: 1.0, a: 0.85 }
-                    };
-                    self.eq_bar_brush.SetColor(&bcol);
-                    self.d2d_ctx
-                        .DrawRoundedRectangle(&srr, &self.eq_bar_brush, 0.85, None);
-                    let tw: Vec<u16> = txt.encode_utf16().collect();
-                    let pad_r = D2D_RECT_F {
-                        left: sr.left + 12.0,
-                        top: sr.top,
-                        right: sr.right - 12.0,
-                        bottom: sr.bottom,
-                    };
-                    self.d2d_ctx.DrawText(
-                        &tw,
-                        &self.artist_format,
-                        &pad_r,
-                        &self.text_brush,
-                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                        DWRITE_MEASURING_MODE_NATURAL,
-                    );
                 }
             }
 

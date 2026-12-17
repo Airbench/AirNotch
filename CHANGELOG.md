@@ -5,6 +5,16 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ---
 
+## [v2.1.1] - 2026-12-17
+
+### ENG — Inline Notch Lyrics & Captions
+- **Native Inline Notch Rendering (`src/renderer.rs`):** Removed the separate dark floating bar beneath the notch. When collapsed with active **Lyrics** or **Live Captions (`CC`)**, the notch itself now smoothly expands horizontally to fit each line and renders the centered text directly inside the frosted-glass pill with a crisp `♪` / `CC` indicator and native privacy dot alignment.
+
+### TR — Çentik İçi Şarkı Sözü & Canlı Altyazı
+- **Doğrudan Çentik İçinde Gösterim (`src/renderer.rs`):** Çentiğin altında açılan ayrı koyu renkli yüzen şerit kaldırıldı. Daraltılmış halde **Sözler** veya **Canlı Altyazı (`CC`)** aktifken artık çentiğin kendisi satır uzunluğuna göre akıcı biçimde genişleyerek metni doğrudan kendi buzlu cam kutusunun içinde (`♪` / `CC` simgesi ve gizlilik noktasıyla uyumlu) gösterir.
+
+---
+
 ## [v2.1.0] - 2026-12-17
 
 ### ENG — Live Synced Lyrics & Windows 11 Live Captions Bridge

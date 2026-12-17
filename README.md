@@ -39,7 +39,7 @@
 
 ### Key Features
 - **11 Modular, Reorderable Tabs:**
-  1. **Media:** Controls Spotify, YouTube Music, Apple Music, VLC, and Windows SMTC sessions with draggable seek bar, +10/-10s skip, optional vinyl cover art, adaptive album-color theming, **live synced lyrics (`LRCLIB`, click-to-seek, collapsed-notch floating bar)**, and a **Windows 11 Live Captions (`CC`) bridge** via UI Automation.
+  1. **Media:** Controls Spotify, YouTube Music, Apple Music, VLC, and Windows SMTC sessions with draggable seek bar, +10/-10s skip, optional vinyl cover art, adaptive album-color theming, **live synced lyrics (`LRCLIB`, click-to-seek, inline expanding notch)**, and a **Windows 11 Live Captions (`CC`) bridge** via UI Automation.
   2. **Clock & Weather:** Live clock, date, and cached weather panel.
   3. **Audio & Equalizer:** Live volume control, audio visualizer, and EQ preset integration.
   4. **Clipboard History:** Multi-item clipboard manager with **instant live search**, **1-click auto-paste (`Ctrl+V`)** into your previous window, `#HEX` color swatch previews, pinned snippets, plus quick **Snip** & **Color Pick** buttons.
@@ -134,7 +134,7 @@ cargo build --release
 
 ### Öne Çıkan Özellikler
 - **11 Modüler ve Sıralanabilir Sekme:**
-  1. **Medya:** Spotify, YouTube Music, Apple Music, VLC ve Windows medya oturumlarını kontrol eder; sürüklenebilir zaman çubuğu, +10/-10 sn atlama, isteğe bağlı dönen plak albüm kapağı, kapak rengine göre dinamik tema uyumu, **canlı senkronize şarkı sözleri (`LRCLIB`, tıkla-atla, daraltılmış çentik altı yüzen şerit)** ve UI Automation tabanlı **Windows 11 Canlı Altyazı (`CC`) köprüsü** içerir.
+  1. **Medya:** Spotify, YouTube Music, Apple Music, VLC ve Windows medya oturumlarını kontrol eder; sürüklenebilir zaman çubuğu, +10/-10 sn atlama, isteğe bağlı dönen plak albüm kapağı, kapak rengine göre dinamik tema uyumu, **canlı senkronize şarkı sözleri (`LRCLIB`, tıkla-atla, çentik içinde genişleyen görünüm)** ve UI Automation tabanlı **Windows 11 Canlı Altyazı (`CC`) köprüsü** içerir.
   2. **Saat, Hava Durumu & Pil:** Canlı saat/tarih, hava durumu ve pil/şarj durum şeridi.
   3. **Ses Mikseri & 5-Bant Ekolayzır:** Ana ses kontrolü, çıkış cihazı değiştirici, hazır profiller (`Düz / Bas+ / Vokal / Tiz+`), 5 bant EQ ve uygulama bazlı ses sürgüleri.
   4. **Akıllı Pano Geçmişi:** **Anında canlı arama**, tıklayınca önceki pencereye **otomatik yapıştırma (`Ctrl+V`)**, ekran görüntüsü önizleme, sabitleme, `#HEX` renk kutusu ve tek tıkla **Ekran Görüntüsü / Renk Seçici**.
