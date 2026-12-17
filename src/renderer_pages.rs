@@ -1685,8 +1685,8 @@ impl IslandRenderer {
         rw: f32,
         rh: f32,
     ) {
-        let gap = 3.5;
-        let row_h = ((rh - 6.0 * gap) / 7.0).clamp(19.0, 23.0);
+        let gap = 2.6;
+        let row_h = ((rh - 7.0 * gap) / 8.0).clamp(17.5, 20.5);
 
         // Row 0: Canlı Göz Bekleme Süresi
         self.draw_settings_pill_row(
@@ -1862,17 +1862,18 @@ impl IslandRenderer {
             },
             &self.text_brush,
         );
-        let anim_opts: [(u8, &str); 5] = [
+        let anim_opts: [(u8, &str); 6] = [
             (0, crate::i18n::t("Kayma", "Slide")),
             (1, crate::i18n::t("Solma", "Fade")),
             (2, crate::i18n::t("Yay", "Pop")),
             (3, crate::i18n::t("Daktilo", "Type")),
+            (5, "Karaoke"),
             (4, crate::i18n::t("Yok", "Off")),
         ];
-        let p_gap = 3.0;
+        let p_gap = 2.5;
         let pills_left = rx + lbl_w + 2.0;
-        let pills_w = (rx + rw - 6.0 - pills_left).max(120.0);
-        let pw = (pills_w - p_gap * 4.0) / 5.0;
+        let pills_w = (rx + rw - 6.0 - pills_left).max(140.0);
+        let pw = (pills_w - p_gap * 5.0) / 6.0;
         let ph = (row_h - 6.0).max(14.0);
         let py = y5 + (row_h - ph) * 0.5;
         for (i, &(id, lbl)) in anim_opts.iter().enumerate() {
@@ -1954,7 +1955,7 @@ impl IslandRenderer {
             },
             &self.text_brush,
         );
-        let is_off = config.lyrics_anim_style >= 4;
+        let is_off = config.lyrics_anim_style == 4;
         let cur_pct = config.active_lyrics_speed_pct();
         let val_w = 40.0;
         let val_h = (row_h - 6.0).max(14.0);
@@ -2089,6 +2090,89 @@ impl IslandRenderer {
             D2D1_DRAW_TEXT_OPTIONS_CLIP,
             DWRITE_MEASURING_MODE_NATURAL,
         );
+        let _ = self
+            .artist_format
+            .SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+
+        // Row 7: Canlı Animasyon Ön İzleme (tıklayınca tekrar oynatır)
+        let y7 = ry_top + 7.0 * (row_h + gap);
+        let r7 = D2D_RECT_F {
+            left: rx,
+            top: y7,
+            right: rx + rw,
+            bottom: y7 + row_h,
+        };
+        let rr7 = D2D1_ROUNDED_RECT {
+            rect: r7,
+            radiusX: row_h * 0.5,
+            radiusY: row_h * 0.5,
+        };
+        self.settings_action_rects
+            .push((r7, SettingsClick::ReplayLyricsPreview));
+        self.eq_bar_brush.SetColor(&D2D1_COLOR_F {
+            r: 0.04,
+            g: 0.05,
+            b: 0.08,
+            a: 0.42,
+        });
+        self.d2d_ctx.FillRoundedRectangle(&rr7, &self.eq_bar_brush);
+        self.d2d_ctx
+            .DrawRoundedRectangle(&rr7, &self.border_brush, 0.55, None);
+        let note_r = D2D_RECT_F {
+            left: rx + 10.0,
+            top: y7,
+            right: rx + 24.0,
+            bottom: y7 + row_h,
+        };
+        self.draw_glyph_colored("♪", note_r, &self.accent_brush);
+        let rep_r = D2D_RECT_F {
+            left: rx + rw - 24.0,
+            top: y7,
+            right: rx + rw - 8.0,
+            bottom: y7 + row_h,
+        };
+        self.draw_glyph_colored("↻", rep_r, &self.subtext_brush);
+        let pv_r = D2D_RECT_F {
+            left: rx + 26.0,
+            top: y7,
+            right: rx + rw - 26.0,
+            bottom: y7 + row_h,
+        };
+        let (sample_cur, sample_prev) = if self.preview_anim_toggle {
+            (
+                crate::i18n::t("Müziğin ritmini çentikte hisset", "Feel the rhythm right in your notch"),
+                crate::i18n::t("Canlı şarkı sözü ve altyazı ön izleme", "Live lyrics & captions preview"),
+            )
+        } else {
+            (
+                crate::i18n::t("Canlı şarkı sözü ve altyazı ön izleme", "Live lyrics & captions preview"),
+                crate::i18n::t("Müziğin ritmini çentikte hisset", "Feel the rhythm right in your notch"),
+            )
+        };
+        let now_pv = Instant::now();
+        let pv_el = now_pv.duration_since(self.preview_anim_since).as_secs_f32();
+        let spd_pct = config.active_lyrics_speed_pct();
+        let pv_dur = Self::lyrics_anim_duration(config.lyrics_anim_style, spd_pct);
+        let pv_prog = (pv_el / pv_dur).clamp(0.0, 1.0);
+        let k_dur = (1.8 / (spd_pct as f32 / 100.0)).clamp(0.5, 4.0);
+        let pv_kf = (pv_el / k_dur).clamp(0.0, 1.0);
+        let approx_w = (sample_cur.chars().count() as f32 * 6.4).min(pv_r.right - pv_r.left);
+        let _ = self
+            .artist_format
+            .SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        self.d2d_ctx
+            .PushAxisAlignedClip(&pv_r, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        self.draw_animated_text_line(
+            sample_cur,
+            Some(sample_prev),
+            pv_r,
+            &self.artist_format,
+            pv_prog,
+            pv_kf,
+            config.lyrics_anim_style,
+            approx_w,
+        );
+        self.d2d_ctx.PopAxisAlignedClip();
         let _ = self
             .artist_format
             .SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
@@ -3986,10 +4070,23 @@ impl IslandRenderer {
         let inner_l = left + pad_x;
         let inner_r = left + w - pad_x;
         let header_h = 20.0;
+        // Top-right sync offset controls: [ − ] [ 0.0s ] [ + ]
+        let off_btn_w = 18.0;
+        let off_val_w = 38.0;
+        let off_gap = 2.0;
+        let off_total = off_btn_w * 2.0 + off_val_w + off_gap * 2.0;
+        let off_y = top + 7.0;
+        let off_h = 16.0;
+        let off_x0 = inner_r - off_total;
+        let r_minus = D2D_RECT_F { left: off_x0, top: off_y, right: off_x0 + off_btn_w, bottom: off_y + off_h };
+        let r_val = D2D_RECT_F { left: r_minus.right + off_gap, top: off_y, right: r_minus.right + off_gap + off_val_w, bottom: off_y + off_h };
+        let r_plus = D2D_RECT_F { left: r_val.right + off_gap, top: off_y, right: r_val.right + off_gap + off_btn_w, bottom: off_y + off_h };
+        self.lyrics_offset_rects = [r_minus, r_val, r_plus];
+
         let header_r = D2D_RECT_F {
             left: inner_l,
             top: top + 6.0,
-            right: inner_r,
+            right: (off_x0 - 8.0).max(inner_l + 60.0),
             bottom: top + 6.0 + header_h,
         };
 
@@ -4010,6 +4107,44 @@ impl IslandRenderer {
             D2D1_DRAW_TEXT_OPTIONS_CLIP,
             DWRITE_MEASURING_MODE_NATURAL,
         );
+
+        let off_secs = self.lyrics_offset_ms as f32 / 1000.0;
+        let off_label = if self.lyrics_offset_ms > 0 {
+            format!("+{off_secs:.1}s")
+        } else {
+            format!("{off_secs:.1}s")
+        };
+        for (idx_b, (br, lbl)) in [
+            (r_minus, "−"),
+            (r_val, off_label.as_str()),
+            (r_plus, "+"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let brr = D2D1_ROUNDED_RECT {
+                rect: *br,
+                radiusX: 7.0,
+                radiusY: 7.0,
+            };
+            let is_nonzero = idx_b == 1 && self.lyrics_offset_ms != 0;
+            self.d2d_ctx.FillRoundedRectangle(&brr, self.brush_for_btn(*br));
+            self.d2d_ctx.DrawRoundedRectangle(
+                &brr,
+                if is_nonzero { &self.accent_brush } else { &self.border_brush },
+                if is_nonzero { 0.9 } else { 0.5 },
+                None,
+            );
+            let lw: Vec<u16> = lbl.encode_utf16().collect();
+            self.d2d_ctx.DrawText(
+                &lw,
+                &self.artist_format,
+                br,
+                if is_nonzero { &self.text_brush } else { &self.subtext_brush },
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+        }
 
         let body_top = header_r.bottom + 4.0;
         let body_h = (top + h - 6.0 - body_top).max(40.0);
@@ -4067,8 +4202,20 @@ impl IslandRenderer {
                         DWRITE_MEASURING_MODE_NATURAL,
                     );
                 } else {
-                    let pos_ms = (s0.current_position_ticks().max(0) / 10_000) as u64;
+                    let pos_ms = (s0.current_position_ticks() / 10_000 + self.lyrics_offset_ms)
+                        .max(0) as u64;
                     let active = crate::lyrics::active_line_index(lines, pos_ms).unwrap_or(0);
+                    let end_ms = lines
+                        .get(active + 1)
+                        .map(|n| n.time_ms)
+                        .unwrap_or_else(|| {
+                            ((s0.end_ticks.max(0) / 10_000) as u64)
+                                .max(lines[active].time_ms + 3000)
+                        });
+                    let span = end_ms.saturating_sub(lines[active].time_ms).max(400) as f32;
+                    let karaoke_fill =
+                        (pos_ms.saturating_sub(lines[active].time_ms) as f32 / span).clamp(0.0, 1.0);
+                    self.lyrics_karaoke_active = anim_style == 5;
                     if self.lyrics_active_idx != Some(active) {
                         self.lyrics_active_idx = Some(active);
                         self.lyrics_anim_since = now;
@@ -4119,6 +4266,8 @@ impl IslandRenderer {
                             self.d2d_ctx.FillRoundedRectangle(&bg_rr, &self.eq_bar_brush);
                         }
                         if is_active {
+                            let approx_w = (line.text.chars().count() as f32 * 7.4)
+                                .min(rr_rect.right - rr_rect.left);
                             self.d2d_ctx
                                 .PushAxisAlignedClip(&rr_rect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
                             self.draw_animated_text_line(
@@ -4127,7 +4276,9 @@ impl IslandRenderer {
                                 rr_rect,
                                 &self.title_format,
                                 active_prog,
+                                karaoke_fill,
                                 anim_style,
+                                approx_w,
                             );
                             self.d2d_ctx.PopAxisAlignedClip();
                         } else {

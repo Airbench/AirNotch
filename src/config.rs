@@ -119,10 +119,10 @@ pub struct AppConfig {
     pub debug_hud_enabled: bool,
     pub sneak_peek: bool,
     pub vinyl_art: bool,
-    /// 0 = Slide, 1 = Fade, 2 = Pop, 3 = Typewriter, 4 = Off
+    /// 0 = Slide, 1 = Fade, 2 = Pop, 3 = Typewriter, 4 = Off, 5 = Karaoke
     pub lyrics_anim_style: u8,
     /// Per-style animation speed percentage (30..=300 => 0.3x..=3.0x, default 100 = 1.0x)
-    pub lyrics_anim_speeds: [u16; 5],
+    pub lyrics_anim_speeds: [u16; 6],
 
     // --- Console Quick Snippets ---
     pub console_snippets: Vec<ConsoleSnippet>,
@@ -191,7 +191,7 @@ impl Default for AppConfig {
             sneak_peek: true,
             vinyl_art: false,
             lyrics_anim_style: 0,
-            lyrics_anim_speeds: [100; 5],
+            lyrics_anim_speeds: [100; 6],
 
             console_snippets: default_console_snippets(),
         }
@@ -236,7 +236,7 @@ pub fn default_console_snippets() -> Vec<ConsoleSnippet> {
 
 impl AppConfig {
     pub fn active_lyrics_speed_pct(&self) -> u16 {
-        self.lyrics_anim_speeds[(self.lyrics_anim_style as usize).min(4)].clamp(30, 300)
+        self.lyrics_anim_speeds[(self.lyrics_anim_style as usize).min(5)].clamp(30, 300)
     }
     pub fn cycle_hotkey_mode(&mut self) {
         self.hotkey_mode = match self.hotkey_mode.as_str() {
@@ -771,12 +771,13 @@ impl AppConfig {
             self.vinyl_art,
             self.lyrics_anim_style,
             format!(
-                "[{},{},{},{},{}]",
+                "[{},{},{},{},{},{}]",
                 self.lyrics_anim_speeds[0],
                 self.lyrics_anim_speeds[1],
                 self.lyrics_anim_speeds[2],
                 self.lyrics_anim_speeds[3],
-                self.lyrics_anim_speeds[4]
+                self.lyrics_anim_speeds[4],
+                self.lyrics_anim_speeds[5]
             ),
             self.streamer_mode,
             self.gaming_mode,
@@ -1165,12 +1166,12 @@ fn parse_json_config(content: &str, cfg: &mut AppConfig) {
         cfg.vinyl_art = v;
     }
     if let Some(v) = json_find_raw(content, "lyrics_anim_style").and_then(|s| s.parse::<u8>().ok()) {
-        cfg.lyrics_anim_style = v.min(4);
+        cfg.lyrics_anim_style = v.min(5);
     }
     if let Some(raw) = json_find_raw(content, "lyrics_anim_speeds") {
         let inner = raw.trim().trim_start_matches('[').trim_end_matches(']');
         for (i, part) in inner.split(',').enumerate() {
-            if i >= 5 {
+            if i >= 6 {
                 break;
             }
             if let Ok(v) = part.trim().parse::<u16>() {

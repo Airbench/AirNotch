@@ -59,7 +59,7 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_BOLD,
     DWRITE_FONT_WEIGHT_NORMAL, DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
     DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TRIMMING,
-    DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
@@ -236,6 +236,7 @@ pub enum SettingsClick {
     ToggleVinylArt,
     SetLyricsAnim(u8),
     ResetLyricsAnimSpeed,
+    ReplayLyricsPreview,
     CycleIdleEyes,
     SetEyeStyle(&'static str),
     ToggleEyeFollowMouse,
@@ -519,17 +520,23 @@ pub struct IslandRenderer {
     perf_action_rects: Vec<(D2D_RECT_F, PerfClick)>,
     pub lyrics_panel_open: bool,
     pub lyrics_data: crate::lyrics::LyricsData,
+    pub lyrics_offset_ms: i64,
     pub captions_enabled: bool,
     pub caption_text: Option<String>,
     lyrics_toggle_rect: D2D_RECT_F,
     cc_toggle_rect: D2D_RECT_F,
+    lyrics_offset_rects: [D2D_RECT_F; 3],
     lyric_line_rects: Vec<(D2D_RECT_F, u64)>,
     inline_sub_width: f32,
     sub_anim_text: String,
     sub_anim_prev: String,
     sub_anim_since: Instant,
+    sub_marquee_active: bool,
+    lyrics_karaoke_active: bool,
     lyrics_active_idx: Option<usize>,
     lyrics_anim_since: Instant,
+    pub(super) preview_anim_since: Instant,
+    pub(super) preview_anim_toggle: bool,
     power_action_rects: Vec<(D2D_RECT_F, PowerAction)>,
     power_confirm: Option<(PowerAction, Instant)>,
     pub caffeine_on: bool,
@@ -928,10 +935,12 @@ impl IslandRenderer {
                 perf_action_rects: Vec::new(),
                 lyrics_panel_open: false,
                 lyrics_data: crate::lyrics::LyricsData::Idle,
+                lyrics_offset_ms: 0,
                 captions_enabled: false,
                 caption_text: None,
                 lyrics_toggle_rect: D2D_RECT_F::default(),
                 cc_toggle_rect: D2D_RECT_F::default(),
+                lyrics_offset_rects: [D2D_RECT_F::default(); 3],
                 lyric_line_rects: Vec::new(),
                 inline_sub_width: 0.0,
                 sub_anim_text: String::new(),
@@ -939,10 +948,16 @@ impl IslandRenderer {
                 sub_anim_since: Instant::now()
                     .checked_sub(std::time::Duration::from_secs(5))
                     .unwrap_or_else(Instant::now),
+                sub_marquee_active: false,
+                lyrics_karaoke_active: false,
                 lyrics_active_idx: None,
                 lyrics_anim_since: Instant::now()
                     .checked_sub(std::time::Duration::from_secs(5))
                     .unwrap_or_else(Instant::now),
+                preview_anim_since: Instant::now()
+                    .checked_sub(std::time::Duration::from_secs(5))
+                    .unwrap_or_else(Instant::now),
+                preview_anim_toggle: false,
                 power_action_rects: Vec::new(),
                 power_confirm: None,
                 caffeine_on: false,
@@ -1403,6 +1418,21 @@ impl IslandRenderer {
         for &(r, ms) in &self.lyric_line_rects {
             if point_in_rect(lx, ly, r) {
                 return Some(ms);
+            }
+        }
+        None
+    }
+
+    pub fn hit_test_lyrics_offset(&self, client_x: i32, client_y: i32) -> Option<i64> {
+        if self.expand_spring.value < 0.6 || !self.lyrics_panel_open {
+            return None;
+        }
+        let lx = client_x as f32 / self.dpi_scale;
+        let ly = client_y as f32 / self.dpi_scale;
+        let deltas = [-200_i64, 0, 200];
+        for (i, &r) in self.lyrics_offset_rects.iter().enumerate() {
+            if (r.right - r.left) > 1.0 && point_in_rect(lx, ly, r) {
+                return Some(deltas[i]);
             }
         }
         None
@@ -2450,10 +2480,10 @@ impl IslandRenderer {
                     } else if mode == IslandMode::TrackToast && media.has_session() {
                         self.active_btn_groups = 0;
                         self.draw_track_toast(media, left, top, w, h, now);
-                    } else if let Some((sub_txt, is_cc)) = {
+                    } else if let Some((sub_txt, is_cc, karaoke_fill)) = {
                         if let Some(ref cc) = self.caption_text {
                             if self.captions_enabled && !cc.trim().is_empty() {
-                                Some((cc.trim().to_string(), true))
+                                Some((cc.trim().to_string(), true, None))
                             } else {
                                 None
                             }
@@ -2468,8 +2498,9 @@ impl IslandRenderer {
                                     .find(|s| s.is_playing)
                                     .or_else(|| media.sessions.first())
                                 {
-                                    let pos_ms =
-                                        (s0.current_position_ticks().max(0) / 10_000) as u64;
+                                    let pos_ms = (s0.current_position_ticks() / 10_000
+                                        + self.lyrics_offset_ms)
+                                        .max(0) as u64;
                                     if let crate::lyrics::LyricsData::Synced(ref lines) =
                                         self.lyrics_data
                                     {
@@ -2478,7 +2509,16 @@ impl IslandRenderer {
                                         {
                                             let line = lines[idx].text.trim();
                                             if !line.is_empty() {
-                                                return Some((line.to_string(), false));
+                                                let end_ms = lines
+                                                    .get(idx + 1)
+                                                    .map(|n| n.time_ms)
+                                                    .unwrap_or_else(|| {
+                                                        ((s0.end_ticks.max(0) / 10_000) as u64)
+                                                            .max(lines[idx].time_ms + 3000)
+                                                    });
+                                                let span = end_ms.saturating_sub(lines[idx].time_ms).max(400) as f32;
+                                                let kf = (pos_ms.saturating_sub(lines[idx].time_ms) as f32 / span).clamp(0.0, 1.0);
+                                                return Some((line.to_string(), false, Some(kf)));
                                             }
                                         }
                                     }
@@ -2489,7 +2529,8 @@ impl IslandRenderer {
                     } {
                         self.active_btn_groups = 0;
                         let char_count = sub_txt.chars().count() as f32;
-                        let desired_w = (58.0 + char_count * 7.2).clamp(240.0, 490.0);
+                        let est_text_w = char_count * 7.4;
+                        let desired_w = (58.0 + est_text_w).clamp(240.0, 500.0);
                         self.inline_sub_width = desired_w;
                         let sf = self.cur_scale_factor();
                         let max_w = CANVAS_LOGICAL_W - 28.0;
@@ -2536,30 +2577,73 @@ impl IslandRenderer {
                             self.sub_anim_prev = std::mem::replace(&mut self.sub_anim_text, sub_txt.clone());
                             self.sub_anim_since = now;
                         }
+                        let spd_pct = config.active_lyrics_speed_pct();
                         let anim_dur = Self::lyrics_anim_duration(
                             config.lyrics_anim_style,
-                            config.active_lyrics_speed_pct(),
+                            spd_pct,
                         );
-                        let progress = (now.duration_since(self.sub_anim_since).as_secs_f32() / anim_dur).clamp(0.0, 1.0);
+                        let elapsed = now.duration_since(self.sub_anim_since).as_secs_f32();
+                        let progress = (elapsed / anim_dur).clamp(0.0, 1.0);
                         let prev_opt = if self.sub_anim_prev.is_empty() {
                             None
                         } else {
                             Some(self.sub_anim_prev.as_str())
                         };
-                        let _ = self.title_format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+
+                        // Smooth horizontal marquee if text overflows the notch box
+                        let box_w = text_r - text_l;
+                        let overflow = (est_text_w - box_w + 10.0).max(0.0);
+                        let mut draw_r = tr;
+                        let use_marquee = overflow > 4.0;
+                        self.sub_marquee_active = use_marquee;
+                        self.lyrics_karaoke_active = config.lyrics_anim_style == 5;
+                        if use_marquee {
+                            let pause_start = 0.85_f32;
+                            let pause_end = 1.15_f32;
+                            let speed_px = (42.0 * (spd_pct as f32 / 100.0)).clamp(18.0, 140.0);
+                            let scroll_dur = overflow / speed_px;
+                            let cycle = pause_start + scroll_dur + pause_end;
+                            let ct = elapsed % cycle;
+                            let dx = if ct <= pause_start {
+                                0.0
+                            } else if ct <= pause_start + scroll_dur {
+                                -((ct - pause_start) / scroll_dur) * overflow
+                            } else {
+                                -overflow
+                            };
+                            draw_r = D2D_RECT_F {
+                                left: text_l + dx,
+                                top,
+                                right: text_l + dx + est_text_w + 48.0,
+                                bottom: top + h,
+                            };
+                            let _ = self.title_format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+                            let _ = self.title_format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                        } else {
+                            let _ = self.title_format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                        }
+
+                        let k_fill = karaoke_fill.unwrap_or(progress);
                         self.d2d_ctx.PushAxisAlignedClip(&tr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
                         self.draw_animated_text_line(
                             &sub_txt,
                             prev_opt,
-                            tr,
+                            draw_r,
                             &self.title_format,
                             progress,
+                            k_fill,
                             config.lyrics_anim_style,
+                            if use_marquee { est_text_w } else { box_w.min(est_text_w) },
                         );
                         self.d2d_ctx.PopAxisAlignedClip();
+                        if use_marquee {
+                            let _ = self.title_format.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+                        }
                         let _ = self.title_format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
                     } else {
                         self.inline_sub_width = 0.0;
+                        self.sub_marquee_active = false;
+                        self.lyrics_karaoke_active = false;
                         self.sub_anim_text.clear();
                         self.sub_anim_prev.clear();
                         self.active_btn_groups = 0;
@@ -2703,9 +2787,17 @@ impl IslandRenderer {
             config.lyrics_anim_style,
             config.active_lyrics_speed_pct(),
         ) + 0.02;
-        let lyric_anim_active = config.lyrics_anim_style != 4
+        let preview_dur = if config.lyrics_anim_style == 5 {
+            (1.8 / (config.active_lyrics_speed_pct() as f32 / 100.0)).clamp(0.5, 4.0)
+        } else {
+            sub_anim_dur
+        };
+        let lyric_anim_active = (config.lyrics_anim_style != 4
             && (now.duration_since(self.sub_anim_since).as_secs_f32() < sub_anim_dur
-                || now.duration_since(self.lyrics_anim_since).as_secs_f32() < sub_anim_dur);
+                || now.duration_since(self.lyrics_anim_since).as_secs_f32() < sub_anim_dur
+                || now.duration_since(self.preview_anim_since).as_secs_f32() < preview_dur))
+            || self.sub_marquee_active
+            || self.lyrics_karaoke_active;
         (
             springs_moving || lyric_anim_active,
             media.any_playing()
@@ -5537,7 +5629,10 @@ impl IslandRenderer {
         self.perf_action_rects.clear();
         self.lyrics_toggle_rect = D2D_RECT_F::default();
         self.cc_toggle_rect = D2D_RECT_F::default();
+        self.lyrics_offset_rects = [D2D_RECT_F::default(); 3];
         self.lyric_line_rects.clear();
+        self.sub_marquee_active = false;
+        self.lyrics_karaoke_active = false;
         self.power_action_rects.clear();
         self.notif_row_rects.clear();
         self.notif_search_rect = D2D_RECT_F::default();
@@ -10031,8 +10126,11 @@ impl IslandRenderer {
         let now = Instant::now();
         self.sub_anim_since = now;
         self.lyrics_anim_since = now;
+        self.preview_anim_since = now;
+        self.preview_anim_toggle = !self.preview_anim_toggle;
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) unsafe fn draw_animated_text_line(
         &self,
         text: &str,
@@ -10040,7 +10138,9 @@ impl IslandRenderer {
         rect: D2D_RECT_F,
         format: &IDWriteTextFormat,
         progress: f32,
+        karaoke_fill: f32,
         style: u8,
+        approx_text_w: f32,
     ) {
         let t = progress.clamp(0.0, 1.0);
         let ease = 1.0 - (1.0 - t).powi(3);
@@ -10065,6 +10165,39 @@ impl IslandRenderer {
                 DWRITE_MEASURING_MODE_NATURAL,
             );
         };
+        if style == 5 {
+            // Karaoke: dim full text + horizontally clipped bright accent fill sweep
+            draw_str(text, rect, 0.42);
+            let kf = karaoke_fill.clamp(0.0, 1.0);
+            if kf > 0.005 {
+                let rw = (rect.right - rect.left).max(1.0);
+                let span = approx_text_w.clamp(16.0, rw);
+                let start_x = if format.GetTextAlignment() == DWRITE_TEXT_ALIGNMENT_CENTER {
+                    rect.left + (rw - span) * 0.5
+                } else {
+                    rect.left
+                };
+                let clip_r = D2D_RECT_F {
+                    left: rect.left,
+                    top: rect.top,
+                    right: (start_x + span * kf).clamp(rect.left, rect.right),
+                    bottom: rect.bottom,
+                };
+                self.d2d_ctx
+                    .PushAxisAlignedClip(&clip_r, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                let w: Vec<u16> = text.encode_utf16().collect();
+                self.d2d_ctx.DrawText(
+                    &w,
+                    format,
+                    &rect,
+                    &self.accent_brush,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                    DWRITE_MEASURING_MODE_NATURAL,
+                );
+                self.d2d_ctx.PopAxisAlignedClip();
+            }
+            return;
+        }
         if t >= 0.999 || style == 4 {
             draw_str(text, rect, 1.0);
             return;

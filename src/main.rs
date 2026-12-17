@@ -106,6 +106,8 @@ const HOTKEY_TOGGLE: i32 = 1;
 const HOTKEY_PREV_TAB: i32 = 2;
 const HOTKEY_NEXT_TAB: i32 = 3;
 const HOTKEY_MIC_MUTE: i32 = 4;
+const HOTKEY_LYRICS: i32 = 5;
+const HOTKEY_CAPTIONS: i32 = 6;
 
 struct AppState {
     mon_rect: RECT,
@@ -341,6 +343,18 @@ fn main() -> windows::core::Result<()> {
             HOTKEY_MIC_MUTE,
             MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT,
             'M' as u32,
+        );
+        let _ = RegisterHotKey(
+            hwnd,
+            HOTKEY_LYRICS,
+            MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT,
+            'L' as u32,
+        );
+        let _ = RegisterHotKey(
+            hwnd,
+            HOTKEY_CAPTIONS,
+            MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+            'C' as u32,
         );
 
         // Clip window hit-region immediately to the visible notch so windows underneath (e.g. WhatsApp) are 100% clickable/draggable
@@ -1631,14 +1645,17 @@ unsafe extern "system" fn wnd_proc(
                                         s.config.save();
                                     }
                                     SettingsClick::SetLyricsAnim(style) => {
-                                        s.config.lyrics_anim_style = style.min(4);
+                                        s.config.lyrics_anim_style = style.min(5);
                                         s.config.save();
                                         s.renderer.trigger_lyrics_anim_preview();
                                     }
                                     SettingsClick::ResetLyricsAnimSpeed => {
-                                        let slot = (s.config.lyrics_anim_style as usize).min(4);
+                                        let slot = (s.config.lyrics_anim_style as usize).min(5);
                                         s.config.lyrics_anim_speeds[slot] = 100;
                                         s.config.save();
+                                        s.renderer.trigger_lyrics_anim_preview();
+                                    }
+                                    SettingsClick::ReplayLyricsPreview => {
                                         s.renderer.trigger_lyrics_anim_preview();
                                     }
                                     SettingsClick::CycleIdleEyes => {
@@ -2136,38 +2153,15 @@ unsafe extern "system" fn wnd_proc(
                         {
                             let btn = s.renderer.hit_test_lyrics_cc(x, y).unwrap_or(0);
                             if btn == 1 {
-                                s.renderer.lyrics_panel_open = !s.renderer.lyrics_panel_open;
-                                if s.renderer.lyrics_panel_open {
-                                    let snap = s.media.snapshot();
-                                    if let Some(s0) = snap
-                                        .sessions
-                                        .iter()
-                                        .find(|sess| sess.is_playing)
-                                        .or_else(|| snap.sessions.first())
-                                    {
-                                        s.lyrics.request_track(
-                                            &s0.title,
-                                            &s0.artist,
-                                            (s0.end_ticks.max(0) / 10_000_000) as u64,
-                                        );
-                                    }
-                                    s.renderer.lyrics_data = s.lyrics.snapshot();
-                                }
+                                toggle_lyrics_panel(s);
                             } else if btn == 2 {
-                                let next = !s.captions.is_enabled();
-                                if s.captions.set_enabled(next) {
-                                    s.renderer.captions_enabled = next;
-                                    s.renderer.caption_text = s.captions.latest_text();
-                                } else {
-                                    s.hud.push_toast(
-                                        crate::i18n::t("Desteklenmiyor", "Unsupported").to_string(),
-                                        crate::i18n::t(
-                                            "Canlı Altyazı Windows 11 gerektirir",
-                                            "Live Captions requires Windows 11",
-                                        )
-                                        .to_string(),
-                                    );
-                                }
+                                toggle_live_captions(s);
+                            }
+                        } else if s.active_tab == IslandTab::Media
+                            && s.renderer.hit_test_lyrics_offset(x, y).is_some()
+                        {
+                            if let Some(delta) = s.renderer.hit_test_lyrics_offset(x, y) {
+                                s.renderer.lyrics_offset_ms = s.lyrics.adjust_offset_ms(delta);
                             }
                         } else if s.active_tab == IslandTab::Media
                             && s.renderer.hit_test_lyric_seek(x, y).is_some()
@@ -2768,6 +2762,37 @@ unsafe extern "system" fn wnd_proc(
                                 s.hud.toggle_mic_mute();
                                 wake_animation(s);
                             }
+                            HOTKEY_LYRICS => {
+                                toggle_lyrics_panel(s);
+                                let on = s.renderer.lyrics_panel_open;
+                                s.hud.push_toast(
+                                    crate::i18n::t("Şarkı Sözleri", "Lyrics").to_string(),
+                                    if on {
+                                        crate::i18n::t("Açık (Ctrl+Shift+L)", "On (Ctrl+Shift+L)")
+                                    } else {
+                                        crate::i18n::t("Kapalı (Ctrl+Shift+L)", "Off (Ctrl+Shift+L)")
+                                    }
+                                    .to_string(),
+                                );
+                                wake_animation(s);
+                            }
+                            HOTKEY_CAPTIONS => {
+                                let was_on = s.renderer.captions_enabled;
+                                toggle_live_captions(s);
+                                if s.renderer.captions_enabled != was_on {
+                                    s.hud.push_toast(
+                                        crate::i18n::t("Canlı Altyazı (CC)", "Live Captions (CC)")
+                                            .to_string(),
+                                        if s.renderer.captions_enabled {
+                                            crate::i18n::t("Açık (Ctrl+Alt+C)", "On (Ctrl+Alt+C)")
+                                        } else {
+                                            crate::i18n::t("Kapalı (Ctrl+Alt+C)", "Off (Ctrl+Alt+C)")
+                                        }
+                                        .to_string(),
+                                    );
+                                }
+                                wake_animation(s);
+                            }
                             _ => {}
                         }
                     }
@@ -2822,6 +2847,7 @@ unsafe extern "system" fn wnd_proc(
                                     (primary.end_ticks.max(0) / 10_000_000) as u64,
                                 );
                                 s.renderer.lyrics_data = s.lyrics.snapshot();
+                                s.renderer.lyrics_offset_ms = s.lyrics.current_offset_ms();
                             }
                         }
                         wake_animation(s);
@@ -2835,6 +2861,7 @@ unsafe extern "system" fn wnd_proc(
                 if let Ok(mut guard) = cell.try_borrow_mut() {
                     if let Some(s) = guard.as_mut() {
                         s.renderer.lyrics_data = s.lyrics.snapshot();
+                        s.renderer.lyrics_offset_ms = s.lyrics.current_offset_ms();
                         wake_animation(s);
                     }
                 }
@@ -3124,6 +3151,9 @@ unsafe extern "system" fn wnd_proc(
             let _ = UnregisterHotKey(hwnd, HOTKEY_TOGGLE);
             let _ = UnregisterHotKey(hwnd, HOTKEY_PREV_TAB);
             let _ = UnregisterHotKey(hwnd, HOTKEY_NEXT_TAB);
+            let _ = UnregisterHotKey(hwnd, HOTKEY_MIC_MUTE);
+            let _ = UnregisterHotKey(hwnd, HOTKEY_LYRICS);
+            let _ = UnregisterHotKey(hwnd, HOTKEY_CAPTIONS);
             let _ = KillTimer(hwnd, TIMER_FULLSCREEN);
             APP_STATE.with(|cell| {
                 if let Ok(mut guard) = cell.try_borrow_mut() {
@@ -3222,6 +3252,44 @@ fn first_enabled_tab(cfg: &AppConfig) -> IslandTab {
     IslandTab::Media
 }
 
+fn toggle_lyrics_panel(s: &mut AppState) {
+    s.renderer.lyrics_panel_open = !s.renderer.lyrics_panel_open;
+    if s.renderer.lyrics_panel_open {
+        let snap = s.media.snapshot();
+        if let Some(s0) = snap
+            .sessions
+            .iter()
+            .find(|sess| sess.is_playing)
+            .or_else(|| snap.sessions.first())
+        {
+            s.lyrics.request_track(
+                &s0.title,
+                &s0.artist,
+                (s0.end_ticks.max(0) / 10_000_000) as u64,
+            );
+        }
+        s.renderer.lyrics_data = s.lyrics.snapshot();
+        s.renderer.lyrics_offset_ms = s.lyrics.current_offset_ms();
+    }
+}
+
+fn toggle_live_captions(s: &mut AppState) {
+    let next = !s.captions.is_enabled();
+    if s.captions.set_enabled(next) {
+        s.renderer.captions_enabled = next;
+        s.renderer.caption_text = s.captions.latest_text();
+    } else {
+        s.hud.push_toast(
+            crate::i18n::t("Desteklenmiyor", "Unsupported").to_string(),
+            crate::i18n::t(
+                "Canlı Altyazı Windows 11 gerektirir",
+                "Live Captions requires Windows 11",
+            )
+            .to_string(),
+        );
+    }
+}
+
 fn apply_visual_slider(cfg: &mut AppConfig, renderer: &mut IslandRenderer, idx: usize, pct: u8) {
     match idx {
         0 => cfg.frost_level = pct.min(100),
@@ -3241,10 +3309,10 @@ fn apply_visual_slider(cfg: &mut AppConfig, renderer: &mut IslandRenderer, idx: 
             renderer.sync_geometry_config(cfg);
         }
         6 => {
-            if cfg.lyrics_anim_style < 4 {
+            if cfg.lyrics_anim_style != 4 {
                 let raw = (30.0 + (pct as f32 / 100.0) * 270.0).round() as u16;
                 let snapped = (((raw + 2) / 5) * 5).clamp(30, 300);
-                let slot = cfg.lyrics_anim_style as usize;
+                let slot = (cfg.lyrics_anim_style as usize).min(5);
                 cfg.lyrics_anim_speeds[slot] = snapped;
                 renderer.trigger_lyrics_anim_preview();
             }

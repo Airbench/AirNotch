@@ -47,7 +47,44 @@ struct SharedState {
     current_key: String,
     data: LyricsData,
     cache: HashMap<String, LyricsData>,
+    offsets: HashMap<String, i64>,
     pending: Option<TrackQuery>,
+}
+
+fn offsets_file_path() -> std::path::PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    base.join("AirNotch").join("lyrics_offsets.txt")
+}
+
+fn load_offsets() -> HashMap<String, i64> {
+    let mut map = HashMap::new();
+    if let Ok(content) = std::fs::read_to_string(offsets_file_path()) {
+        for line in content.lines() {
+            if let Some((k, v)) = line.rsplit_once('\t') {
+                if let Ok(ms) = v.trim().parse::<i64>() {
+                    map.insert(k.to_string(), ms.clamp(-5000, 5000));
+                }
+            }
+        }
+    }
+    map
+}
+
+fn save_offsets(map: &HashMap<String, i64>) {
+    let path = offsets_file_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let mut out = String::new();
+    for (k, v) in map.iter().take(500) {
+        if *v != 0 {
+            let safe_k = k.replace(['\t', '\r', '\n'], " ");
+            out.push_str(&format!("{safe_k}\t{v}\n"));
+        }
+    }
+    let _ = std::fs::write(path, out);
 }
 
 pub struct LyricsController {
@@ -61,6 +98,7 @@ impl LyricsController {
                 current_key: String::new(),
                 data: LyricsData::Idle,
                 cache: HashMap::new(),
+                offsets: load_offsets(),
                 pending: None,
             }),
             Condvar::new(),
@@ -117,6 +155,39 @@ impl LyricsController {
         lock.lock()
             .map(|g| g.data.clone())
             .unwrap_or(LyricsData::Idle)
+    }
+
+    pub fn current_offset_ms(&self) -> i64 {
+        let (lock, _) = &*self.shared;
+        lock.lock()
+            .ok()
+            .and_then(|g| g.offsets.get(&g.current_key).copied())
+            .unwrap_or(0)
+    }
+
+    pub fn adjust_offset_ms(&self, delta_ms: i64) -> i64 {
+        let (lock, _) = &*self.shared;
+        let Ok(mut g) = lock.lock() else {
+            return 0;
+        };
+        if g.current_key.is_empty() {
+            return 0;
+        }
+        let key = g.current_key.clone();
+        let next = if delta_ms == 0 {
+            0
+        } else {
+            (g.offsets.get(&key).copied().unwrap_or(0) + delta_ms).clamp(-5000, 5000)
+        };
+        if next == 0 {
+            g.offsets.remove(&key);
+        } else {
+            g.offsets.insert(key, next);
+        }
+        let copy = g.offsets.clone();
+        drop(g);
+        save_offsets(&copy);
+        next
     }
 }
 

@@ -5,6 +5,24 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ---
 
+## [v2.2.0] - 2026-12-17
+
+### ENG — Karaoke, Auto-Marquee, Per-Track Sync Offset, Live Preview & Global Hotkeys
+- **Karaoke Sweep Style (`src/renderer.rs`, `src/config.rs`):** Added a 6th option (**`Karaoke`**) alongside `Slide`, `Fade`, `Pop`, `Type`, and `Off`. The active lyric line sweeps left-to-right in your accent color synced to the exact playback duration between timestamps (with its own independent speed slider slot in `lyrics_anim_speeds`).
+- **Auto-Marquee for Long Lines (`src/renderer.rs`):** When a lyric line or `CC` caption exceeds the collapsed notch width, it pauses briefly and then glides smoothly horizontally instead of truncating with `...` (speed scales with the active style's slider).
+- **Per-Track Sync Offset (`src/lyrics.rs`, `src/renderer_pages.rs`):** Added compact **`−` | `0.0s` | `+`** (`±0.2s` steps, range `-5.0s` to `+5.0s`, click readout to reset) pills to the top-right of the Media → Lyrics header. Offsets are saved per track in `%LOCALAPPDATA%\AirNotch\lyrics_offsets.txt` and applied to both the expanded pane and the inline collapsed notch.
+- **In-Settings Live Animation Preview (`src/renderer_pages.rs`):** Added a live preview strip at the bottom of **Settings → Eyes & Media** that replays the active animation style and speed immediately when you switch styles, drag the slider, or click the preview bar (`↻`).
+- **Global Hotkeys (`src/main.rs`):** Added **`Ctrl+Shift+L`** to toggle Live Lyrics and **`Ctrl+Alt+C`** to toggle Windows 11 Live Captions (`CC`) from anywhere without opening the notch (avoiding conflicts with terminal/DevTools `Ctrl+Shift+C`).
+
+### TR — Karaoke, Otomatik Kaydırma, Şarkı Bazlı Senkron Kaydırma, Canlı Ön İzleme & Kısayollar
+- **Karaoke Animasyon Stili (`src/renderer.rs`, `src/config.rs`):** `Kayma`, `Solma`, `Yay`, `Daktilo` ve `Yok` yanına 6. seçenek olarak **`Karaoke`** eklendi. Aktif şarkı sözü satırı, zaman damgaları arasındaki süreye uyumlu biçimde soldan sağa tema renginle dolar (`lyrics_anim_speeds` içinde kendi hız sürgüsüne sahiptir).
+- **Uzun Satırlar İçin Otomatik Kaydırma (Marquee) (`src/renderer.rs`):** Daraltılmış çentik genişliğini aşan uzun şarkı sözleri veya `CC` altyazıları artık `...` ile kesilmek yerine kısa bir beklemenin ardından yatay olarak akıcı biçimde kayar (hızı aktif stilin sürgüsüne göre ölçeklenir).
+- **Şarkı Bazlı Senkron Kaydırma (Offset) (`src/lyrics.rs`, `src/renderer_pages.rs`):** Medya → Sözler başlığının sağ üstüne **`−` | `0.0s` | `+`** (`±0.2s` adım, `-5.0s` – `+5.0s` aralığı, değere tıklayınca sıfırlama) butonları eklendi. Kaydırmalar `%LOCALAPPDATA%\AirNotch\lyrics_offsets.txt` dosyasında şarkı bazında saklanır ve hem geniş panelde hem çentik içinde geçerli olur.
+- **Ayarlar İçi Canlı Animasyon Ön İzleme (`src/renderer_pages.rs`):** **Ayarlar → Göz & Medya** en altına eklenen canlı ön izleme şeridi; stil değiştirince, hız sürgüsünü çekince veya şeride (`↻`) tıklayınca seçili efekti anında oynatır.
+- **Global Kısayol Tuşları (`src/main.rs`):** Çentiği açmadan her yerden **Şarkı Sözleri** için **`Ctrl+Shift+L`**, **Windows 11 Canlı Altyazı (`CC`)** için **`Ctrl+Alt+C`** kısayolları eklendi (terminal/DevTools `Ctrl+Shift+C` ile çakışmaması için `Alt` kullanıldı).
+
+---
+
 ## [v2.1.4] - 2026-12-17
 
 ### ENG — Per-Animation Speed Slider
