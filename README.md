@@ -39,7 +39,7 @@
 
 ### Key Features
 - **11 Modular, Reorderable Tabs:**
-  1. **Media:** Controls Spotify, YouTube Music, Apple Music, VLC, and Windows SMTC sessions with draggable seek bar, +10/-10s skip, optional vinyl cover art, and adaptive album-color theming.
+  1. **Media:** Controls Spotify, YouTube Music, Apple Music, VLC, and Windows SMTC sessions with draggable seek bar, +10/-10s skip, optional vinyl cover art, adaptive album-color theming, **live synced lyrics (`LRCLIB`, click-to-seek, collapsed-notch floating bar)**, and a **Windows 11 Live Captions (`CC`) bridge** via UI Automation.
   2. **Clock & Weather:** Live clock, date, and cached weather panel.
   3. **Audio & Equalizer:** Live volume control, audio visualizer, and EQ preset integration.
   4. **Clipboard History:** Multi-item clipboard manager with **instant live search**, **1-click auto-paste (`Ctrl+V`)** into your previous window, `#HEX` color swatch previews, pinned snippets, plus quick **Snip** & **Color Pick** buttons.
@@ -77,7 +77,7 @@ Drag and drop any `.exe`, folder, or shortcut (`.lnk`) onto the **App Vault** ta
 ```mermaid
 flowchart LR
     Win32["Win32 Event Loop & Shell (main.rs · fullscreen.rs · tray.rs)"] --> D2D["Direct2D Renderer & HUD (renderer.rs · hud.rs · i18n.rs)"]
-    Win32 --> Media["SMTC Media & 5-Band EQ (media.rs · volume.rs · eq.rs)"]
+    Win32 --> Media["SMTC Media, Lyrics & CC (media.rs · lyrics.rs · captions.rs · eq.rs)"]
     Win32 --> SysMon["NVML GPU & Telemetry (sysmon.rs · weather.rs)"]
     Win32 --> OLE["OLE DropTarget & File Shelf (shelf.rs · drop_actions.rs · clipboard.rs)"]
     Win32 --> Console["Multi-Engine Console (console.rs · = / PS / PY / JS)"]
@@ -134,7 +134,7 @@ cargo build --release
 
 ### Öne Çıkan Özellikler
 - **11 Modüler ve Sıralanabilir Sekme:**
-  1. **Medya:** Spotify, YouTube Music, Apple Music, VLC ve Windows medya oturumlarını kontrol eder; sürüklenebilir zaman çubuğu, +10/-10 sn atlama, isteğe bağlı dönen plak albüm kapağı ve kapak rengine göre dinamik tema uyumu içerir.
+  1. **Medya:** Spotify, YouTube Music, Apple Music, VLC ve Windows medya oturumlarını kontrol eder; sürüklenebilir zaman çubuğu, +10/-10 sn atlama, isteğe bağlı dönen plak albüm kapağı, kapak rengine göre dinamik tema uyumu, **canlı senkronize şarkı sözleri (`LRCLIB`, tıkla-atla, daraltılmış çentik altı yüzen şerit)** ve UI Automation tabanlı **Windows 11 Canlı Altyazı (`CC`) köprüsü** içerir.
   2. **Saat, Hava Durumu & Pil:** Canlı saat/tarih, hava durumu ve pil/şarj durum şeridi.
   3. **Ses Mikseri & 5-Bant Ekolayzır:** Ana ses kontrolü, çıkış cihazı değiştirici, hazır profiller (`Düz / Bas+ / Vokal / Tiz+`), 5 bant EQ ve uygulama bazlı ses sürgüleri.
   4. **Akıllı Pano Geçmişi:** **Anında canlı arama**, tıklayınca önceki pencereye **otomatik yapıştırma (`Ctrl+V`)**, ekran görüntüsü önizleme, sabitleme, `#HEX` renk kutusu ve tek tıkla **Ekran Görüntüsü / Renk Seçici**.
@@ -173,7 +173,7 @@ AirNotch, yerel **Windows OLE Sürükle-Bırak** destekli bir geçici **Dosya Ra
 ```mermaid
 flowchart LR
     Win32["Win32 Olay Döngüsü & Kabuk (main.rs · fullscreen.rs · tray.rs)"] --> D2D["Direct2D Çizim Motoru & HUD (renderer.rs · hud.rs · i18n.rs)"]
-    Win32 --> Media["SMTC Medya & 5-Bant EQ (media.rs · volume.rs · eq.rs)"]
+    Win32 --> Media["SMTC Medya, Sözler & CC (media.rs · lyrics.rs · captions.rs · eq.rs)"]
     Win32 --> SysMon["NVML GPU & Sistem İzleyici (sysmon.rs · weather.rs)"]
     Win32 --> OLE["OLE DropTarget & Dosya Rafı (shelf.rs · drop_actions.rs · clipboard.rs)"]
     Win32 --> Console["Çoklu Motorlu Konsol (console.rs · = / PS / PY / JS)"]
