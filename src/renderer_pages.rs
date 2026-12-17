@@ -4266,7 +4266,8 @@ impl IslandRenderer {
                             self.d2d_ctx.FillRoundedRectangle(&bg_rr, &self.eq_bar_brush);
                         }
                         if is_active {
-                            let approx_w = (line.text.chars().count() as f32 * 7.4)
+                            let exact_w = self
+                                .measure_text_width(&line.text, &self.title_format)
                                 .min(rr_rect.right - rr_rect.left);
                             self.d2d_ctx
                                 .PushAxisAlignedClip(&rr_rect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
@@ -4278,7 +4279,7 @@ impl IslandRenderer {
                                 active_prog,
                                 karaoke_fill,
                                 anim_style,
-                                approx_w,
+                                exact_w,
                             );
                             self.d2d_ctx.PopAxisAlignedClip();
                         } else {

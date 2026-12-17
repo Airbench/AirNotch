@@ -58,8 +58,9 @@ use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
     DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_BOLD,
     DWRITE_FONT_WEIGHT_NORMAL, DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TRIMMING,
-    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
+    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_METRICS,
+    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_WORD_WRAPPING_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
@@ -2528,17 +2529,23 @@ impl IslandRenderer {
                         })
                     } {
                         self.active_btn_groups = 0;
-                        let char_count = sub_txt.chars().count() as f32;
-                        let est_text_w = char_count * 7.4;
-                        let desired_w = (58.0 + est_text_w).clamp(240.0, 500.0);
-                        self.inline_sub_width = desired_w;
-                        let sf = self.cur_scale_factor();
-                        let max_w = CANVAS_LOGICAL_W - 28.0;
-                        self.width_spring.set_target((desired_w * sf).min(max_w));
-
-                        // Left badge inside the notch (CC dot or ♪ note)
                         let badge_x = left + 12.0;
                         let badge_w = if is_cc { 26.0 } else { 18.0 };
+                        let mut right_pad = 16.0;
+                        let has_priv = config.privacy_dots
+                            && (priv_state.cam_in_use || priv_state.mic_in_use);
+                        if has_priv {
+                            right_pad = 26.0;
+                        }
+                        let exact_text_w = self.measure_text_width(&sub_txt, &self.title_format);
+                        let chrome_w = 12.0 + badge_w + 4.0 + right_pad + 14.0;
+                        let sf = self.cur_scale_factor().max(0.5);
+                        let max_target_px = (CANVAS_LOGICAL_W - 28.0).min(540.0);
+                        let target_px = (chrome_w + exact_text_w).clamp(240.0 * sf, max_target_px);
+                        self.inline_sub_width = target_px / sf;
+                        self.width_spring.set_target(target_px);
+
+                        // Left badge inside the notch (CC dot or ♪ note)
                         let badge_r = D2D_RECT_F {
                             left: badge_x,
                             top,
@@ -2558,11 +2565,8 @@ impl IslandRenderer {
                         }
 
                         // Right privacy dot if active (same as idle)
-                        let mut right_pad = 16.0;
-                        if config.privacy_dots && (priv_state.cam_in_use || priv_state.mic_in_use)
-                        {
+                        if has_priv {
                             let _ = self.draw_privacy_dots(left + w - 12.0, top + h * 0.5, &priv_state);
-                            right_pad = 26.0;
                         }
 
                         let text_l = badge_x + badge_w + 4.0;
@@ -2590,31 +2594,35 @@ impl IslandRenderer {
                             Some(self.sub_anim_prev.as_str())
                         };
 
-                        // Smooth horizontal marquee if text overflows the notch box
-                        let box_w = text_r - text_l;
-                        let overflow = (est_text_w - box_w + 10.0).max(0.0);
+                        // Only marquee when the exact measured text truly overflows the maximum pill width
+                        let target_box_w = (max_target_px - (12.0 + badge_w + 4.0 + right_pad)).max(40.0);
+                        let box_w = (text_r - text_l).max(20.0);
+                        let spring_settled = (self.width_spring.value - self.width_spring.target).abs() < 3.0;
+                        let use_marquee = exact_text_w > target_box_w + 4.0 && spring_settled && exact_text_w > box_w + 4.0;
                         let mut draw_r = tr;
-                        let use_marquee = overflow > 4.0;
                         self.sub_marquee_active = use_marquee;
                         self.lyrics_karaoke_active = config.lyrics_anim_style == 5;
                         if use_marquee {
-                            let pause_start = 0.85_f32;
-                            let pause_end = 1.15_f32;
-                            let speed_px = (42.0 * (spd_pct as f32 / 100.0)).clamp(18.0, 140.0);
+                            let overflow = (exact_text_w - box_w + 4.0).max(0.0);
+                            let pause_start = 1.0_f32;
+                            let pause_end = 1.2_f32;
+                            let speed_px = (38.0 * (spd_pct as f32 / 100.0)).clamp(16.0, 130.0);
                             let scroll_dur = overflow / speed_px;
-                            let cycle = pause_start + scroll_dur + pause_end;
+                            let cycle = pause_start + scroll_dur + pause_end + scroll_dur;
                             let ct = elapsed % cycle;
                             let dx = if ct <= pause_start {
                                 0.0
                             } else if ct <= pause_start + scroll_dur {
                                 -((ct - pause_start) / scroll_dur) * overflow
-                            } else {
+                            } else if ct <= pause_start + scroll_dur + pause_end {
                                 -overflow
+                            } else {
+                                -(1.0 - (ct - pause_start - scroll_dur - pause_end) / scroll_dur) * overflow
                             };
                             draw_r = D2D_RECT_F {
                                 left: text_l + dx,
                                 top,
-                                right: text_l + dx + est_text_w + 48.0,
+                                right: text_l + dx + exact_text_w + 32.0,
                                 bottom: top + h,
                             };
                             let _ = self.title_format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
@@ -2633,7 +2641,7 @@ impl IslandRenderer {
                             progress,
                             k_fill,
                             config.lyrics_anim_style,
-                            if use_marquee { est_text_w } else { box_w.min(est_text_w) },
+                            exact_text_w,
                         );
                         self.d2d_ctx.PopAxisAlignedClip();
                         if use_marquee {
@@ -10114,6 +10122,17 @@ impl IslandRenderer {
 
     unsafe fn draw_glyph(&self, glyph: &str, rect: D2D_RECT_F) {
         self.draw_glyph_colored(glyph, rect, &self.text_brush);
+    }
+
+    pub(super) unsafe fn measure_text_width(&self, text: &str, format: &IDWriteTextFormat) -> f32 {
+        let w: Vec<u16> = text.encode_utf16().collect();
+        if let Ok(layout) = self._dwrite_factory.CreateTextLayout(&w, format, 4000.0, 60.0) {
+            let mut m = DWRITE_TEXT_METRICS::default();
+            if layout.GetMetrics(&mut m).is_ok() {
+                return m.widthIncludingTrailingWhitespace.ceil();
+            }
+        }
+        (text.chars().count() as f32) * 6.5
     }
 
     pub(super) fn lyrics_anim_duration(style: u8, speed_pct: u16) -> f32 {

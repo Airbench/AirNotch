@@ -5,6 +5,18 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ---
 
+## [v2.2.1] - 2026-12-17
+
+### ENG — Exact DirectWrite Text Width & Marquee Fix
+- **Fixed False Left-Clipping on Short Lyrics (`src/renderer.rs`, `src/renderer_pages.rs`):** Replaced the rough `char_count * 7.4` width estimate with exact DirectWrite glyph measurement (`IDWriteFactory::CreateTextLayout` → `DWRITE_TEXT_METRICS`). Proportional fonts, privacy-dot right padding, and `90% / 100% / 110%` notch scales are now accounted for accurately so lines that fit inside the notch stay cleanly centered with zero clipped leading characters or awkward right-side gaps.
+- **Smooth Ping-Pong Marquee & Pixel-Accurate Karaoke:** Marquee scrolling now activates **only** when a line genuinely exceeds the maximum pill width (`540 px`) and waits until the width spring settles, gliding smoothly back and forth without jumping. Karaoke sweep width now also uses exact DirectWrite metrics.
+
+### TR — Kesin DirectWrite Genişlik Ölçümü & Kaydırma Düzeltmesi
+- **Kısa Satırlarda Sol Kesilme Düzeltildi (`src/renderer.rs`, `src/renderer_pages.rs`):** Yaklaşık `karakter × 7.4` genişlik tahmini yerine gerçek DirectWrite metin ölçümü (`IDWriteFactory::CreateTextLayout` → `DWRITE_TEXT_METRICS`) kullanıldı. Orantılı yazı tipleri, gizlilik noktası sağ boşluğu ve `%90 / %100 / %110` çentik ölçekleri tam hesaplandığı için çentiğe sığan satırlar artık baştan harf kesmeden ve sağda boşluk bırakmadan tam ortalı durur.
+- **Akıcı Gidiş-Dönüş Marquee & Piksel Hassas Karaoke:** Yatay kaydırma artık **yalnızca** metin gerçekten maksimum çentik genişliğini (`540 px`) aştığında ve genişleme yayı durduğunda başlar; atlama yapmadan yumuşakça ileri-geri kayar. Karaoke renk dolgusu da artık gerçek DirectWrite genişliğini kullanır.
+
+---
+
 ## [v2.2.0] - 2026-12-17
 
 ### ENG — Karaoke, Auto-Marquee, Per-Track Sync Offset, Live Preview & Global Hotkeys
