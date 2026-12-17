@@ -119,6 +119,8 @@ pub struct AppConfig {
     pub debug_hud_enabled: bool,
     pub sneak_peek: bool,
     pub vinyl_art: bool,
+    /// 0 = Slide, 1 = Fade, 2 = Pop, 3 = Typewriter, 4 = Off
+    pub lyrics_anim_style: u8,
 
     // --- Console Quick Snippets ---
     pub console_snippets: Vec<ConsoleSnippet>,
@@ -186,6 +188,7 @@ impl Default for AppConfig {
             debug_hud_enabled: false,
             sneak_peek: true,
             vinyl_art: false,
+            lyrics_anim_style: 0,
 
             console_snippets: default_console_snippets(),
         }
@@ -722,7 +725,7 @@ impl AppConfig {
         let custom_hex = format_hex_rgb(self.custom_accent);
 
         let body = format!(
-            "{{\n  \"version\": 3,\n  \"appearance\": {{\n    \"frost_level\": {},\n    \"border_glow\": {},\n    \"ambient_glow\": {},\n    \"pastel_border\": {},\n    \"fast_animation\": {},\n    \"eye_style\": \"{}\",\n    \"eye_follow_mouse\": {},\n    \"eye_notif_react\": {},\n    \"accent_mode\": \"{}\",\n    \"custom_accent\": \"{}\",\n    \"saved_colors\": {},\n    \"gradient_mode\": \"{}\",\n    \"saved_gradients\": {},\n    \"gradient_target\": {},\n    \"gradient_animated\": {},\n    \"audio_reactive_border\": {}\n  }},\n  \"display\": {{\n    \"monitor_index\": {},\n    \"notch_style\": {},\n    \"follow_mouse_monitor\": {},\n    \"scale_pct\": {},\n    \"x_offset\": {},\n    \"frame_rate_mode\": {},\n    \"battery_saver_60hz\": {},\n    \"auto_eco_on_battery\": {}\n  }},\n  \"tabs\": {{\n    \"order\": {},\n    \"enabled\": {},\n    \"last_tab\": {}\n  }},\n  \"behavior\": {{\n    \"auto_hide_fullscreen\": {},\n    \"hud_enabled\": {},\n    \"open_trigger\": {},\n    \"vault_menu_style\": {},\n    \"hover_delay_ms\": {},\n    \"compact_scroll_action\": {},\n    \"music_player\": \"{}\",\n    \"idle_eyes_secs\": {},\n    \"sneak_peek\": {},\n    \"vinyl_art\": {}\n  }},\n  \"privacy\": {{\n    \"streamer_mode\": {},\n    \"gaming_mode\": {},\n    \"dnd_mode\": {},\n    \"privacy_dots\": {},\n    \"hud_glow\": {},\n    \"hud_lock_keys\": {},\n    \"usb_popup_enabled\": {},\n    \"debug_hud_enabled\": {}\n  }},\n  \"system\": {{\n    \"hotkey_mode\": \"{}\",\n    \"language\": \"{}\",\n    \"console_snippets\": {}\n  }}\n}}\n",
+            "{{\n  \"version\": 3,\n  \"appearance\": {{\n    \"frost_level\": {},\n    \"border_glow\": {},\n    \"ambient_glow\": {},\n    \"pastel_border\": {},\n    \"fast_animation\": {},\n    \"eye_style\": \"{}\",\n    \"eye_follow_mouse\": {},\n    \"eye_notif_react\": {},\n    \"accent_mode\": \"{}\",\n    \"custom_accent\": \"{}\",\n    \"saved_colors\": {},\n    \"gradient_mode\": \"{}\",\n    \"saved_gradients\": {},\n    \"gradient_target\": {},\n    \"gradient_animated\": {},\n    \"audio_reactive_border\": {}\n  }},\n  \"display\": {{\n    \"monitor_index\": {},\n    \"notch_style\": {},\n    \"follow_mouse_monitor\": {},\n    \"scale_pct\": {},\n    \"x_offset\": {},\n    \"frame_rate_mode\": {},\n    \"battery_saver_60hz\": {},\n    \"auto_eco_on_battery\": {}\n  }},\n  \"tabs\": {{\n    \"order\": {},\n    \"enabled\": {},\n    \"last_tab\": {}\n  }},\n  \"behavior\": {{\n    \"auto_hide_fullscreen\": {},\n    \"hud_enabled\": {},\n    \"open_trigger\": {},\n    \"vault_menu_style\": {},\n    \"hover_delay_ms\": {},\n    \"compact_scroll_action\": {},\n    \"music_player\": \"{}\",\n    \"idle_eyes_secs\": {},\n    \"sneak_peek\": {},\n    \"vinyl_art\": {},\n    \"lyrics_anim_style\": {}\n  }},\n  \"privacy\": {{\n    \"streamer_mode\": {},\n    \"gaming_mode\": {},\n    \"dnd_mode\": {},\n    \"privacy_dots\": {},\n    \"hud_glow\": {},\n    \"hud_lock_keys\": {},\n    \"usb_popup_enabled\": {},\n    \"debug_hud_enabled\": {}\n  }},\n  \"system\": {{\n    \"hotkey_mode\": \"{}\",\n    \"language\": \"{}\",\n    \"console_snippets\": {}\n  }}\n}}\n",
             self.frost_level,
             self.border_glow,
             self.ambient_glow,
@@ -760,6 +763,7 @@ impl AppConfig {
             self.idle_eyes_secs,
             self.sneak_peek,
             self.vinyl_art,
+            self.lyrics_anim_style,
             self.streamer_mode,
             self.gaming_mode,
             self.dnd_mode,
@@ -1145,6 +1149,9 @@ fn parse_json_config(content: &str, cfg: &mut AppConfig) {
     }
     if let Some(v) = json_find_raw(content, "vinyl_art").and_then(|s| s.parse().ok()) {
         cfg.vinyl_art = v;
+    }
+    if let Some(v) = json_find_raw(content, "lyrics_anim_style").and_then(|s| s.parse::<u8>().ok()) {
+        cfg.lyrics_anim_style = v.min(4);
     }
     if let Some(raw) = json_find_raw(content, "console_snippets") {
         let mut snips = Vec::new();

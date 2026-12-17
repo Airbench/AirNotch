@@ -5,6 +5,28 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ---
 
+## [v2.1.2] - 2026-12-17
+
+### ENG — Selectable Lyrics & Captions Transition Animations
+- **5 Transition Styles (`src/renderer.rs`, `src/renderer_pages.rs`, `src/config.rs`):** Added smooth, VSync-driven line transition animations for both the **inline collapsed notch** and the **expanded Media → Lyrics pane**, persisted in `settings.json` (`lyrics_anim_style`):
+  - **Slide (`Kayma`):** Previous line glides upward and fades out while the next line rises smoothly from below (default).
+  - **Fade (`Solma`):** Gentle cross-fade between lines with zero vertical motion.
+  - **Pop (`Yay`):** Springy micro-scale overshoot (`0.80 → 1.07 → 1.0`) with fade-in.
+  - **Type (`Daktilo`):** Smooth UTF-8 character-by-character typewriter reveal (full Turkish character support).
+  - **Off (`Yok`):** Instant line switch.
+- **Settings → Eyes & Media Selector:** Added a crisp 5-pill **`Lyrics Anim` / `Söz Animasyonu`** row with responsive vertical spacing so all rows fit cleanly at every notch scale.
+
+### TR — Seçilebilir Şarkı Sözü & Altyazı Geçiş Animasyonları
+- **5 Farklı Geçiş Animasyonu (`src/renderer.rs`, `src/renderer_pages.rs`, `src/config.rs`):** Hem **daraltılmış çentik içi** hem de **genişletilmiş Medya → Sözler** görünümü için VSync destekli, akıcı satır geçiş animasyonları eklendi ve `settings.json` (`lyrics_anim_style`) içine kalıcı olarak kaydedildi:
+  - **Kayma (`Slide`):** Eski satır yukarı kayıp solarken yeni satır alttan yumuşakça yükselir (varsayılan).
+  - **Solma (`Fade`):** Dikey hareket olmadan yumuşak geçişli çapraz solma.
+  - **Yay (`Pop`):** Hafif sıçramalı yay ölçeklemesi (`0.80 → 1.07 → 1.0`) ve belirme.
+  - **Daktilo (`Type`):** Türkçe karakter uyumlu (UTF-8) harf harf akıcı yazılma efekti.
+  - **Yok (`Off`):** Anında satır değişimi.
+- **Ayarlar → Göz & Medya Seçicisi:** Her çentik ölçeğine sığan duyarlı satır aralığıyla 5 butonlu **`Söz Animasyonu` / `Lyrics Anim`** satırı eklendi.
+
+---
+
 ## [v2.1.1] - 2026-12-17
 
 ### ENG — Inline Notch Lyrics & Captions

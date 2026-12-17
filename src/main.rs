@@ -1630,6 +1630,11 @@ unsafe extern "system" fn wnd_proc(
                                         s.config.vinyl_art = !s.config.vinyl_art;
                                         s.config.save();
                                     }
+                                    SettingsClick::SetLyricsAnim(style) => {
+                                        s.config.lyrics_anim_style = style.min(4);
+                                        s.config.save();
+                                        s.renderer.trigger_lyrics_anim_preview();
+                                    }
                                     SettingsClick::CycleIdleEyes => {
                                         s.config.cycle_idle_eyes_secs();
                                     }

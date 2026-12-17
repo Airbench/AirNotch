@@ -234,6 +234,7 @@ pub enum SettingsClick {
     CycleMusicPlayer,
     ToggleSneakPeek,
     ToggleVinylArt,
+    SetLyricsAnim(u8),
     CycleIdleEyes,
     SetEyeStyle(&'static str),
     ToggleEyeFollowMouse,
@@ -523,6 +524,11 @@ pub struct IslandRenderer {
     cc_toggle_rect: D2D_RECT_F,
     lyric_line_rects: Vec<(D2D_RECT_F, u64)>,
     inline_sub_width: f32,
+    sub_anim_text: String,
+    sub_anim_prev: String,
+    sub_anim_since: Instant,
+    lyrics_active_idx: Option<usize>,
+    lyrics_anim_since: Instant,
     power_action_rects: Vec<(D2D_RECT_F, PowerAction)>,
     power_confirm: Option<(PowerAction, Instant)>,
     pub caffeine_on: bool,
@@ -927,6 +933,15 @@ impl IslandRenderer {
                 cc_toggle_rect: D2D_RECT_F::default(),
                 lyric_line_rects: Vec::new(),
                 inline_sub_width: 0.0,
+                sub_anim_text: String::new(),
+                sub_anim_prev: String::new(),
+                sub_anim_since: Instant::now()
+                    .checked_sub(std::time::Duration::from_secs(5))
+                    .unwrap_or_else(Instant::now),
+                lyrics_active_idx: None,
+                lyrics_anim_since: Instant::now()
+                    .checked_sub(std::time::Duration::from_secs(5))
+                    .unwrap_or_else(Instant::now),
                 power_action_rects: Vec::new(),
                 power_confirm: None,
                 caffeine_on: false,
@@ -2516,19 +2531,33 @@ impl IslandRenderer {
                             right: text_r,
                             bottom: top + h,
                         };
+                        if self.sub_anim_text != sub_txt {
+                            self.sub_anim_prev = std::mem::replace(&mut self.sub_anim_text, sub_txt.clone());
+                            self.sub_anim_since = now;
+                        }
+                        let anim_dur = if config.lyrics_anim_style == 3 { 0.42 } else { 0.34 };
+                        let progress = (now.duration_since(self.sub_anim_since).as_secs_f32() / anim_dur).clamp(0.0, 1.0);
+                        let prev_opt = if self.sub_anim_prev.is_empty() {
+                            None
+                        } else {
+                            Some(self.sub_anim_prev.as_str())
+                        };
                         let _ = self.title_format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-                        let tw: Vec<u16> = sub_txt.encode_utf16().collect();
-                        self.d2d_ctx.DrawText(
-                            &tw,
+                        self.d2d_ctx.PushAxisAlignedClip(&tr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                        self.draw_animated_text_line(
+                            &sub_txt,
+                            prev_opt,
+                            tr,
                             &self.title_format,
-                            &tr,
-                            &self.text_brush,
-                            D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                            DWRITE_MEASURING_MODE_NATURAL,
+                            progress,
+                            config.lyrics_anim_style,
                         );
+                        self.d2d_ctx.PopAxisAlignedClip();
                         let _ = self.title_format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
                     } else {
                         self.inline_sub_width = 0.0;
+                        self.sub_anim_text.clear();
+                        self.sub_anim_prev.clear();
                         self.active_btn_groups = 0;
                         let active_dl = hud.active_download();
                         self.draw_idle_with_eyes(
@@ -2666,8 +2695,12 @@ impl IslandRenderer {
         let anim_grad = config.gradient_animated
             && config.active_gradient_colors().is_some()
             && mode == IslandMode::Expanded;
+        let sub_anim_dur = if config.lyrics_anim_style == 3 { 0.44 } else { 0.36 };
+        let lyric_anim_active = config.lyrics_anim_style != 4
+            && (now.duration_since(self.sub_anim_since).as_secs_f32() < sub_anim_dur
+                || now.duration_since(self.lyrics_anim_since).as_secs_f32() < sub_anim_dur);
         (
-            springs_moving,
+            springs_moving || lyric_anim_active,
             media.any_playing()
                 || anim_grad
                 || mode == IslandMode::TrackToast
@@ -5669,7 +5702,7 @@ impl IslandRenderer {
             let vol_strip_h = 34.0;
             let content_h = body_h - vol_strip_h;
             if self.lyrics_panel_open {
-                self.draw_lyrics_pane(&s0, left, body_top, w, content_h);
+                self.draw_lyrics_pane(&s0, left, body_top, w, content_h, config.lyrics_anim_style, now);
             } else {
                 self.draw_session_pane(0, &s0, left, body_top, w, content_h, config.vinyl_art, now);
             }
@@ -9970,6 +10003,113 @@ impl IslandRenderer {
 
     unsafe fn draw_glyph(&self, glyph: &str, rect: D2D_RECT_F) {
         self.draw_glyph_colored(glyph, rect, &self.text_brush);
+    }
+
+    pub fn trigger_lyrics_anim_preview(&mut self) {
+        let now = Instant::now();
+        self.sub_anim_since = now;
+        self.lyrics_anim_since = now;
+    }
+
+    pub(super) unsafe fn draw_animated_text_line(
+        &self,
+        text: &str,
+        prev: Option<&str>,
+        rect: D2D_RECT_F,
+        format: &IDWriteTextFormat,
+        progress: f32,
+        style: u8,
+    ) {
+        let t = progress.clamp(0.0, 1.0);
+        let ease = 1.0 - (1.0 - t).powi(3);
+        let base_c = self.text_brush.GetColor();
+        let draw_str = |s: &str, r: D2D_RECT_F, alpha: f32| {
+            if alpha <= 0.01 || s.is_empty() {
+                return;
+            }
+            self.eq_bar_brush.SetColor(&D2D1_COLOR_F {
+                r: base_c.r,
+                g: base_c.g,
+                b: base_c.b,
+                a: (base_c.a * alpha).clamp(0.0, 1.0),
+            });
+            let w: Vec<u16> = s.encode_utf16().collect();
+            self.d2d_ctx.DrawText(
+                &w,
+                format,
+                &r,
+                &self.eq_bar_brush,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+        };
+        if t >= 0.999 || style == 4 {
+            draw_str(text, rect, 1.0);
+            return;
+        }
+        match style {
+            0 => {
+                // Slide: previous line glides up & fades out, new line rises in from below
+                if let Some(p) = prev {
+                    if t < 0.85 {
+                        let out_a = (1.0 - t / 0.85).powi(2);
+                        let dy = -ease * 13.0;
+                        let pr = D2D_RECT_F {
+                            left: rect.left,
+                            top: rect.top + dy,
+                            right: rect.right,
+                            bottom: rect.bottom + dy,
+                        };
+                        draw_str(p, pr, out_a);
+                    }
+                }
+                let dy = (1.0 - ease) * 13.0;
+                let nr = D2D_RECT_F {
+                    left: rect.left,
+                    top: rect.top + dy,
+                    right: rect.right,
+                    bottom: rect.bottom + dy,
+                };
+                draw_str(text, nr, ease);
+            }
+            1 => {
+                // Fade: smooth cross-fade
+                if let Some(p) = prev {
+                    draw_str(p, rect, 1.0 - ease);
+                }
+                draw_str(text, rect, ease);
+            }
+            2 => {
+                // Pop: springy micro-scale overshoot + fade-in
+                let s_const = 1.70158_f32;
+                let u = t - 1.0;
+                let back = 1.0 + (s_const + 1.0) * u * u * u + s_const * u * u;
+                let scale = (0.80 + 0.20 * back).clamp(0.75, 1.07);
+                let cx = (rect.left + rect.right) * 0.5;
+                let cy = (rect.top + rect.bottom) * 0.5;
+                let mut prev_xf = Matrix3x2::identity();
+                self.d2d_ctx.GetTransform(&mut prev_xf);
+                let xf = Matrix3x2 {
+                    M11: scale,
+                    M12: 0.0,
+                    M21: 0.0,
+                    M22: scale,
+                    M31: cx * (1.0 - scale),
+                    M32: cy * (1.0 - scale),
+                };
+                self.d2d_ctx.SetTransform(&xf);
+                draw_str(text, rect, ease);
+                self.d2d_ctx.SetTransform(&prev_xf);
+            }
+            3 => {
+                // Typewriter: smooth UTF-8 character-by-character reveal
+                let total = text.chars().count();
+                let shown = ((total as f32 * ease).ceil() as usize).clamp(1, total.max(1));
+                let slice: String = text.chars().take(shown).collect();
+                draw_str(&slice, rect, 1.0);
+            }
+            _ => draw_str(text, rect, 1.0),
+        }
     }
 
     unsafe fn draw_glyph_colored(

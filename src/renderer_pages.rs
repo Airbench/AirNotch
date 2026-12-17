@@ -1683,10 +1683,10 @@ impl IslandRenderer {
         rx: f32,
         ry_top: f32,
         rw: f32,
-        _rh: f32,
+        rh: f32,
     ) {
-        let row_h = 26.5;
-        let gap = 5.5;
+        let gap = 3.5;
+        let row_h = ((rh - 6.0 * gap) / 7.0).clamp(19.0, 23.0);
 
         // Row 0: Canlı Göz Bekleme Süresi
         self.draw_settings_pill_row(
@@ -1835,13 +1835,103 @@ impl IslandRenderer {
             SettingsClick::ToggleVinylArt,
         );
 
-        // Row 5: Canlı Sistem Günlüğü
+        // Row 5: Söz & Altyazı Animasyonu (5 selectable styles)
         let y5 = ry_top + 5.0 * (row_h + gap);
+        let r5 = D2D_RECT_F {
+            left: rx,
+            top: y5,
+            right: rx + rw,
+            bottom: y5 + row_h,
+        };
+        let rr5 = D2D1_ROUNDED_RECT {
+            rect: r5,
+            radiusX: 9.0,
+            radiusY: 9.0,
+        };
+        self.d2d_ctx.FillRoundedRectangle(&rr5, &self.btn_bg_brush);
+        self.d2d_ctx
+            .DrawRoundedRectangle(&rr5, &self.border_brush, 0.6, None);
+        let lbl_w = 104.0;
+        self.draw_left_text(
+            crate::i18n::t("Söz Animasyonu", "Lyrics Anim"),
+            D2D_RECT_F {
+                left: rx + 10.0,
+                top: y5,
+                right: rx + lbl_w,
+                bottom: y5 + row_h,
+            },
+            &self.text_brush,
+        );
+        let anim_opts: [(u8, &str); 5] = [
+            (0, crate::i18n::t("Kayma", "Slide")),
+            (1, crate::i18n::t("Solma", "Fade")),
+            (2, crate::i18n::t("Yay", "Pop")),
+            (3, crate::i18n::t("Daktilo", "Type")),
+            (4, crate::i18n::t("Yok", "Off")),
+        ];
+        let p_gap = 3.0;
+        let pills_left = rx + lbl_w + 2.0;
+        let pills_w = (rx + rw - 6.0 - pills_left).max(120.0);
+        let pw = (pills_w - p_gap * 4.0) / 5.0;
+        let ph = (row_h - 6.0).max(14.0);
+        let py = y5 + (row_h - ph) * 0.5;
+        for (i, &(id, lbl)) in anim_opts.iter().enumerate() {
+            let pr = D2D_RECT_F {
+                left: pills_left + i as f32 * (pw + p_gap),
+                top: py,
+                right: pills_left + i as f32 * (pw + p_gap) + pw,
+                bottom: py + ph,
+            };
+            self.settings_action_rects
+                .push((pr, SettingsClick::SetLyricsAnim(id)));
+            let active = config.lyrics_anim_style == id;
+            let prr = D2D1_ROUNDED_RECT {
+                rect: pr,
+                radiusX: ph * 0.5,
+                radiusY: ph * 0.5,
+            };
+            self.d2d_ctx.FillRoundedRectangle(
+                &prr,
+                if active {
+                    &self.btn_hover_brush
+                } else {
+                    self.brush_for_btn(pr)
+                },
+            );
+            self.d2d_ctx.DrawRoundedRectangle(
+                &prr,
+                if active {
+                    &self.accent_brush
+                } else {
+                    &self.border_brush
+                },
+                if active { 1.0 } else { 0.55 },
+                None,
+            );
+            let _ = self.artist_format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            let lw: Vec<u16> = lbl.encode_utf16().collect();
+            self.d2d_ctx.DrawText(
+                &lw,
+                &self.artist_format,
+                &pr,
+                if active {
+                    &self.text_brush
+                } else {
+                    &self.subtext_brush
+                },
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+            let _ = self.artist_format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+        }
+
+        // Row 6: Canlı Sistem Günlüğü
+        let y6 = ry_top + 6.0 * (row_h + gap);
         self.draw_settings_pill_row(
             rx,
-            y5,
+            y6,
             rw,
-            24.0,
+            row_h,
             crate::i18n::t("Canlı Sistem Günlüğü", "Live System Log"),
             crate::i18n::t("Pencereyi Aç", "Open Window"),
             false,
@@ -3733,6 +3823,8 @@ impl IslandRenderer {
         top: f32,
         w: f32,
         h: f32,
+        anim_style: u8,
+        now: Instant,
     ) {
         let pad_x = 18.0;
         let inner_l = left + pad_x;
@@ -3821,6 +3913,14 @@ impl IslandRenderer {
                 } else {
                     let pos_ms = (s0.current_position_ticks().max(0) / 10_000) as u64;
                     let active = crate::lyrics::active_line_index(lines, pos_ms).unwrap_or(0);
+                    if self.lyrics_active_idx != Some(active) {
+                        self.lyrics_active_idx = Some(active);
+                        self.lyrics_anim_since = now;
+                    }
+                    let anim_dur = if anim_style == 3 { 0.42 } else { 0.34 };
+                    let active_prog = (now.duration_since(self.lyrics_anim_since).as_secs_f32()
+                        / anim_dur)
+                        .clamp(0.0, 1.0);
                     let row_h = (body_h / 5.0).clamp(16.0, 26.0);
                     let total_h = row_h * 5.0;
                     let start_y = body_top + (body_h - total_h) * 0.5;
@@ -3862,17 +3962,20 @@ impl IslandRenderer {
                             });
                             self.d2d_ctx.FillRoundedRectangle(&bg_rr, &self.eq_bar_brush);
                         }
-                        let tw: Vec<u16> = line.text.encode_utf16().collect();
                         if is_active {
-                            self.d2d_ctx.DrawText(
-                                &tw,
+                            self.d2d_ctx
+                                .PushAxisAlignedClip(&rr_rect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                            self.draw_animated_text_line(
+                                &line.text,
+                                None,
+                                rr_rect,
                                 &self.title_format,
-                                &rr_rect,
-                                &self.text_brush,
-                                D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                                DWRITE_MEASURING_MODE_NATURAL,
+                                active_prog,
+                                anim_style,
                             );
+                            self.d2d_ctx.PopAxisAlignedClip();
                         } else {
+                            let tw: Vec<u16> = line.text.encode_utf16().collect();
                             let alpha = if offset.abs() == 1 { 0.72 } else { 0.42 };
                             self.eq_bar_brush.SetColor(&D2D1_COLOR_F {
                                 r: 0.88,
