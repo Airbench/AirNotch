@@ -3725,4 +3725,217 @@ impl IslandRenderer {
             );
         }
     }
+
+    pub(super) unsafe fn draw_lyrics_pane(
+        &mut self,
+        s0: &crate::media::SessionInfo,
+        left: f32,
+        top: f32,
+        w: f32,
+        h: f32,
+    ) {
+        let pad_x = 18.0;
+        let inner_l = left + pad_x;
+        let inner_r = left + w - pad_x;
+        let header_h = 20.0;
+        let header_r = D2D_RECT_F {
+            left: inner_l,
+            top: top + 6.0,
+            right: inner_r,
+            bottom: top + 6.0 + header_h,
+        };
+
+        let _ = self.artist_format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        let _ = self.title_format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+
+        let hdr = if s0.artist.trim().is_empty() {
+            format!("♪  {}", s0.title)
+        } else {
+            format!("♪  {}  ·  {}", s0.title, s0.artist)
+        };
+        let hdr_w: Vec<u16> = hdr.encode_utf16().collect();
+        self.d2d_ctx.DrawText(
+            &hdr_w,
+            &self.artist_format,
+            &header_r,
+            &self.subtext_brush,
+            D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            DWRITE_MEASURING_MODE_NATURAL,
+        );
+
+        let body_top = header_r.bottom + 4.0;
+        let body_h = (top + h - 6.0 - body_top).max(40.0);
+        let center_r = D2D_RECT_F {
+            left: inner_l,
+            top: body_top,
+            right: inner_r,
+            bottom: body_top + body_h,
+        };
+
+        match &self.lyrics_data {
+            crate::lyrics::LyricsData::Loading => {
+                let msg: Vec<u16> = crate::i18n::t("Sözler yükleniyor...", "Loading lyrics...")
+                    .encode_utf16()
+                    .collect();
+                self.d2d_ctx.DrawText(
+                    &msg,
+                    &self.artist_format,
+                    &center_r,
+                    &self.subtext_brush,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                    DWRITE_MEASURING_MODE_NATURAL,
+                );
+            }
+            crate::lyrics::LyricsData::Idle | crate::lyrics::LyricsData::NotFound => {
+                let msg: Vec<u16> = crate::i18n::t(
+                    "Bu şarkı için söz bulunamadı",
+                    "No lyrics found for this track",
+                )
+                .encode_utf16()
+                .collect();
+                self.d2d_ctx.DrawText(
+                    &msg,
+                    &self.artist_format,
+                    &center_r,
+                    &self.subtext_brush,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                    DWRITE_MEASURING_MODE_NATURAL,
+                );
+            }
+            crate::lyrics::LyricsData::Synced(lines) => {
+                if lines.is_empty() {
+                    let msg: Vec<u16> = crate::i18n::t(
+                        "Bu şarkı için söz bulunamadı",
+                        "No lyrics found for this track",
+                    )
+                    .encode_utf16()
+                    .collect();
+                    self.d2d_ctx.DrawText(
+                        &msg,
+                        &self.artist_format,
+                        &center_r,
+                        &self.subtext_brush,
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                        DWRITE_MEASURING_MODE_NATURAL,
+                    );
+                } else {
+                    let pos_ms = (s0.current_position_ticks().max(0) / 10_000) as u64;
+                    let active = crate::lyrics::active_line_index(lines, pos_ms).unwrap_or(0);
+                    let row_h = (body_h / 5.0).clamp(16.0, 26.0);
+                    let total_h = row_h * 5.0;
+                    let start_y = body_top + (body_h - total_h) * 0.5;
+                    for slot in 0..5usize {
+                        let offset = slot as isize - 2;
+                        let idx_i = active as isize + offset;
+                        if idx_i < 0 || idx_i >= lines.len() as isize {
+                            continue;
+                        }
+                        let idx = idx_i as usize;
+                        let line = &lines[idx];
+                        let ry = start_y + slot as f32 * row_h;
+                        let rr_rect = D2D_RECT_F {
+                            left: inner_l,
+                            top: ry,
+                            right: inner_r,
+                            bottom: ry + row_h,
+                        };
+                        let is_active = offset == 0;
+                        let hovered = self
+                            .cursor_logical
+                            .is_some_and(|(cx, cy)| point_in_rect(cx, cy, rr_rect));
+                        if is_active || hovered {
+                            let bg_rr = D2D1_ROUNDED_RECT {
+                                rect: D2D_RECT_F {
+                                    left: rr_rect.left - 4.0,
+                                    top: rr_rect.top + 1.0,
+                                    right: rr_rect.right + 4.0,
+                                    bottom: rr_rect.bottom - 1.0,
+                                },
+                                radiusX: 8.0,
+                                radiusY: 8.0,
+                            };
+                            self.eq_bar_brush.SetColor(&D2D1_COLOR_F {
+                                r: 1.0,
+                                g: 1.0,
+                                b: 1.0,
+                                a: if is_active { 0.10 } else { 0.06 },
+                            });
+                            self.d2d_ctx.FillRoundedRectangle(&bg_rr, &self.eq_bar_brush);
+                        }
+                        let tw: Vec<u16> = line.text.encode_utf16().collect();
+                        if is_active {
+                            self.d2d_ctx.DrawText(
+                                &tw,
+                                &self.title_format,
+                                &rr_rect,
+                                &self.text_brush,
+                                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                                DWRITE_MEASURING_MODE_NATURAL,
+                            );
+                        } else {
+                            let alpha = if offset.abs() == 1 { 0.72 } else { 0.42 };
+                            self.eq_bar_brush.SetColor(&D2D1_COLOR_F {
+                                r: 0.88,
+                                g: 0.90,
+                                b: 0.95,
+                                a: alpha,
+                            });
+                            self.d2d_ctx.DrawText(
+                                &tw,
+                                &self.artist_format,
+                                &rr_rect,
+                                &self.eq_bar_brush,
+                                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                                DWRITE_MEASURING_MODE_NATURAL,
+                            );
+                        }
+                        self.lyric_line_rects.push((rr_rect, line.time_ms));
+                    }
+                }
+            }
+            crate::lyrics::LyricsData::Plain(rows) => {
+                let row_h = (body_h / 5.0).clamp(16.0, 26.0);
+                let visible: Vec<&String> = rows.iter().filter(|l| !l.trim().is_empty()).take(5).collect();
+                if visible.is_empty() {
+                    let msg: Vec<u16> = crate::i18n::t(
+                        "Bu şarkı için söz bulunamadı",
+                        "No lyrics found for this track",
+                    )
+                    .encode_utf16()
+                    .collect();
+                    self.d2d_ctx.DrawText(
+                        &msg,
+                        &self.artist_format,
+                        &center_r,
+                        &self.subtext_brush,
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                        DWRITE_MEASURING_MODE_NATURAL,
+                    );
+                } else {
+                    let total_h = row_h * visible.len() as f32;
+                    let start_y = body_top + (body_h - total_h) * 0.5;
+                    for (i, line) in visible.iter().enumerate() {
+                        let rr_rect = D2D_RECT_F {
+                            left: inner_l,
+                            top: start_y + i as f32 * row_h,
+                            right: inner_r,
+                            bottom: start_y + (i + 1) as f32 * row_h,
+                        };
+                        let tw: Vec<u16> = line.encode_utf16().collect();
+                        self.d2d_ctx.DrawText(
+                            &tw,
+                            &self.artist_format,
+                            &rr_rect,
+                            if i == 0 { &self.text_brush } else { &self.subtext_brush },
+                            D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                            DWRITE_MEASURING_MODE_NATURAL,
+                        );
+                    }
+                }
+            }
+        }
+
+        let _ = self.artist_format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+        let _ = self.title_format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+    }
 }

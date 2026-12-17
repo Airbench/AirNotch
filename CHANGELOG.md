@@ -5,6 +5,20 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ---
 
+## [v2.1.0] - 2026-12-17
+
+### ENG — Live Synced Lyrics & Windows 11 Live Captions Bridge
+- **Live Synced Lyrics (`src/lyrics.rs`, `src/renderer.rs`, `src/renderer_pages.rs`):** Added a zero-API-key, zero-extra-crate `LRCLIB` (`https://lrclib.net`) lyrics engine using native Windows `WinHttp` with an in-memory 48-track cache, automatic title noise stripping (e.g. `(Official Video)`), `/api/get` + `/api/search` fallback, and both synced `.lrc` and plain-text support.
+- **Media Tab `Lyrics` View & Click-to-Seek:** Added a **`Lyrics`** pill to the Media tab footer. Clicking any synced lyric line immediately seeks the active media session to that exact timestamp. When the notch is collapsed while lyrics are enabled, the currently playing line mirrors in a floating frosted-glass pill beneath the notch.
+- **Windows 11 Live Captions Bridge (`src/captions.rs`):** Added a **`CC`** pill in the Media tab footer that connects to Windows 11's built-in `LiveCaptions.exe` via UI Automation (`IUIAutomation` reading `CaptionsTextBlock`) with zero extra model size and 0% CPU sleep when disabled. Live speech captions render in the floating glass bar beneath the notch (displays a helpful toast on Windows 10 if unsupported).
+
+### TR — Canlı Senkronize Şarkı Sözleri & Windows 11 Canlı Altyazı Köprüsü
+- **Canlı Senkronize Şarkı Sözleri (`src/lyrics.rs`, `src/renderer.rs`, `src/renderer_pages.rs`):** API anahtarsız ve ek bağımlılık olmadan doğrudan Windows `WinHttp` ile çalışan `LRCLIB` (`https://lrclib.net`) motoru eklendi. 48 şarkılık bellek içi önbellek, `(Official Video)` gibi başlık gürültüsü temizleme, `/api/get` + `/api/search` yedek arama ve hem zaman senkronlu `.lrc` hem düz metin desteği sunar.
+- **Medya Sekmesi `Sözler` Görünümü & Tıkla-Atla:** Medya sekmesi alt şeridine **`Sözler`** butonu eklendi. Senkronlu herhangi bir satıra tıklandığında şarkı anında o saniyeye sarılır. Sözler açıkken çentik daraltıldığında aktif satır çentiğin hemen altında yüzen cam şeritte gösterilir.
+- **Windows 11 Canlı Altyazı Köprüsü (`src/captions.rs`):** Medya sekmesi alt şeridine eklenen **`CC`** butonu, ek model indirmeden Windows 11'in yerleşik `LiveCaptions.exe` aracına UI Automation (`IUIAutomation` → `CaptionsTextBlock`) ile bağlanır ve kapalıyken `%0` CPU'da uyur. Canlı konuşma altyazıları çentiğin altındaki yüzen cam şeritte akar (Windows 10'da desteklenmediğine dair bildirim gösterir).
+
+---
+
 ## [v2.0.0] - 2026-12-15
 
 ### ENG — Major Stable Release (v2.0)

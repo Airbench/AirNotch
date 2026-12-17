@@ -2,6 +2,7 @@
 
 mod airpods;
 mod audio_viz;
+mod captions;
 mod clipboard;
 mod config;
 mod console;
@@ -14,6 +15,7 @@ mod hud;
 mod i18n;
 mod icons;
 mod logger;
+mod lyrics;
 mod media;
 mod renderer;
 mod shelf;
@@ -25,6 +27,7 @@ mod volume;
 mod vsync;
 mod weather;
 
+use captions::{CaptionsController, WM_APP_CAPTIONS_UPDATE};
 use clipboard::ClipboardHistory;
 use config::{
     format_hex_rgb, parse_hex_rgb, set_autostart, AppConfig, ConsoleSnippet, CustomGradient,
@@ -33,6 +36,7 @@ use config::{
 use console::WM_APP_CONSOLE_UPDATE;
 use fullscreen::is_fullscreen_active;
 use hud::{SystemHud, WM_APP_HUD_UPDATE};
+use lyrics::{LyricsController, WM_APP_LYRICS_UPDATE};
 use media::{MediaAction, MediaCommand, MediaController, WM_APP_MEDIA_UPDATE};
 use renderer::{
     ClipClick, ConsoleClick, IslandMode, IslandRenderer, IslandTab, NotifClick, PerfClick,
@@ -109,6 +113,8 @@ struct AppState {
     config: AppConfig,
     renderer: IslandRenderer,
     media: MediaController,
+    lyrics: LyricsController,
+    captions: CaptionsController,
     shelf: FileShelf,
     hud: SystemHud,
     clipboard: ClipboardHistory,
@@ -253,6 +259,8 @@ fn main() -> windows::core::Result<()> {
         renderer.sync_geometry_config(&config);
         let vsync = VsyncPacer::new(hwnd, init_hmon, mon_hz);
         let media = MediaController::start(hwnd);
+        let lyrics = LyricsController::start(hwnd);
+        let captions = CaptionsController::start(hwnd);
         let shelf = FileShelf::register(hwnd);
         let hud = SystemHud::start(hwnd);
         hud.sync_config_flags(config.dnd_mode, config.hud_lock_keys, config.usb_popup_enabled);
@@ -288,6 +296,8 @@ fn main() -> windows::core::Result<()> {
                 config,
                 renderer,
                 media,
+                lyrics,
+                captions,
                 shelf,
                 hud,
                 clipboard,
@@ -2110,6 +2120,53 @@ unsafe extern "system" fn wnd_proc(
                                     }
                                 }
                             }
+                        } else if s.active_tab == IslandTab::Media
+                            && s.renderer.hit_test_lyrics_cc(x, y).is_some()
+                        {
+                            let btn = s.renderer.hit_test_lyrics_cc(x, y).unwrap_or(0);
+                            if btn == 1 {
+                                s.renderer.lyrics_panel_open = !s.renderer.lyrics_panel_open;
+                                if s.renderer.lyrics_panel_open {
+                                    let snap = s.media.snapshot();
+                                    if let Some(s0) = snap
+                                        .sessions
+                                        .iter()
+                                        .find(|sess| sess.is_playing)
+                                        .or_else(|| snap.sessions.first())
+                                    {
+                                        s.lyrics.request_track(
+                                            &s0.title,
+                                            &s0.artist,
+                                            (s0.end_ticks.max(0) / 10_000_000) as u64,
+                                        );
+                                    }
+                                    s.renderer.lyrics_data = s.lyrics.snapshot();
+                                }
+                            } else if btn == 2 {
+                                let next = !s.captions.is_enabled();
+                                if s.captions.set_enabled(next) {
+                                    s.renderer.captions_enabled = next;
+                                    s.renderer.caption_text = s.captions.latest_text();
+                                } else {
+                                    s.hud.push_toast(
+                                        crate::i18n::t("Desteklenmiyor", "Unsupported").to_string(),
+                                        crate::i18n::t(
+                                            "Canlı Altyazı Windows 11 gerektirir",
+                                            "Live Captions requires Windows 11",
+                                        )
+                                        .to_string(),
+                                    );
+                                }
+                            }
+                        } else if s.active_tab == IslandTab::Media
+                            && s.renderer.hit_test_lyric_seek(x, y).is_some()
+                        {
+                            if let Some(ms) = s.renderer.hit_test_lyric_seek(x, y) {
+                                s.media.send(MediaCommand {
+                                    session_index: 0,
+                                    action: MediaAction::SeekTo((ms as i64) * 10_000),
+                                });
+                            }
                         } else if s.renderer.hit_test_launch_spotify(x, y) {
                             s.config.launch_preferred_player();
                         } else if s.renderer.hit_test_swap(x, y) {
@@ -2741,6 +2798,43 @@ unsafe extern "system" fn wnd_proc(
                                 }
                             }
                         }
+                        if let Some(primary) = snap
+                            .sessions
+                            .iter()
+                            .find(|sess| sess.is_playing)
+                            .or_else(|| snap.sessions.first())
+                        {
+                            if s.renderer.lyrics_panel_open {
+                                s.lyrics.request_track(
+                                    &primary.title,
+                                    &primary.artist,
+                                    (primary.end_ticks.max(0) / 10_000_000) as u64,
+                                );
+                                s.renderer.lyrics_data = s.lyrics.snapshot();
+                            }
+                        }
+                        wake_animation(s);
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_APP_LYRICS_UPDATE => {
+            APP_STATE.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(s) = guard.as_mut() {
+                        s.renderer.lyrics_data = s.lyrics.snapshot();
+                        wake_animation(s);
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_APP_CAPTIONS_UPDATE => {
+            APP_STATE.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(s) = guard.as_mut() {
+                        s.renderer.caption_text = s.captions.latest_text();
                         wake_animation(s);
                     }
                 }

@@ -515,6 +515,14 @@ pub struct IslandRenderer {
     hud_bt_card_active: bool,
     sys_action_rects: Vec<(D2D_RECT_F, SystemClick)>,
     perf_action_rects: Vec<(D2D_RECT_F, PerfClick)>,
+    pub lyrics_panel_open: bool,
+    pub lyrics_data: crate::lyrics::LyricsData,
+    pub captions_enabled: bool,
+    pub caption_text: Option<String>,
+    lyrics_toggle_rect: D2D_RECT_F,
+    cc_toggle_rect: D2D_RECT_F,
+    lyric_line_rects: Vec<(D2D_RECT_F, u64)>,
+    floating_sub_active: bool,
     power_action_rects: Vec<(D2D_RECT_F, PowerAction)>,
     power_confirm: Option<(PowerAction, Instant)>,
     pub caffeine_on: bool,
@@ -911,6 +919,14 @@ impl IslandRenderer {
                 hud_bt_card_active: false,
                 sys_action_rects: Vec::new(),
                 perf_action_rects: Vec::new(),
+                lyrics_panel_open: false,
+                lyrics_data: crate::lyrics::LyricsData::Idle,
+                captions_enabled: false,
+                caption_text: None,
+                lyrics_toggle_rect: D2D_RECT_F::default(),
+                cc_toggle_rect: D2D_RECT_F::default(),
+                lyric_line_rects: Vec::new(),
+                floating_sub_active: false,
                 power_action_rects: Vec::new(),
                 power_confirm: None,
                 caffeine_on: false,
@@ -1047,6 +1063,14 @@ impl IslandRenderer {
             left = left.min((cx - dw * 0.5 - 2.0).max(0.0));
             right = right.max((cx + dw * 0.5 + 2.0).min(CANVAS_LOGICAL_W));
             bottom = (top_y + h + 26.0).min(CANVAS_LOGICAL_H);
+        }
+        if self.floating_sub_active {
+            let cx = self.notch_left_for_w(w) + w * 0.5;
+            let sw = 488.0_f32;
+            let extra = if self.debug_hud_active { 54.0 } else { 30.0 };
+            left = left.min((cx - sw * 0.5 - 2.0).max(0.0));
+            right = right.max((cx + sw * 0.5 + 2.0).min(CANVAS_LOGICAL_W));
+            bottom = bottom.max((top_y + h + extra).min(CANVAS_LOGICAL_H));
         }
         RECT {
             left: (left * self.dpi_scale).floor() as i32,
@@ -1334,6 +1358,35 @@ impl IslandRenderer {
             }
         }
         best_slot
+    }
+
+    pub fn hit_test_lyrics_cc(&self, client_x: i32, client_y: i32) -> Option<u8> {
+        if self.expand_spring.value < 0.6 {
+            return None;
+        }
+        let lx = client_x as f32 / self.dpi_scale;
+        let ly = client_y as f32 / self.dpi_scale;
+        if point_in_rect(lx, ly, self.lyrics_toggle_rect) {
+            return Some(1);
+        }
+        if point_in_rect(lx, ly, self.cc_toggle_rect) {
+            return Some(2);
+        }
+        None
+    }
+
+    pub fn hit_test_lyric_seek(&self, client_x: i32, client_y: i32) -> Option<u64> {
+        if self.expand_spring.value < 0.6 || !self.lyrics_panel_open {
+            return None;
+        }
+        let lx = client_x as f32 / self.dpi_scale;
+        let ly = client_y as f32 / self.dpi_scale;
+        for &(r, ms) in &self.lyric_line_rects {
+            if point_in_rect(lx, ly, r) {
+                return Some(ms);
+            }
+        }
+        None
     }
 
     pub fn hit_test_perf_click(&self, client_x: i32, client_y: i32) -> Option<PerfClick> {
@@ -2506,6 +2559,79 @@ impl IslandRenderer {
                     self.d2d_ctx
                         .DrawRoundedRectangle(&drr, &self.eq_bar_brush, 0.85, None);
                     self.draw_glyph_colored(&hud_txt, dr, &self.eq_bar_brush);
+                }
+
+                // Optional floating glass bar below the notch for Live Captions (CC) or active Lyrics line
+                let sub_line: Option<(String, bool)> = if let Some(ref cc) = self.caption_text {
+                    if self.captions_enabled && !cc.is_empty() {
+                        Some((format!("CC · {cc}"), true))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+                .or_else(|| {
+                    if self.lyrics_panel_open && mode != IslandMode::Expanded {
+                        if let Some(s0) = media.sessions.iter().find(|s| s.is_playing).or_else(|| media.sessions.first()) {
+                            let pos_ms = (s0.current_position_ticks().max(0) / 10_000) as u64;
+                            if let crate::lyrics::LyricsData::Synced(ref lines) = self.lyrics_data {
+                                if let Some(idx) = crate::lyrics::active_line_index(lines, pos_ms) {
+                                    return Some((format!("♪ {}", lines[idx].text), false));
+                                }
+                            }
+                        }
+                    }
+                    None
+                });
+                self.floating_sub_active = sub_line.is_some();
+                if let Some((txt, is_cc)) = sub_line {
+                    let sw = 480.0_f32;
+                    let sh = 24.0_f32;
+                    let cx = left + w * 0.5;
+                    let y_off = if config.debug_hud_enabled { 28.0 } else { 4.0 };
+                    let stop = (top + h + y_off).min(CANVAS_LOGICAL_H - sh - 2.0);
+                    let sr = D2D_RECT_F {
+                        left: (cx - sw * 0.5).max(4.0),
+                        top: stop,
+                        right: (cx + sw * 0.5).min(CANVAS_LOGICAL_W - 4.0),
+                        bottom: stop + sh,
+                    };
+                    let srr = D2D1_ROUNDED_RECT {
+                        rect: sr,
+                        radiusX: 12.0,
+                        radiusY: 12.0,
+                    };
+                    self.eq_bar_brush.SetColor(&D2D1_COLOR_F {
+                        r: 0.05,
+                        g: 0.08,
+                        b: 0.14,
+                        a: 0.90,
+                    });
+                    self.d2d_ctx.FillRoundedRectangle(&srr, &self.eq_bar_brush);
+                    let bcol = if is_cc {
+                        D2D1_COLOR_F { r: 0.24, g: 0.90, b: 0.62, a: 0.85 }
+                    } else {
+                        D2D1_COLOR_F { r: 0.36, g: 0.74, b: 1.0, a: 0.85 }
+                    };
+                    self.eq_bar_brush.SetColor(&bcol);
+                    self.d2d_ctx
+                        .DrawRoundedRectangle(&srr, &self.eq_bar_brush, 0.85, None);
+                    let tw: Vec<u16> = txt.encode_utf16().collect();
+                    let pad_r = D2D_RECT_F {
+                        left: sr.left + 12.0,
+                        top: sr.top,
+                        right: sr.right - 12.0,
+                        bottom: sr.bottom,
+                    };
+                    self.d2d_ctx.DrawText(
+                        &tw,
+                        &self.artist_format,
+                        &pad_r,
+                        &self.text_brush,
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                        DWRITE_MEASURING_MODE_NATURAL,
+                    );
                 }
             }
 
@@ -5345,6 +5471,9 @@ impl IslandRenderer {
         self.vault_clear_rect = D2D_RECT_F::default();
         self.sys_action_rects.clear();
         self.perf_action_rects.clear();
+        self.lyrics_toggle_rect = D2D_RECT_F::default();
+        self.cc_toggle_rect = D2D_RECT_F::default();
+        self.lyric_line_rects.clear();
         self.power_action_rects.clear();
         self.notif_row_rects.clear();
         self.notif_search_rect = D2D_RECT_F::default();
@@ -5515,7 +5644,11 @@ impl IslandRenderer {
             self.active_btn_groups = 1;
             let vol_strip_h = 34.0;
             let content_h = body_h - vol_strip_h;
-            self.draw_session_pane(0, &s0, left, body_top, w, content_h, config.vinyl_art, now);
+            if self.lyrics_panel_open {
+                self.draw_lyrics_pane(&s0, left, body_top, w, content_h);
+            } else {
+                self.draw_session_pane(0, &s0, left, body_top, w, content_h, config.vinyl_art, now);
+            }
 
             let strip_top = body_top + content_h;
             self.d2d_ctx.DrawLine(
@@ -5532,7 +5665,50 @@ impl IslandRenderer {
                 None,
             );
             let vol_y = strip_top + vol_strip_h * 0.5;
-            self.draw_volume_slider(0, &s0, left + 18.0, left + w - 18.0, vol_y);
+            let cc_w = 34.0;
+            let lyr_w = 54.0;
+            let pill_h = 20.0;
+            let cc_r = D2D_RECT_F {
+                left: left + w - 16.0 - cc_w,
+                top: vol_y - pill_h * 0.5,
+                right: left + w - 16.0,
+                bottom: vol_y + pill_h * 0.5,
+            };
+            let lyr_r = D2D_RECT_F {
+                left: cc_r.left - 5.0 - lyr_w,
+                top: vol_y - pill_h * 0.5,
+                right: cc_r.left - 5.0,
+                bottom: vol_y + pill_h * 0.5,
+            };
+            self.lyrics_toggle_rect = lyr_r;
+            self.cc_toggle_rect = cc_r;
+            self.draw_volume_slider(0, &s0, left + 18.0, lyr_r.left - 10.0, vol_y);
+
+            for (r, lbl, active) in [
+                (lyr_r, crate::i18n::t("Sözler", "Lyrics"), self.lyrics_panel_open),
+                (cc_r, "CC", self.captions_enabled),
+            ] {
+                let rr = D2D1_ROUNDED_RECT {
+                    rect: r,
+                    radiusX: 10.0,
+                    radiusY: 10.0,
+                };
+                self.d2d_ctx.FillRoundedRectangle(
+                    &rr,
+                    if active { &self.btn_hover_brush } else { self.brush_for_btn(r) },
+                );
+                self.d2d_ctx.DrawRoundedRectangle(
+                    &rr,
+                    if active { &self.accent_brush } else { &self.border_brush },
+                    if active { 1.1 } else { 0.7 },
+                    None,
+                );
+                self.draw_glyph_colored(
+                    lbl,
+                    r,
+                    if active { &self.text_brush } else { &self.subtext_brush },
+                );
+            }
         } else {
             self.active_btn_groups = 0;
             let cx = left + w * 0.5;
