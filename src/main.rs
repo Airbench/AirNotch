@@ -1635,6 +1635,11 @@ unsafe extern "system" fn wnd_proc(
                                         s.config.save();
                                         s.renderer.trigger_lyrics_anim_preview();
                                     }
+                                    SettingsClick::SetLyricsAnimSpeed(speed) => {
+                                        s.config.lyrics_anim_speed = speed.min(3);
+                                        s.config.save();
+                                        s.renderer.trigger_lyrics_anim_preview();
+                                    }
                                     SettingsClick::CycleIdleEyes => {
                                         s.config.cycle_idle_eyes_secs();
                                     }

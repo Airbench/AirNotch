@@ -1925,18 +1925,128 @@ impl IslandRenderer {
             let _ = self.artist_format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
         }
 
-        // Row 6: Canlı Sistem Günlüğü
+        // Row 6: Animasyon Hızı (4 pills) + Canlı Sistem Günlüğü button
         let y6 = ry_top + 6.0 * (row_h + gap);
-        self.draw_settings_pill_row(
-            rx,
-            y6,
-            rw,
-            row_h,
-            crate::i18n::t("Canlı Sistem Günlüğü", "Live System Log"),
-            crate::i18n::t("Pencereyi Aç", "Open Window"),
-            false,
-            SettingsClick::OpenLiveLog,
+        let log_w = 88.0;
+        let spd_w = (rw - log_w - 6.0).max(180.0);
+        let r6 = D2D_RECT_F {
+            left: rx,
+            top: y6,
+            right: rx + spd_w,
+            bottom: y6 + row_h,
+        };
+        let rr6 = D2D1_ROUNDED_RECT {
+            rect: r6,
+            radiusX: 9.0,
+            radiusY: 9.0,
+        };
+        self.d2d_ctx.FillRoundedRectangle(&rr6, &self.btn_bg_brush);
+        self.d2d_ctx
+            .DrawRoundedRectangle(&rr6, &self.border_brush, 0.6, None);
+        let spd_lbl_w = 94.0;
+        self.draw_left_text(
+            crate::i18n::t("Animasyon Hızı", "Anim Speed"),
+            D2D_RECT_F {
+                left: rx + 10.0,
+                top: y6,
+                right: rx + spd_lbl_w,
+                bottom: y6 + row_h,
+            },
+            &self.text_brush,
         );
+        let spd_opts: [(u8, &str); 4] = [
+            (0, crate::i18n::t("Yavaş", "Slow")),
+            (1, "Normal"),
+            (2, crate::i18n::t("Hızlı", "Fast")),
+            (3, "2x"),
+        ];
+        let sp_gap = 3.0;
+        let sp_left = rx + spd_lbl_w + 2.0;
+        let sp_area = (rx + spd_w - 6.0 - sp_left).max(100.0);
+        let spw = (sp_area - sp_gap * 3.0) / 4.0;
+        let sph = (row_h - 6.0).max(14.0);
+        let spy = y6 + (row_h - sph) * 0.5;
+        let _ = self
+            .artist_format
+            .SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        for (i, &(id, lbl)) in spd_opts.iter().enumerate() {
+            let pr = D2D_RECT_F {
+                left: sp_left + i as f32 * (spw + sp_gap),
+                top: spy,
+                right: sp_left + i as f32 * (spw + sp_gap) + spw,
+                bottom: spy + sph,
+            };
+            self.settings_action_rects
+                .push((pr, SettingsClick::SetLyricsAnimSpeed(id)));
+            let active = config.lyrics_anim_speed == id;
+            let prr = D2D1_ROUNDED_RECT {
+                rect: pr,
+                radiusX: sph * 0.5,
+                radiusY: sph * 0.5,
+            };
+            self.d2d_ctx.FillRoundedRectangle(
+                &prr,
+                if active {
+                    &self.btn_hover_brush
+                } else {
+                    self.brush_for_btn(pr)
+                },
+            );
+            self.d2d_ctx.DrawRoundedRectangle(
+                &prr,
+                if active {
+                    &self.accent_brush
+                } else {
+                    &self.border_brush
+                },
+                if active { 1.0 } else { 0.55 },
+                None,
+            );
+            let lw: Vec<u16> = lbl.encode_utf16().collect();
+            self.d2d_ctx.DrawText(
+                &lw,
+                &self.artist_format,
+                &pr,
+                if active {
+                    &self.text_brush
+                } else {
+                    &self.subtext_brush
+                },
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+        }
+        let log_r = D2D_RECT_F {
+            left: rx + spd_w + 6.0,
+            top: y6,
+            right: rx + rw,
+            bottom: y6 + row_h,
+        };
+        let log_rr = D2D1_ROUNDED_RECT {
+            rect: log_r,
+            radiusX: 9.0,
+            radiusY: 9.0,
+        };
+        self.settings_action_rects
+            .push((log_r, SettingsClick::OpenLiveLog));
+        self.d2d_ctx
+            .FillRoundedRectangle(&log_rr, self.brush_for_btn(log_r));
+        self.d2d_ctx
+            .DrawRoundedRectangle(&log_rr, &self.border_brush, 0.6, None);
+        let log_lbl: Vec<u16> = crate::i18n::t("Günlük Aç", "Live Log")
+            .encode_utf16()
+            .collect();
+        self.d2d_ctx.DrawText(
+            &log_lbl,
+            &self.artist_format,
+            &log_r,
+            &self.subtext_brush,
+            D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            DWRITE_MEASURING_MODE_NATURAL,
+        );
+        let _ = self
+            .artist_format
+            .SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
     }
 
     unsafe fn draw_settings_tabs(
@@ -3824,6 +3934,7 @@ impl IslandRenderer {
         w: f32,
         h: f32,
         anim_style: u8,
+        anim_speed: u8,
         now: Instant,
     ) {
         let pad_x = 18.0;
@@ -3917,7 +4028,7 @@ impl IslandRenderer {
                         self.lyrics_active_idx = Some(active);
                         self.lyrics_anim_since = now;
                     }
-                    let anim_dur = if anim_style == 3 { 0.42 } else { 0.34 };
+                    let anim_dur = Self::lyrics_anim_duration(anim_style, anim_speed);
                     let active_prog = (now.duration_since(self.lyrics_anim_since).as_secs_f32()
                         / anim_dur)
                         .clamp(0.0, 1.0);

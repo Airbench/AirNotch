@@ -5,6 +5,18 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ---
 
+## [v2.1.3] - 2026-12-17
+
+### ENG — Lyrics & Captions Animation Speed Control
+- **Animation Speed Selector (`src/config.rs`, `src/renderer.rs`, `src/renderer_pages.rs`):** Added a 4-level **`Anim Speed` / `Animasyon Hızı`** selector right beneath **Lyrics Anim** in **Settings → Eyes & Media** (`Slow` `0.55×`, `Normal` `1.0×`, `Fast` `1.6×`, `2x` `2.3×`), persisted in `settings.json` (`lyrics_anim_speed`), with a compact **`Live Log` / `Günlük Aç`** button beside it to keep the 7-row layout crisp at every scale.
+- **VSync-Matched Duration:** Both the inline collapsed notch and the expanded Media → Lyrics pane share the exact speed-scaled duration (`lyrics_anim_duration`) so smooth VSync frames always finish cleanly on slower cinematic speeds.
+
+### TR — Şarkı Sözü & Altyazı Animasyon Hızı Ayarı
+- **Animasyon Hızı Seçicisi (`src/config.rs`, `src/renderer.rs`, `src/renderer_pages.rs`):** **Ayarlar → Göz & Medya** sekmesinde **Söz Animasyonu** satırının hemen altına 4 kademeli **`Animasyon Hızı` / `Anim Speed`** ayarı (`Yavaş` `0.55×`, `Normal` `1.0×`, `Hızlı` `1.6×`, `2x` `2.3×`) eklendi ve `settings.json` (`lyrics_anim_speed`) içine kalıcı olarak kaydedildi. 7 satırlık temiz düzeni korumak için **`Günlük Aç` / `Live Log`** butonu aynı satırın sağına kompakt olarak yerleştirildi.
+- **VSync Uyumlu Süre:** Hem daraltılmış çentik içi hem de genişletilmiş Medya → Sözler görünümü aynı hız ölçekli süreyi (`lyrics_anim_duration`) kullanır; böylece yavaş/sinematik geçişlerde bile VSync animasyon bitene kadar kesintisiz çalışır.
+
+---
+
 ## [v2.1.2] - 2026-12-17
 
 ### ENG — Selectable Lyrics & Captions Transition Animations

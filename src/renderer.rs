@@ -235,6 +235,7 @@ pub enum SettingsClick {
     ToggleSneakPeek,
     ToggleVinylArt,
     SetLyricsAnim(u8),
+    SetLyricsAnimSpeed(u8),
     CycleIdleEyes,
     SetEyeStyle(&'static str),
     ToggleEyeFollowMouse,
@@ -2535,7 +2536,10 @@ impl IslandRenderer {
                             self.sub_anim_prev = std::mem::replace(&mut self.sub_anim_text, sub_txt.clone());
                             self.sub_anim_since = now;
                         }
-                        let anim_dur = if config.lyrics_anim_style == 3 { 0.42 } else { 0.34 };
+                        let anim_dur = Self::lyrics_anim_duration(
+                            config.lyrics_anim_style,
+                            config.lyrics_anim_speed,
+                        );
                         let progress = (now.duration_since(self.sub_anim_since).as_secs_f32() / anim_dur).clamp(0.0, 1.0);
                         let prev_opt = if self.sub_anim_prev.is_empty() {
                             None
@@ -2695,7 +2699,8 @@ impl IslandRenderer {
         let anim_grad = config.gradient_animated
             && config.active_gradient_colors().is_some()
             && mode == IslandMode::Expanded;
-        let sub_anim_dur = if config.lyrics_anim_style == 3 { 0.44 } else { 0.36 };
+        let sub_anim_dur =
+            Self::lyrics_anim_duration(config.lyrics_anim_style, config.lyrics_anim_speed) + 0.02;
         let lyric_anim_active = config.lyrics_anim_style != 4
             && (now.duration_since(self.sub_anim_since).as_secs_f32() < sub_anim_dur
                 || now.duration_since(self.lyrics_anim_since).as_secs_f32() < sub_anim_dur);
@@ -5702,7 +5707,16 @@ impl IslandRenderer {
             let vol_strip_h = 34.0;
             let content_h = body_h - vol_strip_h;
             if self.lyrics_panel_open {
-                self.draw_lyrics_pane(&s0, left, body_top, w, content_h, config.lyrics_anim_style, now);
+                self.draw_lyrics_pane(
+                    &s0,
+                    left,
+                    body_top,
+                    w,
+                    content_h,
+                    config.lyrics_anim_style,
+                    config.lyrics_anim_speed,
+                    now,
+                );
             } else {
                 self.draw_session_pane(0, &s0, left, body_top, w, content_h, config.vinyl_art, now);
             }
@@ -10003,6 +10017,17 @@ impl IslandRenderer {
 
     unsafe fn draw_glyph(&self, glyph: &str, rect: D2D_RECT_F) {
         self.draw_glyph_colored(glyph, rect, &self.text_brush);
+    }
+
+    pub(super) fn lyrics_anim_duration(style: u8, speed: u8) -> f32 {
+        let base = if style == 3 { 0.42_f32 } else { 0.34_f32 };
+        let mult = match speed {
+            0 => 0.55_f32, // Slow
+            2 => 1.60_f32, // Fast
+            3 => 2.30_f32, // 2x
+            _ => 1.00_f32, // Normal
+        };
+        (base / mult).clamp(0.10, 0.90)
     }
 
     pub fn trigger_lyrics_anim_preview(&mut self) {
