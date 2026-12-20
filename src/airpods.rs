@@ -9,8 +9,25 @@ use windows::Foundation::TypedEventHandler;
 use windows::Storage::Streams::DataReader;
 
 const APPLE_COMPANY_ID: u16 = 0x004C;
-const MIN_NEARBY_RSSI_DBM: i16 = -68;
+const MIN_NEARBY_RSSI_DBM: i16 = -62;
 const TELEMETRY_TTL_SECS: u64 = 25;
+const RSSI_STICKY_SECS: u64 = 6;
+
+fn should_replace_telemetry(
+    prev_model: &str,
+    prev_rssi: i16,
+    prev_age_secs: u64,
+    new_model: &str,
+    new_rssi: i16,
+) -> bool {
+    if prev_age_secs >= RSSI_STICKY_SECS {
+        return true;
+    }
+    if prev_model == new_model {
+        return new_rssi >= prev_rssi - 8;
+    }
+    new_rssi >= prev_rssi - 3
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AirPodsTelemetry {
@@ -106,14 +123,15 @@ pub fn parse_apple_proximity_pairing(data: &[u8]) -> Option<AirPodsTelemetry> {
 
 pub struct AirPodsWatcher {
     watcher: Option<BluetoothLEAdvertisementWatcher>,
-    latest: Arc<Mutex<Option<(AirPodsTelemetry, Instant)>>>,
+    latest: Arc<Mutex<Option<(AirPodsTelemetry, i16, Instant)>>>,
 }
 
 impl AirPodsWatcher {
     /// Starts a zero-overhead passive BLE advertisement watcher for nearby Apple AirPods / Beats.
     /// Gracefully no-ops on systems without Bluetooth LE hardware.
     pub fn start() -> Self {
-        let latest: Arc<Mutex<Option<(AirPodsTelemetry, Instant)>>> = Arc::new(Mutex::new(None));
+        let latest: Arc<Mutex<Option<(AirPodsTelemetry, i16, Instant)>>> =
+            Arc::new(Mutex::new(None));
         let store = Arc::clone(&latest);
 
         let watcher = (|| -> windows::core::Result<BluetoothLEAdvertisementWatcher> {
@@ -159,7 +177,19 @@ impl AirPodsWatcher {
                     if reader.ReadBytes(&mut bytes).is_ok() {
                         if let Some(telem) = parse_apple_proximity_pairing(&bytes) {
                             if let Ok(mut g) = store.lock() {
-                                *g = Some((telem, Instant::now()));
+                                let replace = match g.as_ref() {
+                                    None => true,
+                                    Some((prev, prev_rssi, prev_at)) => should_replace_telemetry(
+                                        &prev.model,
+                                        *prev_rssi,
+                                        prev_at.elapsed().as_secs(),
+                                        &telem.model,
+                                        rssi,
+                                    ),
+                                };
+                                if replace {
+                                    *g = Some((telem, rssi, Instant::now()));
+                                }
                             }
                         }
                     }
@@ -179,7 +209,7 @@ impl AirPodsWatcher {
 
     pub fn latest(&self) -> Option<AirPodsTelemetry> {
         let guard = self.latest.lock().ok()?;
-        let (telem, at) = guard.as_ref()?;
+        let (telem, _rssi, at) = guard.as_ref()?;
         if at.elapsed() <= Duration::from_secs(TELEMETRY_TTL_SECS) {
             Some(telem.clone())
         } else {
@@ -241,5 +271,15 @@ mod tests {
         assert_eq!(t.right, None);
         assert_eq!(t.case, None);
         assert_eq!(t.primary_percent(), Some(70));
+    }
+
+    #[test]
+    fn rssi_priority_blocks_weaker_stranger_airpods() {
+        // Closer user's AirPods (-48 dBm) should not be overwritten by a weaker nearby stranger (-60 dBm)
+        assert!(!should_replace_telemetry("AirPods Pro 2", -48, 2, "AirPods (3rd Gen)", -60));
+        // Same model with slight RSSI jitter still updates
+        assert!(should_replace_telemetry("AirPods Pro 2", -48, 2, "AirPods Pro 2", -52));
+        // Stale entry (>= 6s) is always replaced
+        assert!(should_replace_telemetry("AirPods Pro 2", -48, 7, "AirPods (3rd Gen)", -60));
     }
 }

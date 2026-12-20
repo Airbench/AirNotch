@@ -5,6 +5,18 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ---
 
+## [v2.2.2] - 2026-12-20
+
+### ENG — Connected-Only AirPods BLE Filter & RSSI Priority
+- **Blocked Nearby Strangers' AirPods (`src/hud.rs`):** Passive Apple BLE Proximity Pairing packets no longer insert unconnected devices into the connected Bluetooth list. AirNotch now enriches **only** AirPods / Beats that are actually connected to your Windows PC—so someone opening their AirPods next to you will never trigger a pop-up or pollute your Device History.
+- **Closest-Signal (RSSI) Priority (`src/airpods.rs`):** Tightened the proximity threshold (`-62 dBm`) and added RSSI priority stickiness so a weaker nearby stranger's AirPods cannot overwrite your closer connected AirPods' L / R / Case battery telemetry.
+
+### TR — Yalnızca Bağlı AirPods Filtresi & En Yakın Sinyal (RSSI) Önceliği
+- **Yakındaki Başkasının AirPods'u Engellendi (`src/hud.rs`):** Pasif Apple BLE yayınları artık bilgisayara bağlı olmayan cihazları listeye eklemiyor. AirNotch bundan sonra **yalnızca bu Windows bilgisayara gerçekten bağlı** olan AirPods / Beats cihazlarının pil bilgisini zenginleştirir; yanındaki biri kapağını açtığında pop-up çıkmaz ve Cihaz Geçmişi kirlenmez.
+- **En Yakın Sinyal (RSSI) Önceliği (`src/airpods.rs`):** Yakınlık eşiği (`-62 dBm`) sıkılaştırıldı ve RSSI önceliği eklendi; böylece aynı ortamda başka bir AirPods olsa bile daha zayıf sinyal senin bağlı kulaklığının Sol / Sağ / Kutu pil bilgisini ezemez.
+
+---
+
 ## [v2.2.1] - 2026-12-17
 
 ### ENG — Exact DirectWrite Text Width & Marquee Fix

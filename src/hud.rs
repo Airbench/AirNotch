@@ -2791,15 +2791,20 @@ fn run_hud_monitor(
                     *g = r_st;
                 }
                 let mut cur_bt = read_connected_bluetooth_devices();
-                // Merge live Apple AirPods / Beats BLE Proximity Pairing battery if nearby
-                if let Some(ap) = airpods_watcher.latest() {
-                    if let Some(pct) = ap.primary_percent() {
-                        let key = format!("airpods:{}", ap.model.to_lowercase());
-                        cur_bt.entry(key).or_insert((ap.model.clone(), Some(pct)));
-                        for (name, bat) in cur_bt.values_mut() {
-                            let nl = name.to_lowercase();
-                            if (nl.contains("airpods") || nl.contains("beats")) && bat.is_none() {
-                                *bat = Some(pct);
+                // Enrich ALREADY-CONNECTED Apple AirPods / Beats with live BLE L/R/Case battery.
+                // Never insert unconnected nearby devices so strangers' AirPods never trigger pop-ups.
+                let has_connected_apple_audio = cur_bt.values().any(|(name, _)| {
+                    let nl = name.to_lowercase();
+                    nl.contains("airpods") || nl.contains("beats")
+                });
+                if has_connected_apple_audio {
+                    if let Some(ap) = airpods_watcher.latest() {
+                        if let Some(pct) = ap.primary_percent() {
+                            for (name, bat) in cur_bt.values_mut() {
+                                let nl = name.to_lowercase();
+                                if nl.contains("airpods") || nl.contains("beats") {
+                                    *bat = Some(pct);
+                                }
                             }
                         }
                     }
