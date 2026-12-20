@@ -5,6 +5,16 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ---
 
+## [v2.2.3] - 2026-12-20
+
+### ENG — Power Tab Restart Icon Polish
+- **Fixed Restart Icon Arrowhead (`src/icons.rs`):** Rebuilt `draw_restart_icon` with a smoother 24-segment clockwise arc (`40° → 335°`) and a properly tangent symmetric arrowhead at the arc tip, eliminating the crooked/sticking-out chevron on the Power tab's Restart button.
+
+### TR — Güç Sekmesi Yeniden Başlat İkonu Düzeltmesi
+- **Yeniden Başlat Ok Ucu Düzeltildi (`src/icons.rs`):** `draw_restart_icon` daha pürüzsüz 24 segmentli saat yönü yay (`40° → 335°`) ve yay ucuna tam teğet simetrik ok ucuyla yeniden çizildi; dışa taşan eğri ok görünümü tamamen giderildi.
+
+---
+
 ## [v2.2.2] - 2026-12-20
 
 ### ENG — Connected-Only AirPods BLE Filter & RSSI Priority

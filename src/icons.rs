@@ -2874,7 +2874,7 @@ pub unsafe fn draw_notif_app_icon(
     }
 }
 
-/// Crisp Restart circular arrow icon.
+/// Crisp Restart circular arrow icon (clockwise open ring + tangent arrowhead).
 pub unsafe fn draw_restart_icon(
     ctx: &ID2D1DeviceContext,
     cx: f32,
@@ -2883,11 +2883,11 @@ pub unsafe fn draw_restart_icon(
     brush: &ID2D1SolidColorBrush,
 ) {
     let s = size / 16.0;
-    let sw = 1.55 * s;
-    let r = 5.0 * s;
-    let segs = 14;
-    let start_deg = -60.0f32;
-    let sweep_deg = 285.0f32;
+    let sw = 1.65 * s;
+    let r = 5.2 * s;
+    let segs = 24;
+    let start_deg = 40.0f32;
+    let sweep_deg = 295.0f32; // clockwise to 335 deg (-25 deg, ~2 o'clock)
     let mut prev = D2D_POINT_2F {
         x: cx + r * start_deg.to_radians().cos(),
         y: cy + r * start_deg.to_radians().sin(),
@@ -2901,25 +2901,25 @@ pub unsafe fn draw_restart_icon(
         ctx.DrawLine(prev, next, brush, sw, None);
         prev = next;
     }
-    // Arrowhead at start (-60 deg)
+    // Symmetric arrowhead at the end of the clockwise arc (-25 deg)
+    let end_rad = (start_deg + sweep_deg).to_radians();
     let tip = D2D_POINT_2F {
-        x: cx + r * start_deg.to_radians().cos(),
-        y: cy + r * start_deg.to_radians().sin(),
+        x: cx + r * end_rad.cos(),
+        y: cy + r * end_rad.sin(),
     };
-    ctx.DrawLine(
-        tip,
-        D2D_POINT_2F { x: tip.x + 1.0 * s, y: tip.y - 3.4 * s },
-        brush,
-        sw,
-        None,
-    );
-    ctx.DrawLine(
-        tip,
-        D2D_POINT_2F { x: tip.x - 3.2 * s, y: tip.y - 0.6 * s },
-        brush,
-        sw,
-        None,
-    );
+    let back_angle = end_rad - std::f32::consts::FRAC_PI_2; // reverse of clockwise tangent
+    let wing_len = 3.2 * s;
+    let spread = 36.0f32.to_radians();
+    let w1 = D2D_POINT_2F {
+        x: tip.x + wing_len * (back_angle + spread).cos(),
+        y: tip.y + wing_len * (back_angle + spread).sin(),
+    };
+    let w2 = D2D_POINT_2F {
+        x: tip.x + wing_len * (back_angle - spread).cos(),
+        y: tip.y + wing_len * (back_angle - spread).sin(),
+    };
+    ctx.DrawLine(tip, w1, brush, sw, None);
+    ctx.DrawLine(tip, w2, brush, sw, None);
 }
 
 /// Crisp Sleep crescent moon icon.
