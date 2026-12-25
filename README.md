@@ -2,16 +2,16 @@
 
 # AirNotch
 
-**Ultra-lightweight (~1.3 MB) native Windows 10/11 desktop notch & floating island utility built from scratch in Rust + Win32 + Direct2D.**
+**Ultra-lightweight (~1.4 MB) native Windows 10/11 desktop notch & floating island utility built from scratch in Rust + Win32 + Direct2D.**
 
 [![Latest Release](https://img.shields.io/github/v/release/Airbench/AirNotch?label=Download&color=22C55E&style=for-the-badge)](https://github.com/Airbench/AirNotch/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/Airbench/AirNotch/ci.yml?branch=main&label=CI&style=for-the-badge)](https://github.com/Airbench/AirNotch/actions/workflows/ci.yml)
 ![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?style=for-the-badge)
 ![Language](https://img.shields.io/badge/Rust-Win32%20%2B%20Direct2D-DEA584?style=for-the-badge)
-![Binary](https://img.shields.io/badge/Size-~1.3%20MB%20Zero%20Deps-6366F1?style=for-the-badge)
+![Binary](https://img.shields.io/badge/Size-~1.4%20MB%20Zero%20Deps-6366F1?style=for-the-badge)
 ![License](https://img.shields.io/badge/License-MIT-3B82F6?style=for-the-badge)
 
-**[English](#english)** · **[Türkçe](#türkçe)** · **[Changelog](CHANGELOG.md)** · **[Download `.exe`](https://github.com/Airbench/AirNotch/releases/latest)**
+**[English](#english)** · **[Türkçe](#türkçe)** · **[Changelog](CHANGELOG.md)** · **[Website](https://airbench.github.io)** · **[Download `.exe`](https://github.com/Airbench/AirNotch/releases/latest)**
 
 <br/>
 
@@ -38,22 +38,25 @@
 **AirNotch** is an ultra-lightweight, zero-dependency native Windows desktop notch & floating island utility written from scratch in **Rust** using **Win32** and **Direct2D**. Inspired by modern notch/island workflows, it ships as a single ~1.4 MB executable with hardware-accelerated per-monitor VSync animations (`60–360 Hz`) and **11 modular productivity tabs**.
 
 ### Key Features
-- **11 Modular, Reorderable Tabs:**
-  1. **Media:** Controls Spotify, YouTube Music, Apple Music, VLC, and Windows SMTC sessions with draggable seek bar, +10/-10s skip, optional vinyl cover art, adaptive album-color theming, **live synced lyrics (`LRCLIB`, click-to-seek, inline expanding notch + auto-marquee, per-track `±5.0s` sync offset, 6 animation styles incl. Karaoke + per-style `0.3×–3.0×` speed slider & live preview, `Ctrl+Shift+L` hotkey)**, and a **Windows 11 Live Captions (`CC`) bridge** via UI Automation (**`Ctrl+Alt+C`**).
-  2. **Clock & Weather:** Live clock, date, and cached weather panel.
-  3. **Audio & Equalizer:** Live volume control, audio visualizer, and EQ preset integration.
-  4. **Clipboard History:** Multi-item clipboard manager with **instant live search**, **1-click auto-paste (`Ctrl+V`)** into your previous window, `#HEX` color swatch previews, pinned snippets, plus quick **Snip** & **Color Pick** buttons.
-  5. **File Shelf & Drop Actions:** Drag-and-drop temporary file shelf + native **Region Screenshot Snip** & **Color Picker (`#HEX`)** + one-click **PNG → JPG/WEBP conversion, PDF merge, ZIP archive, and Base64 copy**.
-  6. **System Monitor:** Real-time CPU, GPU & VRAM, RAM, and multi-disk telemetry, **1-click RAM Trim (`EmptyWorkingSet`)**, `%TEMP%` cleaner (left-click) + **silent Recycle Bin empty** (right-click), and live Bluetooth battery pills.
-  7. **App Vault, Power & Notifications:** Quick launcher, power shortcuts, and silent notification history (with DND mode).
-  8. **Multi-Engine Quick Console:** Instant in-notch runner supporting `=` (0 ms native Rust math/hex/binary evaluator), `PS` (PowerShell), `PY` (Python), and `JS` (Node.js) with pinned snippets, 15s timeout protection, and Windows Terminal handoff.
-  9. **Performance & Thermal Control:** Driverless, BYOVD-free thermal dashboard with live **NVML GPU Temp / Fan % / Watt / MHz**, dual-layer **Power Mode** (`Quiet / Eco · Balanced · Performance`), **Cooling Policy** (`Active Fan` vs `Passive`), **CPU Max Cap (`60% / 80% / 99% No Turbo / 100%`)**, **Auto Battery Eco**, **⚡ Game Boost**, and 1-click **OEM Hub** launch.
-- **Hardware Privacy Dots & Smart HUD:** Live webcam (green) & microphone (orange) detection via Windows ConsentStore registry, **large animated AirPods / Galaxy Buds Bluetooth pop-up card** with levitating device silhouettes (`L / R` earbuds, headphones, speaker, wireless mouse, keyboard, gamepad, phone, tablet, smartwatch), **native Apple AirPods & Beats BLE L/R/Case battery decoder**, connected **Volume %** mini-bar, 44 px circular battery ring (`DEVPKEY_Bluetooth_Battery`), automatic **≤20% low-battery alert**, plus live BT battery pills in the **Audio** & **System** tabs, draggable volume HUD with high-volume glow, and Caps/Num/Scroll Lock HUD.
-- **2-Column In-Notch Settings & Gradient Studio:** 8 scrollable categories (`General`, `Appearance` with 6 themes + 2-color custom gradient builder + eyedropper, `Display` with clickable multi-monitor map + **per-monitor hardware VSync `60–360 Hz`** + **Battery 60 FPS**, `Privacy`, `Eyes & Media`, `Tabs`, **`Devices`** with **USB vs. Bluetooth separation & persistent history**, and **`DevTools`** with **In-App Debug Console, live FPS/Hz Debug HUD overlay, previous-crash alert & 1-click GitHub Bug Reporter**).
-- **Streamer & Gaming Modes:** `WDA_EXCLUDEFROMCAPTURE` makes AirNotch 100% invisible on screen shares/recordings; Gaming Mode enables full-screen auto-hide or click-through (`HTTRANSPARENT`).
-- **Bilingual UI (English & Turkish):** Auto-detects Windows UI language on startup (`Auto`) with instant zero-restart switching (`Auto / EN / TR`) from Settings.
-- **Global Hotkey & 1-Click Self-Updater:** Toggle the notch from anywhere (`Alt + Space`, `Alt + Shift + N`, or `Ctrl + Shift + D`). When a new GitHub release drops, AirNotch notifies you with a HUD toast + green Settings badge and updates itself in 1 click with built-in **SHA-256 verification** and automatic restart.
-- **Animated Idle Eyes:** Optional playful eyes that track your cursor when idle.
+
+#### 11 Modular, Reorderable Tabs
+1. **Media & Synced Lyrics:** Controls Spotify, YouTube Music, Apple Music, VLC, and Windows SMTC sessions with draggable seek bar, ±10s skip, optional vinyl cover art, adaptive album-color theming, **live synced lyrics** (`LRCLIB`, click-to-seek, inline expanding notch, `±5.0s` per-track offset, 6 animation styles incl. Karaoke + `0.3×–3.0×` speed slider, `Ctrl+Shift+L`), and a **Windows 11 Live Captions (`CC`) bridge** (`Ctrl+Alt+C`).
+2. **Clock, Weather & Battery:** Live clock, date, cached weather panel, and battery/charging status bar.
+3. **Audio Mixer & 5-Band EQ:** Master volume, output device switcher, audio visualizer, EQ presets (`Flat / Bass+ / Vocal / Treble+`), 5-band equalizer, and per-app volume sliders.
+4. **Smart Clipboard History:** Instant live search, 1-click auto-paste (`Ctrl+V`), image previews, `#HEX` color swatches, pinned snippets, plus quick **Snip** & **Color Pick** actions.
+5. **File Shelf & Drop Actions:** Native OLE drag-and-drop staging shelf + **Region Screenshot Snip** & **Color Picker (`#HEX`)** + 1-click **PNG/JPG/WEBP conversion, PDF merge, ZIP archive, and Base64 copy**.
+6. **System Monitor:** Real-time CPU, GPU & VRAM, RAM, and multi-disk telemetry, **1-click RAM Trim (`EmptyWorkingSet`)**, `%TEMP%` cleaner (left-click) + **silent Recycle Bin empty** (right-click), and live Bluetooth battery pills.
+7. **App Vault:** Drag-and-drop quick launcher for `.exe`, folders, `.lnk` shortcuts, UWP/Store apps, and `+ URL` web links.
+8. **Power & Scheduled Shutdown:** Shutdown, Restart, Sleep, Lock, Display Off, Keep Awake, and timed shutdown controls.
+9. **Notification Center:** Searchable live Windows notification history with silent Do Not Disturb (DND) mode.
+10. **Multi-Engine Quick Console:** Instant in-notch runner for `=` (0 ms native Rust math/hex/binary evaluator), `PS` (PowerShell), `PY` (Python), and `JS` (Node.js) with pinned snippets, 15s timeout guard, and Windows Terminal handoff.
+11. **Performance & Thermal Control:** Driverless, anti-cheat-friendly thermal panel with live **NVML GPU Temp / Fan % / Watt / MHz**, Power Mode (`Quiet / Eco · Balanced · Performance`), Cooling Policy (`Active Fan / Passive`), **CPU Max Cap (`60–100%`)**, Auto Battery Eco, **⚡ Game Boost**, and 1-click OEM Hub launch.
+
+#### System HUD, Settings & Architecture
+- **Hardware Privacy Dots & Smart Bluetooth HUD:** Live webcam (green) & mic (orange) indicators via Windows ConsentStore; animated AirPods/Galaxy Buds connection pop-up with device silhouettes, **native Apple AirPods & Beats BLE L/R/Case battery decoder**, 44 px battery ring + `≤20%` low-battery alert, draggable volume HUD, and Caps/Num/Scroll Lock HUD.
+- **2-Column In-Notch Settings & Gradient Studio:** 8 categories (`General`, `Appearance` with 6 themes + 2-color custom gradient studio, `Display` with clickable multi-monitor map + per-monitor `60–360 Hz` VSync + Battery 60 FPS, `Privacy`, `Eyes & Media`, `Tabs`, `Devices` with USB/BT history, and `DevTools` with live debug console, FPS/Hz overlay & 1-click Bug Reporter).
+- **Streamer & Gaming Modes:** `WDA_EXCLUDEFROMCAPTURE` hides AirNotch completely from OBS/screen shares; Gaming Mode enables full-screen auto-hide or click-through (`HTTRANSPARENT`).
+- **Bilingual UI, Global Hotkey & 1-Click Self-Updater:** Auto-detects EN/TR with zero-restart switching, global hotkeys (`Alt + Space`, `Alt + Shift + N`, `Ctrl + Shift + D`), animated cursor-tracking idle eyes, and **SHA-256 verified** automatic updates.
 
 ### File Shelf & 1-Click Drop Actions
 AirNotch includes a native **OLE Drag & Drop File Shelf** inspired by macOS drop zones:
