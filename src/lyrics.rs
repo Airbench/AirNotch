@@ -12,8 +12,10 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Networking::WinHttp::{
     WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
-    WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts,
-    WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_FLAG_SECURE,
+    WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
+    WinHttpSetOption, WinHttpSetTimeouts, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_FLAG_SECURE,
+    WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP,
+    WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
@@ -472,11 +474,34 @@ fn https_get_utf8(host: &str, path: &str) -> Option<String> {
             let _ = WinHttpCloseHandle(h_session);
             return None;
         }
+        let policy: u32 = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
+        let _ = WinHttpSetOption(
+            Some(h_req),
+            WINHTTP_OPTION_REDIRECT_POLICY,
+            Some(std::slice::from_raw_parts(
+                (&policy as *const u32) as *const u8,
+                std::mem::size_of::<u32>(),
+            )),
+        );
         let mut buf: Vec<u8> = Vec::new();
         let max_bytes: usize = 512 * 1024;
-        if WinHttpSendRequest(h_req, None, None, 0, 0, 0).is_ok()
-            && WinHttpReceiveResponse(h_req, std::ptr::null_mut()).is_ok()
-        {
+        let mut ok = WinHttpSendRequest(h_req, None, None, 0, 0, 0).is_ok()
+            && WinHttpReceiveResponse(h_req, std::ptr::null_mut()).is_ok();
+        if ok {
+            let mut status: u32 = 0;
+            let mut sz = std::mem::size_of::<u32>() as u32;
+            ok = WinHttpQueryHeaders(
+                h_req,
+                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                PCWSTR::null(),
+                Some(&mut status as *mut u32 as *mut _),
+                &mut sz,
+                std::ptr::null_mut(),
+            )
+            .is_ok()
+                && status == 200;
+        }
+        if ok {
             loop {
                 let mut avail = 0u32;
                 if WinHttpQueryDataAvailable(h_req, &mut avail).is_err() || avail == 0 {

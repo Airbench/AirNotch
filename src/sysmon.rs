@@ -175,6 +175,9 @@ impl SystemMonitor {
                     let (ram_pct, ram_used_gb, ram_total_gb) = read_ram();
                     let uptime_secs = unsafe { GetTickCount64() / 1000 };
                     let pmode = read_windows_power_mode();
+                    let init_cpu_max = query_powercfg_subproc("PROCTHROTTLEMAX")
+                        .map(|v| (v as u8).clamp(40, 100));
+                    let init_cooling = query_powercfg_subproc("SYSCOOLPOL").map(|v| v != 0);
                     let (bat_health, bat_cycles) = read_battery_health();
                     let oem_hub = detect_oem_hub();
                     if let Some(ref hub) = oem_hub {
@@ -203,6 +206,12 @@ impl SystemMonitor {
                         g.uptime_secs = uptime_secs;
                         g.gpu_available = nvml.is_some();
                         g.power_mode = pmode;
+                        if let Some(pct) = init_cpu_max {
+                            g.cpu_max_pct = pct;
+                        }
+                        if let Some(cool) = init_cooling {
+                            g.cooling_active = cool;
+                        }
                         g.battery_health_pct = bat_health;
                         g.battery_cycles = bat_cycles;
                         g.oem_hub = oem_hub;
@@ -349,6 +358,14 @@ impl SystemMonitor {
             .lock()
             .map(|g| g.clone())
             .unwrap_or_default()
+    }
+
+    /// Lightweight lock-only check for idle eyes high-load reaction without cloning `SystemSnapshot`.
+    pub fn is_high_load(&self) -> bool {
+        self.state
+            .lock()
+            .map(|g| g.cpu_pct >= 75.0 || g.gpu_pct.unwrap_or(0.0) >= 75.0)
+            .unwrap_or(false)
     }
 
     pub fn set_power_mode(&self, mode: PowerMode) {
@@ -1144,6 +1161,43 @@ fn read_windows_power_mode() -> PowerMode {
         }
     }
     PowerMode::Balanced
+}
+
+fn query_powercfg_subproc(setting_alias: &str) -> Option<u32> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let out = std::process::Command::new("powercfg")
+        .args(["/q", "SCHEME_CURRENT", "SUB_PROCESSOR", setting_alias])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    // powercfg /q ends with Current AC Power Setting Index: 0x... then Current DC Power Setting Index: 0x...
+    let mut hex_vals: Vec<u32> = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some(pos) = trimmed.rfind("0x") {
+            let hex = trimmed[pos + 2..].trim();
+            if !hex.is_empty() && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+                if let Ok(v) = u32::from_str_radix(hex, 16) {
+                    hex_vals.push(v);
+                }
+            }
+        }
+    }
+    if hex_vals.len() >= 2 {
+        let on_bat = crate::vsync::is_on_battery();
+        Some(if on_bat {
+            hex_vals[hex_vals.len() - 1]
+        } else {
+            hex_vals[hex_vals.len() - 2]
+        })
+    } else {
+        hex_vals.last().copied()
+    }
 }
 
 fn apply_powercfg_subproc(setting_alias: &str, value: &str) -> bool {

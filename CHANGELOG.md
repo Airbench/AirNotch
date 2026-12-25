@@ -5,6 +5,32 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ---
 
+## [v2.3.0] - 2026-12-26
+
+### ENG — NVIDIA Background FPS Spin-Wait Fix, GPU/D2D Optimization & Security/Stability Hardening
+- **NVIDIA Background Application Max Frame Rate Fix (`src/vsync.rs`, `src/renderer.rs`, `src/main.rs`):** Measured `swap_chain.Present(0, 0)` latency per frame and fed it into `VsyncPacer::observe_present_latency`. When GPU drivers (e.g., NVIDIA's 30 FPS Background Application Max Frame Rate on `WS_EX_NOACTIVATE` windows) spin-wait `>= 12 ms` for 2 consecutive frames, the pacer automatically switches to 0% CPU `CreateWaitableTimerExW` pacing past the driver's frame window and re-probes native VSync every 15 seconds—dropping single-core CPU usage from ~58% down to ~1% (`0.03%` system-wide) during playback.
+- **Fullscreen VSync Pause & Display-Output GPU Selection (`src/main.rs`, `src/renderer.rs`):** Fullscreen auto-hide now immediately pauses `VsyncPacer` and short-circuits hidden `WM_APP_VSYNC` / `WM_APP_SYSMON_UPDATE` wakes. GPU initialization now uses `IDXGIFactory6::EnumAdapterByGpuPreference(MINIMUM_POWER)` preferring adapters with an active display output (`EnumOutputs(0).is_ok()`), keeping dGPUs asleep on Optimus laptops while avoiding cross-adapter copies on MUX-switch laptops.
+- **D2D Geometry Caching & Per-Frame Copy Reduction (`src/renderer.rs`, `src/sysmon.rs`):** Cached closed & border `ID2D1PathGeometry`, narrowed `PushLayer` `contentBounds` strictly to the notch bounding box (~28× smaller idle layer area), skipped cloning Shelf/Vault/App/Clipboard buffers while collapsed, and added lock-only `SystemMonitor::is_high_load()`.
+- **Crash, Privacy & Security Hardening (`src/logger.rs`, `src/hud.rs`, `src/updater.rs`, `src/weather.rs`, `src/lyrics.rs`, `src/console.rs`, `src/media.rs`):**
+  - Fixed UTF-8 panic (`truncate_utf8_safe`) on Turkish multi-byte characters in GitHub bug report truncation.
+  - Removed private notification titles from disk logs (`hud.rs`) and extended `redact_sensitive_text` for notification titles & weather cities.
+  - Enforced HTTP `200` status verification and `WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP` across all WinHTTP clients, verified `airnotch-windows-x64.exe` filename in `parse_sha256sums`, and replaced plaintext `http://ip-api.com` with HTTPS `ipwho.is`.
+  - Switched external terminal launcher (`console.rs`) & live log window (`logger.rs`) to proper PowerShell single-quote literal escaping (`'...'` / `''`), and hardened all `Mutex::lock()` calls in `media.rs` & `console.rs` against mutex poisoning.
+- **Real Startup Power Settings Sync (`src/sysmon.rs`):** Reads the active Windows power scheme's real `PROCTHROTTLEMAX` and `SYSCOOLPOL` values at startup instead of assuming `100% / Active`.
+
+### TR — NVIDIA Arka Plan FPS Spin-Wait Düzeltmesi, GPU/D2D Optimizasyonu & Güvenlik/Kararlılık Sertleştirmesi
+- **NVIDIA 30 FPS Arka Plan Sınırlayıcı Düzeltmesi (`src/vsync.rs`, `src/renderer.rs`, `src/main.rs`):** Her karede `swap_chain.Present(0, 0)` süresi ölçülerek `VsyncPacer::observe_present_latency` içine aktarılıyor. `WS_EX_NOACTIVATE` pencerelerinde NVIDIA sürücüsünün 30 FPS arka plan sınırlayıcısı yüzünden `Present(0, 0)` arka arkaya 2 kare `>= 12 ms` spin-wait yaparsa, zamanlayıcı sürücü penceresi dolana kadar `%0` CPU'lu `CreateWaitableTimerExW` ile uyuyor ve 15 saniyede bir yerel VSync'i yokluyor (tek çekirdek CPU tüketimi ~%58'den ~%1'e düşer).
+- **Tam Ekranda VSync Durdurma & Ekran Çıkışlı GPU Seçimi (`src/main.rs`, `src/renderer.rs`):** Tam ekran gizlenmesinde `VsyncPacer` anında durdurulup gizli çizimler kesildi. GPU seçimi artık `IDXGIFactory6::EnumAdapterByGpuPreference(MINIMUM_POWER)` ile aktif ekran çıkışı olan (`EnumOutputs(0).is_ok()`) adaptörü seçerek hem Optimus laptoplarda harici GPU'yu uyutuyor hem MUX modlu cihazlarda çıkışsız iGPU kopyalama maliyetini önlüyor.
+- **D2D Geometri Önbelleği & Kopya Azaltma (`src/renderer.rs`, `src/sysmon.rs`):** Çentik dolgu ve kenarlık `ID2D1PathGeometry` önbelleğe alındı, `PushLayer` `contentBounds` alanı yalnızca çentik kutusuna daraltıldı (boşta ~28× daha küçük katman), daraltılmış modda Raf/Kasa/Uygulama/Pano kopyalamaları kaldırıldı ve sıfır kopyalı `SystemMonitor::is_high_load()` eklendi.
+- **Çökme, Gizlilik & Güvenlik Sertleştirmesi (`src/logger.rs`, `src/hud.rs`, `src/updater.rs`, `src/weather.rs`, `src/lyrics.rs`, `src/console.rs`, `src/media.rs`):**
+  - Bug raporlayıcıda Türkçe çok baytlı karakter sınırında çökmeye yol açan `truncate` yerine güvenli `truncate_utf8_safe` eklendi.
+  - Özel sohbet/bildirim başlıklarının diske loglanması kaldırıldı (`hud.rs`) ve `redact_sensitive_text` bildirim başlığı/şehir adı maskelemesiyle genişletildi.
+  - Tüm WinHTTP istemcilerine HTTP `200` doğrulaması ve `DISALLOW_HTTPS_TO_HTTP` eklendi, `parse_sha256sums` dosya adını (`airnotch-windows-x64.exe`) doğrulayacak şekilde sıkılaştırıldı ve şifresiz `http://ip-api.com` yerine HTTPS `ipwho.is` geçildi.
+  - Harici terminal (`console.rs`) ve canlı log penceresi (`logger.rs`) PowerShell tek tırnak kaçışına geçirildi; `media.rs` ve `console.rs` içindeki tüm `Mutex::lock()` çağrıları poison-safe yapıldı.
+- **Gerçek Başlangıç Güç Ayarı Senkronu (`src/sysmon.rs`):** Açılışta sabit `%100 / Aktif` varsaymak yerine aktif Windows güç planındaki gerçek `PROCTHROTTLEMAX` ve `SYSCOOLPOL` değerleri okunuyor.
+
+---
+
 ## [v2.2.3] - 2026-12-20
 
 ### ENG — Power Tab Restart Icon Polish

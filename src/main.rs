@@ -2234,6 +2234,11 @@ unsafe extern "system" fn wnd_proc(
                 if let Ok(mut guard) = cell.try_borrow_mut() {
                     if let Some(s) = guard.as_mut() {
                         s.vsync.mark_frame_consumed();
+                        if s.hidden_by_fullscreen {
+                            s.animating = false;
+                            s.vsync.pause();
+                            return;
+                        }
                         let expanded = s.hovered || s.pinned_expanded;
                         let sysmon_open = expanded
                             && matches!(s.active_tab, IslandTab::System | IslandTab::Performance);
@@ -2258,6 +2263,8 @@ unsafe extern "system" fn wnd_proc(
                             mode,
                             s.active_tab,
                         );
+                        let (present_ms, present_done) = s.renderer.last_present_timing();
+                        s.vsync.observe_present_latency(present_ms, present_done);
                         let r = s.renderer.pill_physical_rect();
                         sync_window_region(hwnd, &mut s.last_rgn_rect, r);
                         if springs_moving || playing_eq {
@@ -2966,6 +2973,9 @@ unsafe extern "system" fn wnd_proc(
             APP_STATE.with(|cell| {
                 if let Ok(mut guard) = cell.try_borrow_mut() {
                     if let Some(s) = guard.as_mut() {
+                        if s.hidden_by_fullscreen {
+                            return;
+                        }
                         if (s.active_tab == IslandTab::System && (s.hovered || s.pinned_expanded))
                             || (!s.hovered
                                 && !s.pinned_expanded
@@ -3529,6 +3539,11 @@ fn compute_mode(s: &AppState, media: &media::MediaState) -> IslandMode {
 }
 
 fn wake_animation(s: &mut AppState) {
+    if s.hidden_by_fullscreen {
+        s.animating = false;
+        s.vsync.pause();
+        return;
+    }
     let media_state = s.media.snapshot();
     let mode = compute_mode(s, &media_state);
     s.renderer.set_target_mode(
@@ -3625,6 +3640,8 @@ fn update_fullscreen_visibility(hwnd: HWND) {
                     s.fullscreen_peeking = false;
                     s.hud_peeking = false;
                     s.hidden_by_fullscreen = true;
+                    s.animating = false;
+                    s.vsync.pause();
                     return VisAction::Hide("Üst orta kontrol bitti, tekrar gizleniyor");
                 }
             }
@@ -3645,11 +3662,15 @@ fn update_fullscreen_visibility(hwnd: HWND) {
         } else if s.hud_peeking {
             s.hud_peeking = false;
             s.hidden_by_fullscreen = true;
+            s.animating = false;
+            s.vsync.pause();
             return VisAction::Hide("Sistem HUD bitti, tekrar gizleniyor");
         } else if !s.hidden_by_fullscreen {
             s.hovered = false;
             s.pinned_expanded = false;
             s.hidden_by_fullscreen = true;
+            s.animating = false;
+            s.vsync.pause();
             return VisAction::Hide("Büyütülmüş/tam ekran pencere algılandı, gizleniyor");
         }
 

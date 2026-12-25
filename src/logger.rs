@@ -233,7 +233,38 @@ pub fn redact_sensitive_text(input: &str) -> String {
         }
     }
 
+    // Mask any legacy notification titles after "Canlı bildirim: [App] <title>"
+    if let Some(pos) = out.find("Canlı bildirim: [") {
+        if let Some(rel_close) = out[pos..].find(']') {
+            let after_bracket = pos + rel_close + 1;
+            if after_bracket < out.len() {
+                out.replace_range(after_bracket.., "");
+            }
+        }
+    }
+
+    // Mask weather city names ("Hava durumu güncellendi: <city>, ...")
+    for prefix in ["Hava durumu güncellendi: ", "Weather updated: "] {
+        if let Some(pos) = out.find(prefix) {
+            let start = pos + prefix.len();
+            if let Some(rel_sep) = out[start..].find(|c: char| c == ',' || c == '(' || c == '·') {
+                out.replace_range(start..start + rel_sep, "<CITY>");
+            }
+        }
+    }
+
     out
+}
+
+pub fn truncate_utf8_safe(s: &mut String, max_bytes: usize) {
+    if s.len() <= max_bytes {
+        return;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s.truncate(end);
 }
 
 pub fn build_bug_report_text(version: &str, monitor_hz: u32, dpi_scale: f32) -> String {
@@ -281,7 +312,7 @@ pub fn open_github_bug_issue(version: &str, monitor_hz: u32, dpi_scale: f32) {
 
     let mut body = build_bug_report_text(version, monitor_hz, dpi_scale);
     if body.len() > 1600 {
-        body.truncate(1600);
+        truncate_utf8_safe(&mut body, 1600);
         body.push_str("\n...\n```\n");
     }
     let url = format!(
@@ -303,10 +334,9 @@ pub fn open_github_bug_issue(version: &str, monitor_hz: u32, dpi_scale: f32) {
 
 pub fn open_live_log_window() {
     let path = log_path();
+    let escaped = path.display().to_string().replace('\'', "''");
     let ps_cmd = format!(
-        "$Host.UI.RawUI.WindowTitle = 'AirNotch - Canlı Log'; Write-Host 'Log dosyası: {}' -ForegroundColor Cyan; Get-Content -Path '{}' -Wait -Tail 80 -Encoding UTF8",
-        path.display(),
-        path.display().to_string().replace('\'', "''")
+        "$Host.UI.RawUI.WindowTitle = 'AirNotch - Canlı Log'; Write-Host 'Log dosyası: {escaped}' -ForegroundColor Cyan; Get-Content -LiteralPath '{escaped}' -Wait -Tail 80 -Encoding UTF8"
     );
     let _ = Command::new("powershell.exe")
         .args(["-NoExit", "-Command", &ps_cmd])
@@ -413,5 +443,22 @@ mod tests {
         assert!(!redacted.contains("secret12345"));
         assert!(!redacted.contains("ghp_abc123XYZ"));
         assert!(redacted.contains("<REDACTED>"));
+    }
+
+    #[test]
+    fn truncate_utf8_safe_never_panics_on_turkish_chars() {
+        let mut s = "şğıöüç° ".repeat(300);
+        truncate_utf8_safe(&mut s, 1600);
+        assert!(s.len() <= 1600);
+        assert!(s.is_char_boundary(s.len()));
+    }
+
+    #[test]
+    fn redacts_notification_titles_and_cities() {
+        let n = redact_sensitive_text("Canlı bildirim: [WhatsApp] Özel Sohbet Başlığı");
+        assert_eq!(n, "Canlı bildirim: [WhatsApp]");
+        let w = redact_sensitive_text("Hava durumu güncellendi: İstanbul, 12°C");
+        assert!(w.contains("<CITY>"));
+        assert!(!w.contains("İstanbul"));
     }
 }

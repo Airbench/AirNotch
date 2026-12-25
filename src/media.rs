@@ -141,7 +141,7 @@ impl MediaController {
 
             while let Ok(cmd) = cmd_rx.recv() {
                 let target_app_id = {
-                    let guard = state_for_cmd.lock().unwrap();
+                    let guard = state_for_cmd.lock().unwrap_or_else(|e| e.into_inner());
                     guard
                         .sessions
                         .get(cmd.session_index)
@@ -258,7 +258,7 @@ impl MediaController {
                     ) {
                         // Respect recent user seek / volume overrides so async lag never snaps UI back
                         {
-                            let mut ps = pending_seek_for_events.lock().unwrap();
+                            let mut ps = pending_seek_for_events.lock().unwrap_or_else(|e| e.into_inner());
                             if let Some(&(pos, upd, exp)) = ps.get(&info.app_id) {
                                 if now_m < exp {
                                     info.position_ticks = pos;
@@ -269,7 +269,7 @@ impl MediaController {
                             }
                         }
                         {
-                            let mut pv = pending_vol_for_events.lock().unwrap();
+                            let mut pv = pending_vol_for_events.lock().unwrap_or_else(|e| e.into_inner());
                             if let Some(&(pct, exp)) = pv.get(&info.app_id) {
                                 if now_m < exp {
                                     info.volume = Some(pct);
@@ -281,7 +281,7 @@ impl MediaController {
 
                         let key = format!("{}|{}", info.title, info.artist);
                         let is_dismissed = {
-                            let mut d = dismissed_for_events.lock().unwrap();
+                            let mut d = dismissed_for_events.lock().unwrap_or_else(|e| e.into_inner());
                             if info.is_playing {
                                 d.remove(&info.app_id);
                                 false
@@ -307,7 +307,7 @@ impl MediaController {
 
                 {
                     let active_versions: Vec<u64> = infos.iter().map(|i| i.art_version).collect();
-                    let mut store = art_for_events.lock().unwrap();
+                    let mut store = art_for_events.lock().unwrap_or_else(|e| e.into_inner());
                     store.retain(|ver, _| active_versions.contains(ver));
                 }
 
@@ -317,7 +317,7 @@ impl MediaController {
 
                 let next_state = MediaState { sessions: infos };
                 let changed = {
-                    let mut guard = state_for_events.lock().unwrap();
+                    let mut guard = state_for_events.lock().unwrap_or_else(|e| e.into_inner());
                     if *guard != next_state {
                         *guard = next_state;
                         true
@@ -354,10 +354,10 @@ impl MediaController {
     }
 
     pub fn dismiss_session(&self, session_index: usize) {
-        let mut guard = self.state.lock().unwrap();
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(info) = guard.sessions.get(session_index).cloned() {
             let key = format!("{}|{}", info.title, info.artist);
-            self.dismissed.lock().unwrap().insert(info.app_id, key);
+            self.dismissed.lock().unwrap_or_else(|e| e.into_inner()).insert(info.app_id, key);
             guard.sessions.remove(session_index);
         }
     }
@@ -365,21 +365,21 @@ impl MediaController {
     pub fn swap_sessions(&self) {
         let prev = self.swapped.load(Ordering::Relaxed);
         self.swapped.store(!prev, Ordering::Relaxed);
-        let mut guard = self.state.lock().unwrap();
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if guard.sessions.len() >= 2 {
             guard.sessions.swap(0, 1);
         }
     }
 
     pub fn snapshot(&self) -> MediaState {
-        self.state.lock().unwrap().clone()
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn take_art(&self, version: u64) -> Option<Vec<u8>> {
         if version == 0 {
             return None;
         }
-        self.art_store.lock().unwrap().get(&version).cloned()
+        self.art_store.lock().unwrap_or_else(|e| e.into_inner()).get(&version).cloned()
     }
 
     pub fn send(&self, cmd: MediaCommand) {
@@ -388,7 +388,7 @@ impl MediaController {
 
         match cmd.action {
             MediaAction::TogglePlayPause => {
-                let mut guard = self.state.lock().unwrap();
+                let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(s) = guard.sessions.get_mut(cmd.session_index) {
                     let cur = s.current_position_ticks();
                     s.position_ticks = cur;
@@ -397,7 +397,7 @@ impl MediaController {
                 }
             }
             MediaAction::SeekTo(ticks) => {
-                let mut guard = self.state.lock().unwrap();
+                let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(s) = guard.sessions.get_mut(cmd.session_index) {
                     let clamped = ticks.clamp(0, s.end_ticks.max(0));
                     s.position_ticks = clamped;
@@ -410,7 +410,7 @@ impl MediaController {
             }
             MediaAction::SetVolume(pct) => {
                 let clamped = pct.min(100);
-                let mut guard = self.state.lock().unwrap();
+                let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(s) = guard.sessions.get_mut(cmd.session_index) {
                     s.volume = Some(clamped);
                     self.pending_vol
@@ -420,7 +420,7 @@ impl MediaController {
                 }
             }
             MediaAction::SeekRelative(delta_secs) => {
-                let mut guard = self.state.lock().unwrap();
+                let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(s) = guard.sessions.get_mut(cmd.session_index) {
                     let cur = s.current_position_ticks();
                     let next = (cur + delta_secs * 10_000_000).clamp(0, s.end_ticks.max(0));
@@ -433,13 +433,13 @@ impl MediaController {
                 }
             }
             MediaAction::ToggleShuffle => {
-                let mut guard = self.state.lock().unwrap();
+                let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(s) = guard.sessions.get_mut(cmd.session_index) {
                     s.is_shuffle = !s.is_shuffle;
                 }
             }
             MediaAction::CycleRepeat => {
-                let mut guard = self.state.lock().unwrap();
+                let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(s) = guard.sessions.get_mut(cmd.session_index) {
                     s.repeat_mode = match s.repeat_mode {
                         RepeatMode::None => RepeatMode::List,
@@ -734,7 +734,7 @@ fn read_session_info(
                 .ok()
                 .and_then(|thumb| read_thumbnail_bytes(&thumb))
             {
-                art_store.lock().unwrap().insert(ver, bytes);
+                art_store.lock().unwrap_or_else(|e| e.into_inner()).insert(ver, bytes);
             }
             ver
         }

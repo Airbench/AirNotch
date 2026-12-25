@@ -133,7 +133,7 @@ impl ConsoleRunner {
     }
 
     pub fn snapshot(&self) -> ConsoleSnapshot {
-        let guard = self.shared.lock().unwrap();
+        let guard = self.shared.lock().unwrap_or_else(|e| e.into_inner());
         ConsoleSnapshot {
             lines: guard.lines.clone(),
             running: guard.running,
@@ -405,9 +405,10 @@ impl ConsoleRunner {
             return;
         }
 
+        let ps_escape = |s: &str| format!("'{}'", s.replace('\'', "''"));
         let ps_arg = match self.engine {
-            ConsoleEngine::Python => format!("py -X utf8 -c \"{}\"", cmd_text.replace('"', "\\\"")),
-            ConsoleEngine::Node => format!("node -p \"{}\"", cmd_text.replace('"', "\\\"")),
+            ConsoleEngine::Python => format!("py -X utf8 -c {}", ps_escape(cmd_text)),
+            ConsoleEngine::Node => format!("node -p {}", ps_escape(cmd_text)),
             _ => cmd_text.to_string(),
         };
 

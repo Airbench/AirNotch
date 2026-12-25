@@ -2605,7 +2605,7 @@ fn run_hud_monitor(
 
             // Live Windows Notification Mirror (~640ms WAL tail) + persistent session history
             if let Some((app, title, body)) = notif_watcher.poll() {
-                logger::info("hud", format!("Canlı bildirim: [{}] {}", app, title));
+                logger::info("hud", format!("Canlı bildirim: [{}]", app));
                 let st = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
                 let time_label = format!("{:02}:{:02}", st.wHour, st.wMinute);
                 if let Ok(mut hist) = notification_history.lock() {

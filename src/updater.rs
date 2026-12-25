@@ -7,8 +7,10 @@ use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Networking::WinHttp::{
     WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
-    WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts,
-    WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_FLAG_SECURE,
+    WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
+    WinHttpSetOption, WinHttpSetTimeouts, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_FLAG_SECURE,
+    WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP,
+    WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
@@ -324,8 +326,17 @@ fn perform_self_update(tag: &str) -> Result<(), String> {
 
 fn parse_sha256sums(text: &str) -> Option<String> {
     for line in text.lines() {
-        let first = line.split_whitespace().next()?.trim();
-        if first.len() == 64 && first.chars().all(|c| c.is_ascii_hexdigit()) {
+        let mut parts = line.split_whitespace();
+        let Some(first) = parts.next().map(str::trim) else {
+            continue;
+        };
+        let Some(fname) = parts.next().map(|f| f.trim().trim_start_matches('*')) else {
+            continue;
+        };
+        if fname.eq_ignore_ascii_case("airnotch-windows-x64.exe")
+            && first.len() == 64
+            && first.chars().all(|c| c.is_ascii_hexdigit())
+        {
             return Some(first.to_ascii_lowercase());
         }
     }
@@ -423,6 +434,16 @@ fn https_get_bytes(host: &str, path: &str, max_bytes: usize) -> Option<Vec<u8>> 
             return None;
         }
 
+        let policy: u32 = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
+        let _ = WinHttpSetOption(
+            Some(h_request),
+            WINHTTP_OPTION_REDIRECT_POLICY,
+            Some(std::slice::from_raw_parts(
+                (&policy as *const u32) as *const u8,
+                std::mem::size_of::<u32>(),
+            )),
+        );
+
         let headers: Vec<u16> = if host == "api.github.com" {
             "Accept: application/vnd.github+json\r\n"
                 .encode_utf16()
@@ -433,8 +454,22 @@ fn https_get_bytes(host: &str, path: &str, max_bytes: usize) -> Option<Vec<u8>> 
                 .collect()
         };
         let mut body = Vec::new();
-        let ok = WinHttpSendRequest(h_request, Some(&headers), None, 0, 0, 0).is_ok()
+        let mut ok = WinHttpSendRequest(h_request, Some(&headers), None, 0, 0, 0).is_ok()
             && WinHttpReceiveResponse(h_request, std::ptr::null_mut()).is_ok();
+        if ok {
+            let mut status: u32 = 0;
+            let mut sz = std::mem::size_of::<u32>() as u32;
+            ok = WinHttpQueryHeaders(
+                h_request,
+                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                PCWSTR::null(),
+                Some(&mut status as *mut u32 as *mut _),
+                &mut sz,
+                std::ptr::null_mut(),
+            )
+            .is_ok()
+                && status == 200;
+        }
 
         if ok {
             loop {

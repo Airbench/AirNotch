@@ -8,8 +8,10 @@ use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Networking::WinHttp::{
     WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
-    WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts,
-    WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_FLAG_SECURE,
+    WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
+    WinHttpSetOption, WinHttpSetTimeouts, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_FLAG_SECURE,
+    WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP,
+    WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
@@ -202,11 +204,11 @@ fn fetch_geo() -> Option<(String, f64, f64)> {
             return Some((city, lat, lon));
         }
     }
-    // Fallback: ip-api.com
-    if let Some(geo_json) = http_get("ip-api.com", 80, "/json/?fields=status,city,lat,lon", false) {
+    // Fallback: ipwho.is (HTTPS-only, zero plaintext HTTP)
+    if let Some(geo_json) = http_get("ipwho.is", 443, "/", true) {
         if let (Some(lat), Some(lon)) = (
-            extract_json_number(&geo_json, "lat"),
-            extract_json_number(&geo_json, "lon"),
+            extract_json_number_or_str(&geo_json, "latitude"),
+            extract_json_number_or_str(&geo_json, "longitude"),
         ) {
             let city = extract_json_string(&geo_json, "city")
                 .unwrap_or_else(|| String::from("Konum"));
@@ -304,9 +306,33 @@ fn http_get(host: &str, port: u16, path: &str, https: bool) -> Option<String> {
             return None;
         }
 
+        let policy: u32 = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
+        let _ = WinHttpSetOption(
+            Some(h_request),
+            WINHTTP_OPTION_REDIRECT_POLICY,
+            Some(std::slice::from_raw_parts(
+                (&policy as *const u32) as *const u8,
+                std::mem::size_of::<u32>(),
+            )),
+        );
+
         let mut body = Vec::new();
-        let ok = WinHttpSendRequest(h_request, None, None, 0, 0, 0).is_ok()
+        let mut ok = WinHttpSendRequest(h_request, None, None, 0, 0, 0).is_ok()
             && WinHttpReceiveResponse(h_request, std::ptr::null_mut()).is_ok();
+        if ok {
+            let mut status: u32 = 0;
+            let mut sz = std::mem::size_of::<u32>() as u32;
+            ok = WinHttpQueryHeaders(
+                h_request,
+                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                PCWSTR::null(),
+                Some(&mut status as *mut u32 as *mut _),
+                &mut sz,
+                std::ptr::null_mut(),
+            )
+            .is_ok()
+                && status == 200;
+        }
 
         if ok {
             loop {

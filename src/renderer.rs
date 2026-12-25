@@ -66,8 +66,10 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, IDXGIDevice, IDXGIDevice1, IDXGIDevice3, IDXGIFactory2, IDXGISurface,
-    IDXGISwapChain1, DXGI_PRESENT, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+    CreateDXGIFactory1, IDXGIAdapter1, IDXGIDevice, IDXGIDevice1, IDXGIDevice3, IDXGIFactory2,
+    IDXGIFactory6, IDXGISurface, IDXGISwapChain1, DXGI_ADAPTER_FLAG_SOFTWARE,
+    DXGI_GPU_PREFERENCE_MINIMUM_POWER, DXGI_PRESENT, DXGI_SWAP_CHAIN_DESC1,
+    DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
     DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
 use windows::Win32::Graphics::Imaging::{
@@ -538,6 +540,10 @@ pub struct IslandRenderer {
     lyrics_anim_since: Instant,
     pub(super) preview_anim_since: Instant,
     pub(super) preview_anim_toggle: bool,
+    last_present_ms: f32,
+    last_present_done: Instant,
+    cached_fill_geo: Option<([i32; 7], ID2D1PathGeometry)>,
+    cached_border_geo: Option<([i32; 7], ID2D1PathGeometry)>,
     power_action_rects: Vec<(D2D_RECT_F, PowerAction)>,
     power_confirm: Option<(PowerAction, Instant)>,
     pub caffeine_on: bool,
@@ -563,7 +569,37 @@ impl IslandRenderer {
     pub fn new(hwnd: HWND, dpi_scale: f32) -> Result<Self> {
         unsafe {
             let dxgi_factory: IDXGIFactory2 = CreateDXGIFactory1()?;
-            let primary_adapter = dxgi_factory.EnumAdapters1(0).ok();
+            // Prefer a low-power GPU that actually drives a display output (sleeps dGPU on Optimus
+            // laptops while avoiding offline 0-output iGPUs on MUX-switch laptops like OMEN 16).
+            let primary_adapter: Option<IDXGIAdapter1> = (|| {
+                if let Ok(factory6) = dxgi_factory.cast::<IDXGIFactory6>() {
+                    let mut fallback: Option<IDXGIAdapter1> = None;
+                    let mut idx = 0u32;
+                    while let Ok(a) = factory6.EnumAdapterByGpuPreference::<IDXGIAdapter1>(
+                        idx,
+                        DXGI_GPU_PREFERENCE_MINIMUM_POWER,
+                    ) {
+                        idx += 1;
+                        let is_sw = a
+                            .GetDesc1()
+                            .map(|d| (d.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32)) != 0)
+                            .unwrap_or(false);
+                        if is_sw {
+                            continue;
+                        }
+                        if a.EnumOutputs(0).is_ok() {
+                            return Some(a);
+                        }
+                        if fallback.is_none() {
+                            fallback = Some(a);
+                        }
+                    }
+                    if fallback.is_some() {
+                        return fallback;
+                    }
+                }
+                dxgi_factory.EnumAdapters1(0).ok()
+            })();
             let adapter_ref = primary_adapter.as_ref().map(|a| a.cast().unwrap());
 
             let feature_levels = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0];
@@ -959,6 +995,10 @@ impl IslandRenderer {
                     .checked_sub(std::time::Duration::from_secs(5))
                     .unwrap_or_else(Instant::now),
                 preview_anim_toggle: false,
+                last_present_ms: 0.0,
+                last_present_done: Instant::now(),
+                cached_fill_geo: None,
+                cached_border_geo: None,
                 power_action_rects: Vec::new(),
                 power_confirm: None,
                 caffeine_on: false,
@@ -1565,6 +1605,10 @@ impl IslandRenderer {
         if self.text_cache.len() > 96 {
             self.text_cache.clear();
         }
+    }
+
+    pub fn last_present_timing(&self) -> (f32, Instant) {
+        (self.last_present_ms, self.last_present_done)
     }
 
     pub fn dpi_scale(&self) -> f32 {
@@ -2223,11 +2267,17 @@ impl IslandRenderer {
         springs_moving |= self.play_scale_springs[1].step(dt, speed_mult);
 
         self.sync_caches(media, controller);
-        let (shelf_items, shelf_drag_over) = shelf.snapshot();
-        let (vault_items, _) = shelf.vault_snapshot();
-        self.sync_shelf_icons(&shelf_items, &vault_items);
-        self.sync_app_icons(&hud.app_sessions());
-        self.sync_clip_thumbs(clipboard);
+        let need_expanded_data = mode == IslandMode::Expanded || self.expand_spring.value > 0.05;
+        let (shelf_items, shelf_drag_over, vault_items) = if need_expanded_data {
+            let (si, drag) = shelf.snapshot();
+            let (vi, _) = shelf.vault_snapshot();
+            self.sync_shelf_icons(&si, &vi);
+            self.sync_app_icons(&hud.app_sessions());
+            self.sync_clip_thumbs(clipboard);
+            (si, drag, vi)
+        } else {
+            (Vec::new(), false, Vec::new())
+        };
 
         self.sync_geometry_config(config);
         self.hud_vol_bar_rect = D2D_RECT_F::default();
@@ -2329,12 +2379,11 @@ impl IslandRenderer {
             unsafe {
                 let _ = GetWindowRect(self.hwnd, &mut wr);
             }
-            let sys_snap = self.sysmon.snapshot();
             let low_battery = hud
                 .power()
                 .map(|(chg, pct)| !chg && pct <= 20)
                 .unwrap_or(false);
-            let high_load = sys_snap.cpu_pct >= 75.0 || sys_snap.gpu_pct.unwrap_or(0.0) >= 75.0;
+            let high_load = self.sysmon.is_high_load();
             let eye_ctx = EyeContext {
                 can_show: mode == IslandMode::Idle && hud_banner.is_none(),
                 idle_threshold_secs: config.idle_eyes_secs,
@@ -2405,20 +2454,40 @@ impl IslandRenderer {
                 a: 0.0,
             }));
 
-            if let Ok(notch_geo) =
-                self.build_notch_geometry(left, top, w, h, ear, r, floating_pill, true)
-            {
+            let geo_key = [
+                (left * 10.0).round() as i32,
+                (top * 10.0_f32).round() as i32,
+                (w * 10.0).round() as i32,
+                (h * 10.0).round() as i32,
+                (ear * 10.0).round() as i32,
+                (r * 10.0).round() as i32,
+                if floating_pill { 1 } else { 0 },
+            ];
+            let notch_geo_res = match &self.cached_fill_geo {
+                Some((k, g)) if *k == geo_key => Ok(g.clone()),
+                _ => {
+                    let res = self.build_notch_geometry(left, top, w, h, ear, r, floating_pill, true);
+                    if let Ok(ref g) = res {
+                        self.cached_fill_geo = Some((geo_key, g.clone()));
+                    }
+                    res
+                }
+            };
+            if let Ok(notch_geo) = notch_geo_res {
                 self.draw_frosted_base(&notch_geo, left, top, w, h, config);
+
+                // Tight layer bounds strictly around the notch pill (~28x smaller area when Idle)
+                let tight_bounds = D2D_RECT_F {
+                    left: (left - ear - 2.0).max(0.0),
+                    top: (top - 2.0).max(0.0),
+                    right: (left + w + ear + 2.0).min(CANVAS_LOGICAL_W),
+                    bottom: (top + h + 2.0).min(CANVAS_LOGICAL_H),
+                };
 
                 // Clip all interior content strictly inside the living notch geometry
                 let notch_mask: ID2D1Geometry = notch_geo.cast().unwrap();
                 let mut clip_params = D2D1_LAYER_PARAMETERS1 {
-                    contentBounds: D2D_RECT_F {
-                        left: 0.0,
-                        top: 0.0,
-                        right: CANVAS_LOGICAL_W,
-                        bottom: CANVAS_LOGICAL_H,
-                    },
+                    contentBounds: tight_bounds,
                     geometricMask: ManuallyDrop::new(Some(notch_mask)),
                     maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
                     maskTransform: Matrix3x2::identity(),
@@ -2442,12 +2511,7 @@ impl IslandRenderer {
                     let pushed_compact = compact_alpha < 0.99;
                     if pushed_compact {
                         let fade_params = D2D1_LAYER_PARAMETERS1 {
-                            contentBounds: D2D_RECT_F {
-                                left: 0.0,
-                                top: 0.0,
-                                right: CANVAS_LOGICAL_W,
-                                bottom: CANVAS_LOGICAL_H,
-                            },
+                            contentBounds: tight_bounds,
                             geometricMask: ManuallyDrop::new(None),
                             maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
                             maskTransform: Matrix3x2::identity(),
@@ -2716,9 +2780,17 @@ impl IslandRenderer {
                 }
 
                 self.d2d_ctx.PopLayer();
-                if let Ok(border_geo) =
-                    self.build_notch_geometry(left, top, w, h, ear, r, floating_pill, false)
-                {
+                let border_geo_res = match &self.cached_border_geo {
+                    Some((k, g)) if *k == geo_key => Ok(g.clone()),
+                    _ => {
+                        let res = self.build_notch_geometry(left, top, w, h, ear, r, floating_pill, false);
+                        if let Ok(ref g) = res {
+                            self.cached_border_geo = Some((geo_key, g.clone()));
+                        }
+                        res
+                    }
+                };
+                if let Ok(border_geo) = border_geo_res {
                     self.draw_ambient_border(
                         &border_geo,
                         left,
@@ -2785,7 +2857,10 @@ impl IslandRenderer {
             }
 
             let _ = self.d2d_ctx.EndDraw(None, None);
+            let present_t0 = Instant::now();
             let _ = self.swap_chain.Present(0, DXGI_PRESENT(0));
+            self.last_present_done = Instant::now();
+            self.last_present_ms = self.last_present_done.duration_since(present_t0).as_secs_f32() * 1000.0;
         }
 
         let anim_grad = config.gradient_animated

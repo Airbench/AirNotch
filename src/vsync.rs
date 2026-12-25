@@ -172,6 +172,55 @@ pub fn compute_effective_fps_cap(
     }
 }
 
+struct DriverCapState {
+    slow_streak: u8,
+    active: bool,
+    period_us: u64,
+    last_present_done: Instant,
+    next_probe_at: Instant,
+}
+
+impl DriverCapState {
+    fn new(now: Instant) -> Self {
+        Self {
+            slow_streak: 0,
+            active: false,
+            period_us: 34_500,
+            last_present_done: now,
+            next_probe_at: now,
+        }
+    }
+
+    fn observe(&mut self, present_ms: f32, done_at: Instant) {
+        self.last_present_done = done_at;
+        if present_ms >= 12.0 {
+            self.slow_streak = self.slow_streak.saturating_add(1);
+            if self.slow_streak >= 2 {
+                self.active = true;
+                let target_ms = (present_ms + 2.0).clamp(18.0, 52.0);
+                self.period_us = (target_ms * 1000.0).round() as u64;
+                self.next_probe_at = done_at + Duration::from_secs(15);
+            }
+        } else if self.active {
+            if done_at >= self.next_probe_at {
+                // Re-probe succeeded without driver spin-wait; return to native VSync
+                self.active = false;
+                self.slow_streak = 0;
+            }
+        } else {
+            self.slow_streak = 0;
+        }
+    }
+
+    fn next_capped_sleep(&self, now: Instant) -> Option<Duration> {
+        if !self.active || now >= self.next_probe_at {
+            return None;
+        }
+        let target = self.last_present_done + Duration::from_micros(self.period_us);
+        Some(target.saturating_duration_since(now))
+    }
+}
+
 struct PacerShared {
     active: AtomicBool,
     pending_frame: AtomicBool,
@@ -179,6 +228,7 @@ struct PacerShared {
     target_hmon: AtomicIsize,
     target_hz: AtomicU32,
     fps_cap: AtomicU32,
+    driver_cap: Mutex<DriverCapState>,
     wake_lock: Mutex<()>,
     wake_cv: Condvar,
 }
@@ -200,6 +250,7 @@ impl VsyncPacer {
             target_hmon: AtomicIsize::new(initial_hmon.0 as isize),
             target_hz: AtomicU32::new(initial_hz.max(24)),
             fps_cap: AtomicU32::new(0),
+            driver_cap: Mutex::new(DriverCapState::new(Instant::now())),
             wake_lock: Mutex::new(()),
             wake_cv: Condvar::new(),
         });
@@ -250,6 +301,18 @@ impl VsyncPacer {
 
     pub fn mark_frame_consumed(&self) {
         self.shared.pending_frame.store(false, Ordering::Release);
+    }
+
+    /// Feeds the measured `swap_chain.Present(0, 0)` latency into the pacer so it can detect
+    /// GPU driver background FPS limiters (e.g., NVIDIA Background Application Max Frame Rate
+    /// spin-waiting ~32.6 ms in `nvwgf2umx.dll`) and sleep at 0% CPU until the driver window opens.
+    pub fn observe_present_latency(&self, present_ms: f32, done_at: Instant) {
+        let mut g = self
+            .shared
+            .driver_cap
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        g.observe(present_ms, done_at);
     }
 }
 
@@ -320,6 +383,32 @@ fn pacer_thread(hwnd_raw: usize, shared: Arc<PacerShared>) {
         let target_hmon = shared.target_hmon.load(Ordering::Acquire);
         let monitor_hz = shared.target_hz.load(Ordering::Acquire).max(24);
         let fps_cap = shared.fps_cap.load(Ordering::Acquire);
+
+        // If a GPU driver background FPS cap (e.g. NVIDIA 30 FPS) is active, sleep with 0% CPU
+        // until the driver's frame window has elapsed so Present(0, 0) never enters user-space spin-wait.
+        let capped_sleep = shared
+            .driver_cap
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .next_capped_sleep(Instant::now());
+        if let Some(wait_dur) = capped_sleep {
+            sleep_high_res(hi_timer, wait_dur);
+            next_deadline = Instant::now();
+            if !shared.active.load(Ordering::Acquire) || shared.shutdown.load(Ordering::Acquire) {
+                continue;
+            }
+            if !shared.pending_frame.swap(true, Ordering::AcqRel) {
+                unsafe {
+                    let _ = PostMessageW(
+                        HWND(hwnd_raw as *mut _),
+                        WM_APP_VSYNC,
+                        WPARAM(0),
+                        LPARAM(0),
+                    );
+                }
+            }
+            continue;
+        }
 
         // Refresh DXGI output whenever AirNotch moves to another monitor (e.g., 60 Hz <-> 165 Hz)
         if target_hmon != cached_hmon
@@ -445,5 +534,25 @@ mod tests {
         // 144 Hz -> 72 FPS (divisor 2) for EQ, 36 FPS (divisor 4) for idle eyes
         let eq_144 = compute_effective_fps_cap(144, 0, false, false, false, true);
         assert_eq!(144 % eq_144, 0);
+    }
+
+    #[test]
+    fn driver_cap_engages_after_two_slow_presents_and_recovers_on_probe() {
+        let t0 = Instant::now();
+        let mut st = DriverCapState::new(t0);
+        // Single slow frame does not trigger yet
+        st.observe(32.6, t0 + Duration::from_millis(33));
+        assert!(!st.active);
+        // Second consecutive slow frame engages 0% CPU capped pacing (~34.6 ms)
+        let t1 = t0 + Duration::from_millis(66);
+        st.observe(32.6, t1);
+        assert!(st.active);
+        assert!((34_000..=35_500).contains(&st.period_us));
+        assert!(st.next_capped_sleep(t1 + Duration::from_millis(1)).is_some());
+        // After 15s, re-probe yields None (falls back to native VSync) and fast Present exits cap
+        let t_probe = t1 + Duration::from_secs(16);
+        assert!(st.next_capped_sleep(t_probe).is_none());
+        st.observe(0.2, t_probe + Duration::from_millis(1));
+        assert!(!st.active);
     }
 }
