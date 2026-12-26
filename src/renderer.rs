@@ -593,6 +593,8 @@ pub struct IslandRenderer {
     pub(super) preview_anim_toggle: bool,
     last_present_ms: f32,
     last_present_done: Instant,
+    last_expanded_w: f32,
+    last_expanded_h: f32,
     cached_fill_geo: Option<([i32; 7], ID2D1PathGeometry)>,
     cached_border_geo: Option<([i32; 7], ID2D1PathGeometry)>,
     power_action_rects: Vec<(D2D_RECT_F, PowerAction)>,
@@ -1079,6 +1081,8 @@ impl IslandRenderer {
                 preview_anim_toggle: false,
                 last_present_ms: 0.0,
                 last_present_done: Instant::now(),
+                last_expanded_w: 440.0,
+                last_expanded_h: 182.0,
                 cached_fill_geo: None,
                 cached_border_geo: None,
                 power_action_rects: Vec::new(),
@@ -1188,6 +1192,10 @@ impl IslandRenderer {
         };
         let target_w = (raw_w * sf).min(max_w);
         let target_h = (raw_h * sf).min(max_h);
+        if mode == IslandMode::Expanded {
+            self.last_expanded_w = target_w;
+            self.last_expanded_h = target_h;
+        }
         self.width_spring.set_target(target_w);
         self.height_spring.set_target(target_h);
         self.radius_spring.set_target(raw_r * sf.min(1.05));
@@ -2530,8 +2538,7 @@ impl IslandRenderer {
         }
 
         let expand_t = self.expand_spring.value.clamp(0.0, 1.0);
-        let compact_alpha = 1.0 - smoothstep(0.0, 0.45, expand_t);
-        let expand_alpha = smoothstep(0.28, 0.95, expand_t);
+        let (compact_alpha, expand_alpha) = compute_morph_alphas(expand_t);
         let slide_y = (1.0 - expand_alpha) * -10.0;
 
         unsafe {
@@ -2835,16 +2842,11 @@ impl IslandRenderer {
                     }
                 }
 
-                if expand_alpha > 0.02 || mode == IslandMode::Expanded {
+                if expand_alpha > 0.02 {
                     let pushed_expand = expand_alpha < 0.99;
                     if pushed_expand {
                         let fade_params = D2D1_LAYER_PARAMETERS1 {
-                            contentBounds: D2D_RECT_F {
-                                left: 0.0,
-                                top: 0.0,
-                                right: CANVAS_LOGICAL_W,
-                                bottom: CANVAS_LOGICAL_H,
-                            },
+                            contentBounds: tight_bounds,
                             geometricMask: ManuallyDrop::new(None),
                             maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
                             maskTransform: Matrix3x2::identity(),
@@ -2854,6 +2856,11 @@ impl IslandRenderer {
                         };
                         self.d2d_ctx.PushLayer(&fade_params, None);
                     }
+                    // Render expanded content at its stable full-expanded dimensions (clipped by
+                    // the outer morphing notch mask) so clock/weather/battery never crush or collide during collapse.
+                    let layout_w = w.max(self.last_expanded_w);
+                    let layout_h = h.max(self.last_expanded_h);
+                    let layout_left = left + (w - layout_w) * 0.5;
                     self.draw_expanded(
                         media,
                         &shelf_items,
@@ -2864,10 +2871,10 @@ impl IslandRenderer {
                         config,
                         copied_id,
                         tab,
-                        left,
+                        layout_left,
                         top + slide_y,
-                        w,
-                        h,
+                        layout_w,
+                        layout_h,
                         now,
                     );
                     if pushed_expand {
@@ -11345,6 +11352,13 @@ fn truncate_label(raw: &str, max_chars: usize) -> String {
     out
 }
 
+fn compute_morph_alphas(expand_t: f32) -> (f32, f32) {
+    let t = expand_t.clamp(0.0, 1.0);
+    let compact_alpha = 1.0 - smoothstep(0.0, 0.34, t);
+    let expand_alpha = smoothstep(0.46, 0.96, t);
+    (compact_alpha, expand_alpha)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -11488,5 +11502,17 @@ mod tests {
         assert!(steps < 120, "Spring took too long to settle ({steps} frames)");
         assert!((sp.value - 568.0).abs() < 0.001);
         assert_eq!(sp.velocity, 0.0);
+    }
+
+    #[test]
+    fn morph_alphas_never_overlap_during_collapse_or_expand() {
+        for i in 0..=100 {
+            let t = i as f32 / 100.0;
+            let (ca, ea) = compute_morph_alphas(t);
+            assert!(
+                !(ca > 0.0 && ea > 0.0),
+                "compact_alpha ({ca}) and expand_alpha ({ea}) overlapped at expand_t={t}"
+            );
+        }
     }
 }

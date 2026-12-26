@@ -5,6 +5,20 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ---
 
+## [v2.4.1] - 2026-12-26
+
+### ENG — Smart Windows Game Detection, Anti-Flicker Fullscreen Peek & Collapse Overlap Fix
+- **Native Windows Game Detection (`src/fullscreen.rs`):** Added `FullscreenState` (`None` / `Maximized` / `TrueFullscreenOrGame`) and `is_cursor_captured_by_game()` combining 4 Win32 signals: `SHQueryUserNotificationState` (`QUNS_RUNNING_D3D_FULL_SCREEN` / `QUNS_BUSY`), borderless full-monitor coverage (`rcMonitor` including taskbar), hidden 3D game cursors (`GetCursorInfo`), and trapped/clipped cursors (`GetClipCursor`).
+- **Anti-Flicker Fullscreen Peek & True Gaming Mode Hide (`src/main.rs`):** Gaming Mode now completely hides AirNotch (`SW_HIDE` + `vsync.pause()`) during exclusive/borderless games (still summonable via hotkey). Fullscreen top-edge peek now ignores hidden/trapped game cursors and applies a `220 ms` dwell + `500 ms` re-open cooldown, eliminating rapid expand/collapse flickering during gameplay.
+- **Zero-Overlap Collapse Animation (`src/renderer.rs`):** Separated `compact_alpha` (`0.0..0.34`) and `expand_alpha` (`0.46..0.96`) into non-overlapping crossfade windows (`compute_morph_alphas`) and rendered expanded content at its stable target layout size clipped cleanly by the morphing notch mask—eliminating text collision (clock, battery, weather overlapping) during collapse.
+
+### TR — Akıllı Windows Oyun Algılama, Tam Ekran Titreme & Kapanma Üst Üste Binme Düzeltmesi
+- **Yerel Windows Oyun Algılama (`src/fullscreen.rs`):** 4 yerel Win32 sinyalini birleştiren `FullscreenState` (`None` / `Maximized` / `TrueFullscreenOrGame`) ve `is_cursor_captured_by_game()` eklendi: `SHQueryUserNotificationState` (`QUNS_RUNNING_D3D_FULL_SCREEN` / `QUNS_BUSY`), görev çubuğunu da kaplayan çerçevesiz tam ekran (`rcMonitor`), gizli 3D oyun imleci (`GetCursorInfo`) ve hapsedilmiş imleç (`GetClipCursor`).
+- **Tam Ekran Titreme Engeli & Gerçek Oyun Modu Gizleme (`src/main.rs`):** Oyun Modu artık tam ekran/çerçevesiz oyunlarda çentiği tamamen gizler (`SW_HIDE` + `vsync.pause()`, kısayolla yine çağrılabilir). Tam ekran üst kenar hover'ı gizli/kilitli oyun imlecini yok sayar ve `220 ms` bekleme + `500 ms` yeniden açılma soğuma süresiyle oyun içi hızlı açılıp kapanma titremesini tamamen engeller.
+- **Çakışmasız Kapanma Animasyonu (`src/renderer.rs`):** `compact_alpha` (`0.0..0.34`) ve `expand_alpha` (`0.46..0.96`) pencereleri çakışmayacak şekilde ayrıldı (`compute_morph_alphas`) ve genişletilmiş içerik daralan cam maskesi içinde sabit hedef boyutunda çizilerek kapanma sırasında saat, pil ve hava durumu yazılarının üst üste binmesi giderildi.
+
+---
+
 ## [v2.4.0] - 2026-12-26
 
 ### ENG — Apple HIG & Liquid Glass Polish, Red-Team Security Audit & Refactoring

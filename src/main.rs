@@ -35,7 +35,9 @@ use config::{
     NUM_TABS,
 };
 use console::WM_APP_CONSOLE_UPDATE;
-use fullscreen::is_fullscreen_active;
+use fullscreen::{
+    fullscreen_state, is_cursor_captured_by_game, is_fullscreen_active, FullscreenState,
+};
 use hud::{SystemHud, WM_APP_HUD_UPDATE};
 use lyrics::{LyricsController, WM_APP_LYRICS_UPDATE};
 use media::{MediaAction, MediaCommand, MediaController, WM_APP_MEDIA_UPDATE};
@@ -132,6 +134,8 @@ struct AppState {
     hidden_by_fullscreen: bool,
     fullscreen_peeking: bool,
     hud_peeking: bool,
+    top_edge_since: Option<Instant>,
+    last_fs_hide: Instant,
     animating: bool,
     vsync: VsyncPacer,
     tracking_leave: bool,
@@ -315,6 +319,10 @@ fn main() -> windows::core::Result<()> {
                 hidden_by_fullscreen: false,
                 fullscreen_peeking: false,
                 hud_peeking: false,
+                top_edge_since: None,
+                last_fs_hide: Instant::now()
+                    .checked_sub(Duration::from_secs(5))
+                    .unwrap_or_else(Instant::now),
                 animating: true,
                 vsync,
                 tracking_leave: false,
@@ -3604,12 +3612,19 @@ fn update_fullscreen_visibility(hwnd: HWND) {
             return VisAction::None;
         };
 
-        let fs_active = s.config.auto_hide_fullscreen && is_fullscreen_active(hwnd);
+        let fs_state = fullscreen_state(hwnd);
+        let in_true_game = fs_state == FullscreenState::TrueFullscreenOrGame;
+        let hide_for_gaming = s.config.gaming_mode && in_true_game;
+        let fs_active =
+            hide_for_gaming || (s.config.auto_hide_fullscreen && fs_state != FullscreenState::None);
 
         let mut pt = POINT::default();
         let has_cursor = unsafe { GetCursorPos(&mut pt).is_ok() };
         let center_x = (s.mon_rect.left + s.mon_rect.right) / 2;
-        let at_top_center = has_cursor
+        let cursor_captured = in_true_game && is_cursor_captured_by_game();
+        let at_top_center = !hide_for_gaming
+            && !cursor_captured
+            && has_cursor
             && pt.y >= s.mon_rect.top
             && pt.y <= s.mon_rect.top + 4
             && (pt.x - center_x).abs() <= 110;
@@ -3617,6 +3632,7 @@ fn update_fullscreen_visibility(hwnd: HWND) {
         if !fs_active {
             s.fullscreen_peeking = false;
             s.hud_peeking = false;
+            s.top_edge_since = None;
             if s.hidden_by_fullscreen {
                 s.hidden_by_fullscreen = false;
                 wake_animation(s);
@@ -3625,12 +3641,14 @@ fn update_fullscreen_visibility(hwnd: HWND) {
             return VisAction::None;
         }
 
-        // Maximized / fullscreen window is active:
-        let hud_now = s.config.hud_enabled && s.hud.is_active();
+        // Maximized / fullscreen window or game is active:
+        let hud_now = !hide_for_gaming && s.config.hud_enabled && s.hud.is_active();
         if s.fullscreen_peeking {
             let pill = s.renderer.pill_physical_rect();
             let pad = 12;
-            let in_pill = has_cursor
+            let in_pill = !hide_for_gaming
+                && !cursor_captured
+                && has_cursor
                 && pt.x >= s.win_origin.0 + pill.left - pad
                 && pt.x <= s.win_origin.0 + pill.right + pad
                 && pt.y >= s.win_origin.1 + pill.top
@@ -3638,6 +3656,7 @@ fn update_fullscreen_visibility(hwnd: HWND) {
 
             let interacting = in_pill
                 || at_top_center
+                || s.pinned_expanded
                 || s.dragging_seek.is_some()
                 || s.dragging_volume.is_some();
 
@@ -3651,6 +3670,8 @@ fn update_fullscreen_visibility(hwnd: HWND) {
                 if s.renderer.is_collapsed() && !hud_now {
                     s.fullscreen_peeking = false;
                     s.hud_peeking = false;
+                    s.top_edge_since = None;
+                    s.last_fs_hide = Instant::now();
                     s.hidden_by_fullscreen = true;
                     s.animating = false;
                     s.vsync.pause();
@@ -3658,32 +3679,44 @@ fn update_fullscreen_visibility(hwnd: HWND) {
                 }
             }
         } else if at_top_center {
-            s.fullscreen_peeking = true;
-            s.hud_peeking = false;
-            s.hidden_by_fullscreen = false;
-            s.hovered = true;
-            wake_animation(s);
-            return VisAction::Show("Tam ekranda üst orta hover ile açıldı");
-        } else if hud_now {
-            if s.hidden_by_fullscreen {
-                s.hud_peeking = true;
-                s.hidden_by_fullscreen = false;
-                wake_animation(s);
-                return VisAction::Show("Sistem HUD bildirimi için geçici açıldı");
+            // 220ms dwell + 500ms cooldown prevents rapid expand/collapse flickering in games
+            if s.last_fs_hide.elapsed() >= Duration::from_millis(500) {
+                let since = *s.top_edge_since.get_or_insert_with(Instant::now);
+                if since.elapsed() >= Duration::from_millis(220) {
+                    s.top_edge_since = None;
+                    s.fullscreen_peeking = true;
+                    s.hud_peeking = false;
+                    s.hidden_by_fullscreen = false;
+                    s.hovered = true;
+                    wake_animation(s);
+                    return VisAction::Show("Tam ekranda üst orta hover ile açıldı");
+                }
             }
-        } else if s.hud_peeking {
-            s.hud_peeking = false;
-            s.hidden_by_fullscreen = true;
-            s.animating = false;
-            s.vsync.pause();
-            return VisAction::Hide("Sistem HUD bitti, tekrar gizleniyor");
-        } else if !s.hidden_by_fullscreen {
-            s.hovered = false;
-            s.pinned_expanded = false;
-            s.hidden_by_fullscreen = true;
-            s.animating = false;
-            s.vsync.pause();
-            return VisAction::Hide("Büyütülmüş/tam ekran pencere algılandı, gizleniyor");
+        } else {
+            s.top_edge_since = None;
+            if hud_now {
+                if s.hidden_by_fullscreen {
+                    s.hud_peeking = true;
+                    s.hidden_by_fullscreen = false;
+                    wake_animation(s);
+                    return VisAction::Show("Sistem HUD bildirimi için geçici açıldı");
+                }
+            } else if s.hud_peeking {
+                s.hud_peeking = false;
+                s.last_fs_hide = Instant::now();
+                s.hidden_by_fullscreen = true;
+                s.animating = false;
+                s.vsync.pause();
+                return VisAction::Hide("Sistem HUD bitti, tekrar gizleniyor");
+            } else if !s.hidden_by_fullscreen {
+                s.hovered = false;
+                s.pinned_expanded = false;
+                s.last_fs_hide = Instant::now();
+                s.hidden_by_fullscreen = true;
+                s.animating = false;
+                s.vsync.pause();
+                return VisAction::Hide("Büyütülmüş/tam ekran pencere algılandı, gizleniyor");
+            }
         }
 
         VisAction::None
