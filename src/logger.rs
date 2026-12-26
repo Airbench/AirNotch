@@ -56,8 +56,7 @@ static WARN_COUNT: AtomicU32 = AtomicU32::new(0);
 static PREV_CRASH_SUMMARY: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 
 pub fn log_dir() -> PathBuf {
-    let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(base).join("AirNotch")
+    crate::winutil::app_data_dir()
 }
 
 pub fn log_path() -> PathBuf {
@@ -105,6 +104,18 @@ fn short_time_str() -> String {
     }
 }
 
+/// Sanitizes log messages by stripping ANSI CSI/OSC/ESC escapes, C0/C1 control chars,
+/// and Unicode BiDi overrides. When `allow_indented_newlines` is true (for panic backtraces),
+/// continuation lines are prefixed with `"  "` so they can never forge a `[TIMESTAMP] [CRASH]` line.
+pub fn sanitize_log_msg(raw: &str, allow_indented_newlines: bool) -> String {
+    let stripped = crate::winutil::strip_ansi_and_controls(raw, allow_indented_newlines);
+    if allow_indented_newlines {
+        stripped.replace('\n', "\n  ")
+    } else {
+        stripped
+    }
+}
+
 fn push_ring_entry(level_str: &str, tag: &str, msg: &str) {
     let lvl = LogLevel::from_str(level_str);
     match lvl {
@@ -116,11 +127,12 @@ fn push_ring_entry(level_str: &str, tag: &str, msg: &str) {
         }
         LogLevel::Info => {}
     }
-    let first_line = msg.lines().next().unwrap_or(msg).trim().to_string();
+    let clean = sanitize_log_msg(msg, false);
+    let first_line = clean.lines().next().unwrap_or(&clean).trim().to_string();
     let entry = LogEntry {
         time: short_time_str(),
         level: lvl,
-        tag: tag.to_string(),
+        tag: sanitize_log_msg(tag, false),
         msg: first_line,
     };
     let ring = RING_LOGS.get_or_init(|| Mutex::new(VecDeque::with_capacity(MAX_RING_ENTRIES)));
@@ -134,7 +146,9 @@ fn push_ring_entry(level_str: &str, tag: &str, msg: &str) {
 
 pub fn write_line(level: &str, tag: &str, msg: &str) {
     push_ring_entry(level, tag, msg);
-    let line = format!("[{}] [{}] [{}] {}\n", timestamp_str(), level, tag, msg);
+    let safe_tag = sanitize_log_msg(tag, false);
+    let safe_msg = sanitize_log_msg(msg, level == "CRASH");
+    let line = format!("[{}] [{}] [{}] {}\n", timestamp_str(), level, safe_tag, safe_msg);
     if let Some(lock) = LOGGER.get() {
         if let Ok(mut guard) = lock.lock() {
             if let Some(writer) = guard.as_mut() {
@@ -200,18 +214,39 @@ pub fn clear_log() {
     info("logger", "Log dosyası kullanıcı tarafından temizlendi.");
 }
 
-/// Redact local Windows usernames (`C:\Users\<name>\`) and common secret token prefixes
-/// before copying diagnostic logs or pre-filling a public GitHub Issue.
-pub fn redact_sensitive_text(input: &str) -> String {
-    let mut out = input.to_string();
+fn replace_ascii_case_insensitive(haystack: &str, needle: &str, replacement: &str) -> String {
+    if needle.is_empty() {
+        return haystack.to_string();
+    }
+    let hay_low = haystack.to_ascii_lowercase();
+    let ndl_low = needle.to_ascii_lowercase();
+    if hay_low.len() != haystack.len() {
+        return haystack.replace(needle, replacement);
+    }
+    let mut out = String::with_capacity(haystack.len());
+    let mut pos = 0usize;
+    while let Some(rel) = hay_low[pos..].find(&ndl_low) {
+        let idx = pos + rel;
+        out.push_str(&haystack[pos..idx]);
+        out.push_str(replacement);
+        pos = idx + needle.len();
+    }
+    out.push_str(&haystack[pos..]);
+    out
+}
 
-    // 1. Mask Windows user profile name (both `C:\Users\name` and `%USERNAME%`)
+/// Redact local Windows usernames (`C:\Users\<name>\`, case-insensitively) and common secret
+/// token prefixes before copying diagnostic logs or pre-filling a public GitHub Issue.
+pub fn redact_sensitive_text(input: &str) -> String {
+    let mut out = sanitize_log_msg(input, true);
+
+    // 1. Mask Windows user profile name (case-insensitive for `\Users\<user>` and `/Users/<user>`)
     if let Ok(user) = std::env::var("USERNAME") {
         if user.len() >= 2 {
-            let pat_bs = format!("\\Users\\{user}");
-            let pat_fs = format!("/Users/{user}");
-            out = out.replace(&pat_bs, "\\Users\\<USER>");
-            out = out.replace(&pat_fs, "/Users/<USER>");
+            let pat_bs = format!("\\users\\{user}");
+            let pat_fs = format!("/users/{user}");
+            out = replace_ascii_case_insensitive(&out, &pat_bs, "\\Users\\<USER>");
+            out = replace_ascii_case_insensitive(&out, &pat_fs, "/Users/<USER>");
         }
     }
 
@@ -234,21 +269,39 @@ pub fn redact_sensitive_text(input: &str) -> String {
     }
 
     // Mask any legacy notification titles after "Canlı bildirim: [App] <title>"
-    if let Some(pos) = out.find("Canlı bildirim: [") {
-        if let Some(rel_close) = out[pos..].find(']') {
-            let after_bracket = pos + rel_close + 1;
-            if after_bracket < out.len() {
-                out.replace_range(after_bracket.., "");
-            }
+    let mut scan = 0usize;
+    while let Some(rel) = out[scan..].find("Canlı bildirim: [") {
+        let pos = scan + rel;
+        let Some(rel_close) = out[pos..].find(']') else {
+            break;
+        };
+        let after_bracket = pos + rel_close + 1;
+        let line_end = out[after_bracket..]
+            .find('\n')
+            .map(|o| after_bracket + o)
+            .unwrap_or(out.len());
+        if after_bracket < line_end {
+            out.replace_range(after_bracket..line_end, "");
         }
+        scan = after_bracket;
     }
 
     // Mask weather city names ("Hava durumu güncellendi: <city>, ...")
     for prefix in ["Hava durumu güncellendi: ", "Weather updated: "] {
-        if let Some(pos) = out.find(prefix) {
-            let start = pos + prefix.len();
-            if let Some(rel_sep) = out[start..].find(|c: char| c == ',' || c == '(' || c == '·') {
-                out.replace_range(start..start + rel_sep, "<CITY>");
+        let mut wscan = 0usize;
+        while let Some(rel) = out[wscan..].find(prefix) {
+            let start = wscan + rel + prefix.len();
+            let line_end = out[start..]
+                .find('\n')
+                .map(|o| start + o)
+                .unwrap_or(out.len());
+            if let Some(rel_sep) = out[start..line_end].find(|c: char| c == ',' || c == '(' || c == '·') {
+                if &out[start..start + rel_sep] != "<CITY>" {
+                    out.replace_range(start..start + rel_sep, "<CITY>");
+                }
+                wscan = start + "<CITY>".len();
+            } else {
+                wscan = line_end;
             }
         }
     }
@@ -307,7 +360,10 @@ pub fn open_github_bug_issue(version: &str, monitor_hz: u32, dpi_scale: f32) {
     let headline = entries
         .iter()
         .find(|e| matches!(e.level, LogLevel::Crash | LogLevel::Error))
-        .map(|e| format!("[Bug v{version}]: {}", e.msg.chars().take(72).collect::<String>()))
+        .map(|e| {
+            let clean = redact_sensitive_text(&sanitize_log_msg(&e.msg, false));
+            format!("[Bug v{version}]: {}", clean.chars().take(72).collect::<String>())
+        })
         .unwrap_or_else(|| format!("[Bug v{version}]: "));
 
     let mut body = build_bug_report_text(version, monitor_hz, dpi_scale);
@@ -334,17 +390,24 @@ pub fn open_github_bug_issue(version: &str, monitor_hz: u32, dpi_scale: f32) {
 
 pub fn open_live_log_window() {
     let path = log_path();
-    let escaped = path.display().to_string().replace('\'', "''");
-    let ps_cmd = format!(
-        "$Host.UI.RawUI.WindowTitle = 'AirNotch - Canlı Log'; Write-Host 'Log dosyası: {escaped}' -ForegroundColor Cyan; Get-Content -LiteralPath '{escaped}' -Wait -Tail 80 -Encoding UTF8"
-    );
-    let _ = Command::new("powershell.exe")
-        .args(["-NoExit", "-Command", &ps_cmd])
+    const STATIC_PS: &str = "$Host.UI.RawUI.WindowTitle = 'AirNotch - Live Log'; Write-Host ('Log: ' + $env:AIRNOTCH_LOG_PATH) -ForegroundColor Cyan; Get-Content -LiteralPath $env:AIRNOTCH_LOG_PATH -Wait -Tail 80 -Encoding UTF8";
+    let _ = Command::new(crate::winutil::powershell_exe())
+        .env("AIRNOTCH_LOG_PATH", &path)
+        .args(["-NoProfile", "-NoExit", "-Command", STATIC_PS])
         .spawn();
 }
 
 pub fn open_log_folder() {
-    let _ = Command::new("explorer.exe").arg(log_dir()).spawn();
+    let _ = Command::new(crate::winutil::windows_exe("explorer.exe"))
+        .arg(log_dir())
+        .spawn();
+}
+
+/// Strictly matches a genuine `[TIMESTAMP] [CRASH] ...` log header line (column 0 `[`,
+/// second bracketed field equals `CRASH`), rejecting `[INFO]` lines containing `[CRASH]`
+/// substrings or indented panic backtrace lines.
+pub fn is_crash_log_line(line: &str) -> bool {
+    line.starts_with('[') && line.split("] [").nth(1) == Some("CRASH")
 }
 
 fn scan_previous_session_crash() {
@@ -356,7 +419,7 @@ fn scan_previous_session_crash() {
         Some(pos) => &content[pos..],
         None => content.as_str(),
     };
-    if let Some(crash_line) = tail.lines().find(|l| l.contains("[CRASH]")) {
+    if let Some(crash_line) = tail.lines().find(|l| is_crash_log_line(l)) {
         let summary = crash_line
             .split("[CRASH]")
             .nth(1)
@@ -460,5 +523,40 @@ mod tests {
         let w = redact_sensitive_text("Hava durumu güncellendi: İstanbul, 12°C");
         assert!(w.contains("<CITY>"));
         assert!(!w.contains("İstanbul"));
+    }
+
+    #[test]
+    fn sanitize_log_msg_blocks_forging_and_ansi_injection() {
+        let forged = "normal\r\n[2026-01-01] [CRASH] forged\x1b]0;evil\x07\x1b[31mred\x1b[0m";
+        let single = sanitize_log_msg(forged, false);
+        assert!(!single.contains('\n'));
+        assert!(!single.contains('\r'));
+        assert!(!single.contains('\x1b'));
+        let crash = sanitize_log_msg("panic\n[CRASH] spoof", true);
+        assert!(crash.contains("\n  [CRASH] spoof"));
+    }
+
+    #[test]
+    fn redacts_windows_username_case_insensitively() {
+        if let Ok(user) = std::env::var("USERNAME") {
+            if user.len() >= 2 {
+                let sample = format!("path C:\\USERS\\{}\\secret.txt", user.to_uppercase());
+                let redacted = redact_sensitive_text(&sample);
+                assert!(redacted.contains("\\Users\\<USER>"));
+            }
+        }
+    }
+
+    #[test]
+    fn is_crash_log_line_blocks_substring_and_indented_spoofing() {
+        assert!(!is_crash_log_line(
+            "[2026-12-26 10:00:00.000] [INFO] [hud] Device [CRASH] fake"
+        ));
+        assert!(!is_crash_log_line(
+            "  [2026-12-26 10:00:00.000] [CRASH] [panic] indented"
+        ));
+        assert!(is_crash_log_line(
+            "[2026-12-26 10:00:00.000] [CRASH] [panic] PANIC on main"
+        ));
     }
 }

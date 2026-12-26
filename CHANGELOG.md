@@ -5,6 +5,44 @@ All notable changes to **AirNotch** are documented in this file in both **Englis
 
 ---
 
+## [v2.4.0] - 2026-12-26
+
+### ENG — Apple HIG & Liquid Glass Polish, Red-Team Security Audit & Refactoring
+- **Apple HIG & Liquid Glass UI Polish (`src/renderer.rs`, `src/renderer_pages.rs`, `src/icons.rs`, `DESIGN.md` — Audit `73/100 → 95/100`):**
+  - Added `compute_liquid_glass_base` with fixed `frost_level` semantics (`Clear 24 < Frosted 65 < Obsidian 88 < OLED 96`), dynamic backdrop-luminance contrast clamping guaranteeing **WCAG AA** (`Primary >= 6.0:1`, `Secondary >= 4.5:1`) even on white wallpapers, and a crisp `1.0 px` inner top specular rim (`draw_specular_top_rim`).
+  - Established a 3-tier text hierarchy (`0.98 / 0.68 / 0.42`), Dark Vibrancy surfaces (`0.08 / 0.14 / 0.18`), unified `SEMANTIC_*` colors, concentric corner radii (`R_inner = max(4.0, R_outer - pad)`), true capsule pills (`height / 2`), `>= 28 px` hit targets, and `%90 / %100 / %110` `TR/EN` layout safety.
+  - Enabled `tabular-nums` (`DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES`) for the live clock, replaced the last rough `char_count * 6.4` estimates with DirectWrite `measure_text_width`, normalized `src/icons.rs` stroke weights (`1.55 px` on `16 px` grid) with a shared rounded `ID2D1StrokeStyle`, fixed optical centering on Play/Music/Coffee icons, replaced raw emojis (`🔇/🔊`, `📄`) with vector icons, localized remaining hardcoded TR strings, and tuned `Spring::geometry` damping (`ζ = 0.77`) with monitor-switch `set_refresh_hz` sync.
+  - Added **[DESIGN.md](DESIGN.md)** documenting AirNotch's full Liquid Glass, typography, geometry, iconography, and motion design system.
+- **Red-Team Security Hardening (`[SEC-01]`..`[SEC-12]` + Phase 3 Re-Verification `SIGN-OFF CLEAN`):**
+  - Eliminated PowerShell Unicode smart-quote (`U+2018`–`U+201B`) & `wt.exe` injection (`drop_actions.rs`, `logger.rs`, `console.rs`) via static scripts, env-var indirection, temp path files, and UTF-16LE Base64 `-EncodedCommand`.
+  - Hardened `.lrc` parsing against UTF-8 slice panics, integer overflow, and OOM tag bombs (`lyrics.rs`); hardened self-updater with `create_new(true)` staging, post-swap re-hash + rollback, manual HTTPS redirect host allowlist (`UPDATER_ALLOWED_HOSTS`), top-level depth-aware JSON parsing, and OneDrive-compatible `is_symlink_or_junction` (`updater.rs`, `winutil.rs`).
+  - Added `read_unaligned` DIB header validation & `u64` / WIC `<= 4096×4096` bounds + `"Clipboard Viewer Ignore"` (`clipboard.rs`, `media.rs`, `renderer.rs::decode_bitmap`).
+  - Hardened `.lnk` handling against UNC/Net-NTLMv2 leaks (including mixed-slash `/\`, `\/` & PIDL checks), replaced `explorer.exe /select` quoting with `SHOpenFolderAndSelectItems`, and tightened Vault URL validation (`shelf.rs`).
+  - Added ANSI/BiDi/newline log sanitization, exact-column `[CRASH]` detection, case-insensitive redaction (`logger.rs`, `console.rs`), CSV formula neutralization (`devices.rs`), `MathParser` length/depth caps (`console.rs`), backup import limits/allowlists (`config.rs`), reparse-point-safe temp cleaning (`sysmon.rs`), finite coordinate/TLS 1.2–1.3 checks (`weather.rs`, `winutil.rs`), fully qualified `System32`/`Windows` executable paths, `set_autostart` truncation checks (`config.rs`), and BLE/LiveCaptions owner/WAL bounds (`airpods.rs`, `captions.rs`, `hud.rs`).
+- **Codebase Refactoring & Resource Leak Fixes (`src/winutil.rs`, `src/snip.rs`, `src/sysmon.rs`, `src/devices.rs`, `src/main.rs`):**
+  - Extracted shared zero-dependency `src/winutil.rs` (hardened WinHTTP client, depth-aware JSON parser with UTF-16 surrogate decoding, RAII `LoadedLibrary`, `ComGuard`, `WinHttpHandle`, path resolvers) and eliminated duplicated clipboard/HTTP/JSON boilerplate.
+  - Fixed a ~30–100 MB per-snip GDI bitmap leak (`src/snip.rs`), recurring `LoadLibraryW` `HMODULE` leaks (`sysmon.rs`, `devices.rs`), error-path `HGLOBAL`/`HRGN`/timer leaks, poison-unsafe mutex `.unwrap()` calls (`media.rs`, `volume.rs`), `"alt_shift_n"` hotkey persistence (`config.rs`), `dragging_app_vol` collapse bug (`main.rs`), and `hud.rs` polling cadence & `"airnotch"` filter.
+  - Expanded offline unit test suite from `18` to **`47` passing tests** (`0` errors, `0` warnings).
+
+### TR — Apple HIG & Liquid Glass Tasarım Cilası, Red-Team Güvenlik Sertleştirmesi & Refactor
+- **Apple HIG & Liquid Glass Arayüz İyileştirmeleri (`src/renderer.rs`, `src/renderer_pages.rs`, `src/icons.rs`, `DESIGN.md` — Denetim `73/100 → 95/100`):**
+  - `compute_liquid_glass_base` ile ters çalışan `frost_level` semantiği düzeltildi (`Şeffaf 24 < Buzlu 65 < Obsidian 88 < Koyu OLED 96`), beyaz/parlak duvar kâğıtlarında dinamik luminans kilidiyle **WCAG AA** (`Primary >= 6.0:1`, `Secondary >= 4.5:1`) kontrast koruması ve `1.0 px` üst speküler cam parlaması (`draw_specular_top_rim`) eklendi.
+  - 3 katmanlı metin hiyerarşisi (`0.98 / 0.68 / 0.42`), Dark Vibrancy yüzeyler (`0.08 / 0.14 / 0.18`), birleşik `SEMANTIC_*` renkler, eşmerkezli köşe yarıçapları (`R_inner = max(4.0, R_outer - pad)`), gerçek kapsül (`height / 2`) pill butonlar, `>= 28 px` tıklama alanları ve `%90 / %100 / %110` `TR/EN` taşma düzeltmeleri uygulandı.
+  - Canlı saate `tabular-nums` (`DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES`) eklendi, kalan `char_count * 6.4` tahminleri DirectWrite `measure_text_width` ölçümüne taşındı, `src/icons.rs` çizgi kalınlıkları (`16 px` ızgarada `1.55 px`) ve yuvarlak uç/birleşim (`ID2D1StrokeStyle`) birleştirildi, Play/Müzik/Kahve optik ortalamaları düzeltildi, ham emojiler (`🔇/🔊`, `📄`) vektör ikonlarla değiştirildi, kalan sabit TR metinler yerelleştirildi ve `Spring::geometry` (`ζ = 0.77`) ile monitör değişiminde `set_refresh_hz` senkronu ayarlandı.
+  - AirNotch'un tüm tasarım sistemini belgeleyen **[DESIGN.md](DESIGN.md)** eklendi.
+- **Red-Team Siber Güvenlik Sertleştirmesi (`[SEC-01]`..`[SEC-12]` + Faz 3 Yeniden Doğrulama `SIGN-OFF CLEAN`):**
+  - PowerShell Unicode akıllı tırnak (`U+2018`–`U+201B`) ve `wt.exe` enjeksiyonu (`drop_actions.rs`, `logger.rs`, `console.rs`) statik betikler, ortam değişkenleri ve UTF-16LE Base64 `-EncodedCommand` ile kapatıldı.
+  - `.lrc` ayrıştırıcısında UTF-8 dilimleme paniği, tamsayı taşması ve OOM etiket bombası (`lyrics.rs`); güncelleyicide `create_new(true)` staging, değişim sonrası tekrar SHA-256 doğrulaması + rollback, `UPDATER_ALLOWED_HOSTS` manuel HTTPS yönlendirme beyaz listesi, derinlik-duyarlı JSON ayrıştırma ve OneDrive uyumlu `is_symlink_or_junction` (`updater.rs`, `winutil.rs`) sertleştirildi.
+  - `CF_DIB` hizasız okuma/taşma/OOM kontrolleri, WIC `<= 4096×4096` sınırı ve `"Clipboard Viewer Ignore"` desteği (`clipboard.rs`, `media.rs`, `renderer.rs::decode_bitmap`) eklendi.
+  - `.lnk` UNC/Net-NTLMv2 sızıntı koruması (karışık eğik çizgi `/\`, `\/` ve PIDL dahil), `SHOpenFolderAndSelectItems` ile güvenli Explorer açılışı ve sıkı Vault URL doğrulaması (`shelf.rs`) uygulandı.
+  - ANSI/BiDi/satır-sonu log temizliği, kesin sütun `[CRASH]` algılama ve başlık maskeleme (`logger.rs`, `console.rs`), CSV formül koruması (`devices.rs`), `MathParser` derinlik sınırı (`console.rs`), yedek içe aktarma doğrulaması (`config.rs`), reparse-point güvenli `%TEMP%` temizleyici (`sysmon.rs`), koordinat/TLS 1.2–1.3 kontrolleri (`weather.rs`, `winutil.rs`), tam nitelikli `System32`/`Windows` yolları, `set_autostart` kesilme kontrolü (`config.rs`) ve BLE/LiveCaptions/WAL sınırları (`airpods.rs`, `captions.rs`, `hud.rs`) eklendi.
+- **Kod Düzenleme & Kaynak Sızıntısı Düzeltmeleri (`src/winutil.rs`, `src/snip.rs`, `src/sysmon.rs`, `src/devices.rs`, `src/main.rs`):**
+  - Sıfır harici bağımlılıkla ortak `src/winutil.rs` (sertleştirilmiş WinHTTP, UTF-16 vekil çift destekli JSON ayrıştırıcı, RAII `LoadedLibrary`, `ComGuard`, `WinHttpHandle`, yol çözümleyiciler) oluşturuldu ve tekrarlı kodlar temizlendi.
+  - Ekran kırpma başına ~30–100 MB GDI bitmap sızıntısı (`src/snip.rs`), `LoadLibraryW` `HMODULE` sızıntıları (`sysmon.rs`, `devices.rs`), hata yolu `HGLOBAL`/`HRGN`/zamanlayıcı sızıntıları, `.lock().unwrap()` panik riskleri (`media.rs`, `volume.rs`), `"alt_shift_n"` kısayol kaybı (`config.rs`), `dragging_app_vol` kapanma hatası (`main.rs`) ve `hud.rs` yoklama zamanlayıcısı/süreç filtresi düzeltildi.
+  - Çevrimdışı birim test sayısı `18`'den **`47` başarılı teste** yükseltildi (`0` hata, `0` uyarı).
+
+---
+
 ## [v2.3.0] - 2026-12-26
 
 ### ENG — NVIDIA Background FPS Spin-Wait Fix, GPU/D2D Optimization & Security/Stability Hardening

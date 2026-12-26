@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use windows::core::w;
-use windows::Win32::Foundation::{HANDLE, HWND};
+use windows::Win32::Foundation::{GlobalFree, HANDLE, HWND};
 use windows::Win32::Graphics::Gdi::BITMAPINFOHEADER;
 use windows::Win32::System::DataExchange::{
     AddClipboardFormatListener, CloseClipboard, EmptyClipboard, GetClipboardData,
@@ -17,6 +17,70 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 const CF_DIB: u32 = 8;
 const CF_UNICODETEXT: u32 = 13;
 const MAX_UNPINNED: usize = 20;
+const MAX_DIB_DIM: u32 = 8192;
+const MAX_DIB_PIXELS: u64 = 33_554_432;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ValidatedDib {
+    pub w: u32,
+    pub h: u32,
+    pub bpp: u16,
+    pub top_down: bool,
+    pub pixel_off: usize,
+    pub stride: usize,
+}
+
+/// Strictly validates a CF_DIB header using unaligned reads and checked arithmetic so
+/// malformed/oversized clipboard bitmaps can never overflow, read out of bounds, or OOM.
+pub fn validate_dib_header(dib: &[u8]) -> Option<ValidatedDib> {
+    let min_hdr = std::mem::size_of::<BITMAPINFOHEADER>();
+    if dib.len() < min_hdr {
+        return None;
+    }
+    let hdr = unsafe { std::ptr::read_unaligned(dib.as_ptr() as *const BITMAPINFOHEADER) };
+    let header_sz = hdr.biSize as usize;
+    if header_sz < min_hdr || header_sz > dib.len() {
+        return None;
+    }
+    if hdr.biWidth <= 0 {
+        return None;
+    }
+    let w = hdr.biWidth as u32;
+    let h_signed = hdr.biHeight.checked_abs()?;
+    if h_signed <= 0 {
+        return None;
+    }
+    let h = h_signed as u32;
+    if w > MAX_DIB_DIM || h > MAX_DIB_DIM {
+        return None;
+    }
+    if (w as u64).checked_mul(h as u64)? > MAX_DIB_PIXELS {
+        return None;
+    }
+    let bpp = hdr.biBitCount;
+    if bpp != 24 && bpp != 32 {
+        return None;
+    }
+    let extra_masks = if hdr.biCompression == 3 && header_sz == 40 {
+        12usize
+    } else {
+        0usize
+    };
+    let pixel_off = header_sz.checked_add(extra_masks)?;
+    let stride = (((w as usize).checked_mul(bpp as usize)?.checked_add(31)?) / 32).checked_mul(4)?;
+    let total_img = (h as usize).checked_mul(stride)?;
+    if pixel_off.checked_add(total_img)? > dib.len() {
+        return None;
+    }
+    Some(ValidatedDib {
+        w,
+        h,
+        bpp,
+        top_down: hdr.biHeight < 0,
+        pixel_off,
+        stride,
+    })
+}
 
 static NEXT_CLIP_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -46,6 +110,7 @@ pub struct ClipboardHistory {
     listening: bool,
     fmt_exclude_monitor: u32,
     fmt_can_history: u32,
+    fmt_viewer_ignore: u32,
     ignore_until: Option<Instant>,
     pub copied_feedback: Option<(u64, Instant)>,
     pub scroll_offset: usize,
@@ -53,16 +118,17 @@ pub struct ClipboardHistory {
 
 impl ClipboardHistory {
     pub fn start(hwnd: HWND) -> Self {
-        let (listening, fmt_exclude_monitor, fmt_can_history) = unsafe {
+        let (listening, fmt_exclude_monitor, fmt_can_history, fmt_viewer_ignore) = unsafe {
             let ok = AddClipboardFormatListener(hwnd).is_ok();
             let f1 = RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing"));
             let f2 = RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory"));
+            let f3 = RegisterClipboardFormatW(w!("Clipboard Viewer Ignore"));
             if ok {
                 logger::info("clipboard", "Pano geçmişi dinleyicisi başlatıldı (şifre koruması aktif).");
             } else {
                 logger::warn("clipboard", "AddClipboardFormatListener başarısız oldu.");
             }
-            (ok, f1, f2)
+            (ok, f1, f2, f3)
         };
 
         let mut hist = Self {
@@ -71,6 +137,7 @@ impl ClipboardHistory {
             listening,
             fmt_exclude_monitor,
             fmt_can_history,
+            fmt_viewer_ignore,
             ignore_until: None,
             copied_feedback: None,
             scroll_offset: 0,
@@ -146,8 +213,10 @@ impl ClipboardHistory {
 
         unsafe {
             // Security filter: never capture passwords / sensitive entries
-            if self.fmt_exclude_monitor != 0
-                && IsClipboardFormatAvailable(self.fmt_exclude_monitor).is_ok()
+            if (self.fmt_exclude_monitor != 0
+                && IsClipboardFormatAvailable(self.fmt_exclude_monitor).is_ok())
+                || (self.fmt_viewer_ignore != 0
+                    && IsClipboardFormatAvailable(self.fmt_viewer_ignore).is_ok())
             {
                 logger::info("clipboard", "Hassas pano içeriği (şifre) filtrelendi.");
                 return None;
@@ -163,10 +232,12 @@ impl ClipboardHistory {
                     let hmem = windows::Win32::Foundation::HGLOBAL(h.0);
                     let ptr = GlobalLock(hmem);
                     let mut blocked = false;
-                    if !ptr.is_null() && GlobalSize(hmem) >= 4 {
-                        let flag = *(ptr as *const u32);
-                        if flag == 0 {
-                            blocked = true;
+                    if !ptr.is_null() {
+                        if GlobalSize(hmem) >= 4 {
+                            let flag = std::ptr::read_unaligned(ptr as *const u32);
+                            if flag == 0 {
+                                blocked = true;
+                            }
                         }
                         let _ = GlobalUnlock(hmem);
                     }
@@ -382,7 +453,7 @@ impl ClipboardHistory {
                 id: NEXT_CLIP_ID.fetch_add(1, Ordering::Relaxed),
                 content: ClipContent::Text(unescaped),
                 preview,
-                time_label: String::from("Sabit"),
+                time_label: String::from(crate::i18n::t("Sabit", "Pinned")),
                 pinned: true,
             });
         }
@@ -421,8 +492,7 @@ fn unescape_pin(s: &str) -> String {
 }
 
 fn pins_file_path() -> PathBuf {
-    let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(base).join("AirNotch").join("clipboard_pins.txt")
+    crate::winutil::app_data_dir().join("clipboard_pins.txt")
 }
 
 fn current_hhmm() -> String {
@@ -471,18 +541,24 @@ unsafe fn read_clipboard_text() -> Option<String> {
 }
 
 unsafe fn write_clipboard_text(text: &str) -> bool {
-    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let wide = crate::winutil::to_wide_null(text);
     let bytes = wide.len() * 2;
     let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, bytes) else {
         return false;
     };
     let ptr = GlobalLock(hmem);
     if ptr.is_null() {
+        let _ = GlobalFree(hmem);
         return false;
     }
     std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr as *mut u16, wide.len());
     let _ = GlobalUnlock(hmem);
-    SetClipboardData(CF_UNICODETEXT, HANDLE(hmem.0)).is_ok()
+    if SetClipboardData(CF_UNICODETEXT, HANDLE(hmem.0)).is_ok() {
+        true
+    } else {
+        let _ = GlobalFree(hmem);
+        false
+    }
 }
 
 unsafe fn read_clipboard_dib() -> Option<(Vec<u8>, u32, u32, Vec<u8>, String)> {
@@ -499,40 +575,20 @@ unsafe fn read_clipboard_dib() -> Option<(Vec<u8>, u32, u32, Vec<u8>, String)> {
     let dib = std::slice::from_raw_parts(ptr, size).to_vec();
     let _ = GlobalUnlock(hmem);
 
-    let hdr = &*(dib.as_ptr() as *const BITMAPINFOHEADER);
-    let w = hdr.biWidth.unsigned_abs();
-    let h = hdr.biHeight.unsigned_abs();
-    let bpp = hdr.biBitCount;
-    if w == 0 || h == 0 || (bpp != 24 && bpp != 32) {
-        return None;
-    }
-
-    let header_sz = hdr.biSize as usize;
-    let extra_masks = if hdr.biCompression == 3 && header_sz == 40 {
-        12
-    } else {
-        0
-    };
-    let pixel_off = header_sz + extra_masks;
-    if pixel_off >= dib.len() {
-        return None;
-    }
-
-    let stride = (((w * bpp as u32) + 31) / 32 * 4) as usize;
-    let top_down = hdr.biHeight < 0;
+    let v = validate_dib_header(&dib)?;
 
     // Downsample to a crisp 36x24 premultiplied BGRA thumbnail
     let tw = 36u32;
     let th = 24u32;
     let mut thumb = vec![0u8; (tw * th * 4) as usize];
-    let bytes_per_px = (bpp / 8) as usize;
+    let bytes_per_px = (v.bpp / 8) as usize;
 
     for ty in 0..th {
-        let sy = ((ty as u64 * h as u64) / th as u64).min(h as u64 - 1) as usize;
-        let row_idx = if top_down { sy } else { (h as usize - 1) - sy };
-        let row_start = pixel_off + row_idx * stride;
+        let sy = ((ty as u64 * v.h as u64) / th as u64).min(v.h as u64 - 1) as usize;
+        let row_idx = if v.top_down { sy } else { (v.h as usize - 1) - sy };
+        let row_start = v.pixel_off + row_idx * v.stride;
         for tx in 0..tw {
-            let sx = ((tx as u64 * w as u64) / tw as u64).min(w as u64 - 1) as usize;
+            let sx = ((tx as u64 * v.w as u64) / tw as u64).min(v.w as u64 - 1) as usize;
             let src = row_start + sx * bytes_per_px;
             let dst = ((ty * tw + tx) * 4) as usize;
             if src + bytes_per_px <= dib.len() {
@@ -544,22 +600,19 @@ unsafe fn read_clipboard_dib() -> Option<(Vec<u8>, u32, u32, Vec<u8>, String)> {
         }
     }
 
-    Some((dib, tw, th, thumb, format!("{}×{}", w, h)))
+    Some((dib, tw, th, thumb, format!("{}×{}", v.w, v.h)))
 }
 
 fn save_dib_as_bmp(dib: &[u8], path: &std::path::Path) -> bool {
-    if dib.len() < std::mem::size_of::<BITMAPINFOHEADER>() {
+    let Some(v) = validate_dib_header(dib) else {
         return false;
-    }
-    let hdr = unsafe { &*(dib.as_ptr() as *const BITMAPINFOHEADER) };
-    let header_sz = hdr.biSize as usize;
-    let extra_masks = if hdr.biCompression == 3 && header_sz == 40 {
-        12
-    } else {
-        0
     };
-    let pixel_off = (14 + header_sz + extra_masks) as u32;
-    let file_sz = (14 + dib.len()) as u32;
+    let Some(pixel_off) = 14usize.checked_add(v.pixel_off).and_then(|x| u32::try_from(x).ok()) else {
+        return false;
+    };
+    let Some(file_sz) = 14usize.checked_add(dib.len()).and_then(|x| u32::try_from(x).ok()) else {
+        return false;
+    };
 
     let mut out = Vec::with_capacity(14 + dib.len());
     out.extend_from_slice(b"BM");
@@ -579,34 +632,23 @@ pub fn save_dib_as_png(dib: &[u8], path: &std::path::Path) -> bool {
     use windows::Win32::Storage::FileSystem::FILE_GENERIC_WRITE;
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 
-    if dib.len() < std::mem::size_of::<BITMAPINFOHEADER>() {
+    let Some(v) = validate_dib_header(dib) else {
         return false;
-    }
-    let hdr = unsafe { &*(dib.as_ptr() as *const BITMAPINFOHEADER) };
-    let w = hdr.biWidth.unsigned_abs();
-    let h = hdr.biHeight.unsigned_abs();
-    let bpp = hdr.biBitCount;
-    if w == 0 || h == 0 || (bpp != 24 && bpp != 32) {
-        return false;
-    }
-    let header_sz = hdr.biSize as usize;
-    let extra_masks = if hdr.biCompression == 3 && header_sz == 40 {
-        12
-    } else {
-        0
     };
-    let pixel_off = header_sz + extra_masks;
-    if pixel_off >= dib.len() {
+    let w = v.w;
+    let h = v.h;
+    let bytes_per_px = (v.bpp / 8) as usize;
+    let Some(bgra_len) = (w as usize)
+        .checked_mul(h as usize)
+        .and_then(|px| px.checked_mul(4))
+    else {
         return false;
-    }
-    let src_stride = (((w * bpp as u32) + 31) / 32 * 4) as usize;
-    let top_down = hdr.biHeight < 0;
-    let bytes_per_px = (bpp / 8) as usize;
+    };
 
-    let mut bgra = vec![0u8; (w * h * 4) as usize];
+    let mut bgra = vec![0u8; bgra_len];
     for y in 0..h as usize {
-        let row_idx = if top_down { y } else { (h as usize - 1) - y };
-        let row_start = pixel_off + row_idx * src_stride;
+        let row_idx = if v.top_down { y } else { (h as usize - 1) - y };
+        let row_start = v.pixel_off + row_idx * v.stride;
         for x in 0..w as usize {
             let src = row_start + x * bytes_per_px;
             let dst = (y * w as usize + x) * 4;
@@ -701,9 +743,55 @@ unsafe fn write_clipboard_dib(dib: &[u8]) -> bool {
     };
     let ptr = GlobalLock(hmem);
     if ptr.is_null() {
+        let _ = GlobalFree(hmem);
         return false;
     }
     std::ptr::copy_nonoverlapping(dib.as_ptr(), ptr as *mut u8, dib.len());
     let _ = GlobalUnlock(hmem);
-    SetClipboardData(CF_DIB, HANDLE(hmem.0)).is_ok()
+    if SetClipboardData(CF_DIB, HANDLE(hmem.0)).is_ok() {
+        true
+    } else {
+        let _ = GlobalFree(hmem);
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_dib_bytes(w: i32, h: i32, bpp: u16, extra_pixel_bytes: usize) -> Vec<u8> {
+        let hdr = BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: w,
+            biHeight: h,
+            biPlanes: 1,
+            biBitCount: bpp,
+            biCompression: 0,
+            ..Default::default()
+        };
+        let mut out = Vec::with_capacity(40 + extra_pixel_bytes);
+        let hdr_slice = unsafe {
+            std::slice::from_raw_parts(
+                &hdr as *const BITMAPINFOHEADER as *const u8,
+                std::mem::size_of::<BITMAPINFOHEADER>(),
+            )
+        };
+        out.extend_from_slice(hdr_slice);
+        out.resize(40 + extra_pixel_bytes, 0);
+        out
+    }
+
+    #[test]
+    fn dib_validation_rejects_oom_overflow_and_i32_min() {
+        // 32000x32000 OOM bomb
+        assert!(validate_dib_header(&make_dib_bytes(32000, 32000, 32, 64)).is_none());
+        // Integer overflow width
+        assert!(validate_dib_header(&make_dib_bytes(0x1000_0000, 1, 32, 64)).is_none());
+        // i32::MIN height (checked_abs must reject cleanly)
+        assert!(validate_dib_header(&make_dib_bytes(4, i32::MIN, 32, 64)).is_none());
+        // Valid 2x2 32bpp DIB
+        let ok = validate_dib_header(&make_dib_bytes(2, -2, 32, 16)).expect("valid 2x2");
+        assert_eq!((ok.w, ok.h, ok.top_down), (2, 2, true));
+    }
 }

@@ -50,13 +50,22 @@ impl ConsoleEngine {
 
     pub fn placeholder(self) -> &'static str {
         match self {
-            Self::Math => "Hesapla: 2**16, 0xFF << 4, (1920*1080)*4 / mb ...",
+            Self::Math => crate::i18n::t(
+                "Hesapla: 2**16, 0xFF << 4, (1920*1080)*4 / mb ...",
+                "Eval: 2**16, 0xFF << 4, (1920*1080)*4 / mb ...",
+            ),
             Self::PowerShell => crate::i18n::t(
                 "PowerShell komutu yazın (Enter ile çalıştır)...",
                 "Type a PowerShell command (Enter to run)...",
             ),
-            Self::Python => "Python kodu veya ifade: [x*x for x in range(8)] ...",
-            Self::Node => "Node.js kodu veya ifade: new Date().toISOString() ...",
+            Self::Python => crate::i18n::t(
+                "Python kodu veya ifade: [x*x for x in range(8)] ...",
+                "Python expression or snippet: [x*x for x in range(8)] ...",
+            ),
+            Self::Node => crate::i18n::t(
+                "Node.js kodu veya ifade: new Date().toISOString() ...",
+                "Node.js expression or snippet: new Date().toISOString() ...",
+            ),
         }
     }
 }
@@ -354,7 +363,10 @@ impl ConsoleRunner {
                                 if timed_out {
                                     guard.lines.push(ConsoleLine {
                                         text: format!(
-                                            "⏱ Zaman aşımı ({TIMEOUT_SECS} sn) — işlem sonlandırıldı."
+                                            "⏱ {} ({TIMEOUT_SECS} {}) — {}.",
+                                            crate::i18n::t("Zaman aşımı", "Timeout"),
+                                            crate::i18n::t("sn", "s"),
+                                            crate::i18n::t("işlem sonlandırıldı", "process terminated"),
                                         ),
                                         is_err: true,
                                         is_meta: true,
@@ -386,46 +398,81 @@ impl ConsoleRunner {
 
     pub fn open_in_external_terminal(&self) {
         let cmd_text = self.input.trim();
-        let wt_exists = std::env::var_os("LOCALAPPDATA")
+        let wt_path = std::env::var_os("LOCALAPPDATA")
             .map(std::path::PathBuf::from)
-            .map(|p| {
-                p.join("Microsoft")
-                    .join("WindowsApps")
-                    .join("wt.exe")
-                    .exists()
-            })
-            .unwrap_or(false);
+            .map(|p| p.join("Microsoft").join("WindowsApps").join("wt.exe"))
+            .filter(|p| p.exists());
+        let ps_exe = crate::winutil::powershell_exe();
 
         if cmd_text.is_empty() {
-            if wt_exists {
-                let _ = Command::new("wt.exe").spawn();
+            if let Some(wt) = wt_path {
+                let _ = Command::new(wt).spawn();
             } else {
-                let _ = Command::new("powershell.exe").spawn();
+                let _ = Command::new(&ps_exe).spawn();
             }
             return;
         }
 
-        let ps_escape = |s: &str| format!("'{}'", s.replace('\'', "''"));
-        let ps_arg = match self.engine {
-            ConsoleEngine::Python => format!("py -X utf8 -c {}", ps_escape(cmd_text)),
-            ConsoleEngine::Node => format!("node -p {}", ps_escape(cmd_text)),
-            _ => cmd_text.to_string(),
-        };
+        let ps_script = build_external_terminal_script(self.engine, cmd_text);
+        let encoded = ps_encode_command(&ps_script);
 
-        if wt_exists {
-            let _ = Command::new("wt.exe")
-                .args(["powershell.exe", "-NoExit", "-Command", &ps_arg])
+        if let Some(wt) = wt_path {
+            let _ = Command::new(wt)
+                .arg(&ps_exe)
+                .args(["-NoExit", "-NoProfile", "-EncodedCommand", &encoded])
                 .spawn();
         } else {
-            let _ = Command::new("powershell.exe")
-                .args(["-NoExit", "-Command", &ps_arg])
+            let _ = Command::new(&ps_exe)
+                .args(["-NoExit", "-NoProfile", "-EncodedCommand", &encoded])
                 .spawn();
         }
     }
 }
 
+/// Escapes all 5 PowerShell 5.1 single-quote delimiter characters (`'` plus Unicode smart quotes
+/// U+2018..U+201B) by doubling each one and wrapping the result in ASCII single quotes.
+pub fn ps_escape_single_quoted(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('\'');
+    for ch in s.chars() {
+        match ch {
+            '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}' => {
+                out.push(ch);
+                out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out.push('\'');
+    out
+}
+
+/// Encodes a PowerShell script as UTF-16LE Base64 for `-EncodedCommand` (zero `;` or quotes).
+pub fn ps_encode_command(script: &str) -> String {
+    let mut utf16le = Vec::with_capacity(script.len() * 2);
+    for unit in script.encode_utf16() {
+        utf16le.extend_from_slice(&unit.to_le_bytes());
+    }
+    crate::winutil::base64_encode(&utf16le)
+}
+
+pub fn build_external_terminal_script(engine: ConsoleEngine, cmd_text: &str) -> String {
+    match engine {
+        ConsoleEngine::Math => {
+            let msg = match eval_math_expr(cmd_text) {
+                Ok(ans) => format!("{cmd_text} {ans}"),
+                Err(err) => format!("{}: {err}", crate::i18n::t("Hata", "Error")),
+            };
+            format!("Write-Host {}", ps_escape_single_quoted(&msg))
+        }
+        ConsoleEngine::Python => format!("py -X utf8 -c {}", ps_escape_single_quoted(cmd_text)),
+        ConsoleEngine::Node => format!("node -p {}", ps_escape_single_quoted(cmd_text)),
+        ConsoleEngine::PowerShell => cmd_text.to_string(),
+    }
+}
+
 fn kill_process_tree(pid: u32) {
-    let _ = Command::new("taskkill.exe")
+    let _ = Command::new(crate::winutil::system32_exe("taskkill.exe"))
         .args(["/F", "/T", "/PID", &pid.to_string()])
         .creation_flags(CREATE_NO_WINDOW)
         .stdout(Stdio::null())
@@ -444,7 +491,7 @@ fn spawn_and_capture(
             let wrapped = format!(
                 "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; {code}"
             );
-            Command::new("powershell.exe")
+            Command::new(crate::winutil::powershell_exe())
                 .args([
                     "-NoLogo",
                     "-NoProfile",
@@ -552,14 +599,14 @@ fn spawn_and_capture(
 
     let out_lines: Vec<String> = out_raw
         .lines()
-        .map(|l| l.trim_end().to_string())
+        .map(|l| crate::winutil::strip_ansi_and_controls(l.trim_end(), false))
         .filter(|l| !l.is_empty())
         .take(MAX_OUTPUT_LINES)
         .collect();
 
     let err_lines: Vec<String> = err_raw
         .lines()
-        .map(|l| l.trim_end().to_string())
+        .map(|l| crate::winutil::strip_ansi_and_controls(l.trim_end(), false))
         .filter(|l| !l.is_empty())
         .take(MAX_OUTPUT_LINES / 2)
         .collect();
@@ -573,17 +620,39 @@ fn spawn_and_capture(
 // constants: pi, e, kb, mb, gb
 // ============================================================================
 
+const MAX_MATH_LEN: usize = 512;
+const MAX_MATH_DEPTH: usize = 64;
+
 struct MathParser<'a> {
+    src: &'a str,
     bytes: &'a [u8],
     pos: usize,
+    depth: usize,
 }
 
 impl<'a> MathParser<'a> {
     fn new(src: &'a str) -> Self {
         Self {
+            src,
             bytes: src.as_bytes(),
             pos: 0,
+            depth: 0,
         }
+    }
+
+    fn enter_depth(&mut self) -> Result<(), String> {
+        self.depth += 1;
+        if self.depth > MAX_MATH_DEPTH {
+            return Err(String::from(crate::i18n::t(
+                "İfade çok derin (en fazla 64 seviye)",
+                "Expression nested too deeply (max 64)",
+            )));
+        }
+        Ok(())
+    }
+
+    fn leave_depth(&mut self) {
+        self.depth = self.depth.saturating_sub(1);
     }
 
     fn skip_ws(&mut self) {
@@ -593,7 +662,10 @@ impl<'a> MathParser<'a> {
     }
 
     fn parse_expr(&mut self) -> Result<f64, String> {
-        self.parse_bitor()
+        self.enter_depth()?;
+        let res = self.parse_bitor();
+        self.leave_depth();
+        res
     }
 
     fn parse_bitor(&mut self) -> Result<f64, String> {
@@ -715,40 +787,50 @@ impl<'a> MathParser<'a> {
     }
 
     fn parse_pow(&mut self) -> Result<f64, String> {
-        let base = self.parse_unary()?;
-        self.skip_ws();
-        if self.pos + 1 < self.bytes.len()
-            && self.bytes[self.pos] == b'*'
-            && self.bytes[self.pos + 1] == b'*'
-        {
-            self.pos += 2;
-            let exp = self.parse_pow()?;
-            Ok(base.powf(exp))
-        } else {
-            Ok(base)
-        }
+        self.enter_depth()?;
+        let res = (|| {
+            let base = self.parse_unary()?;
+            self.skip_ws();
+            if self.pos + 1 < self.bytes.len()
+                && self.bytes[self.pos] == b'*'
+                && self.bytes[self.pos + 1] == b'*'
+            {
+                self.pos += 2;
+                let exp = self.parse_pow()?;
+                Ok(base.powf(exp))
+            } else {
+                Ok(base)
+            }
+        })();
+        self.leave_depth();
+        res
     }
 
     fn parse_unary(&mut self) -> Result<f64, String> {
-        self.skip_ws();
-        if self.pos < self.bytes.len() {
-            match self.bytes[self.pos] {
-                b'+' => {
-                    self.pos += 1;
-                    return self.parse_unary();
+        self.enter_depth()?;
+        let res = (|| {
+            self.skip_ws();
+            if self.pos < self.bytes.len() {
+                match self.bytes[self.pos] {
+                    b'+' => {
+                        self.pos += 1;
+                        return self.parse_unary();
+                    }
+                    b'-' => {
+                        self.pos += 1;
+                        return Ok(-self.parse_unary()?);
+                    }
+                    b'~' => {
+                        self.pos += 1;
+                        return Ok((!(self.parse_unary()? as i64)) as f64);
+                    }
+                    _ => {}
                 }
-                b'-' => {
-                    self.pos += 1;
-                    return Ok(-self.parse_unary()?);
-                }
-                b'~' => {
-                    self.pos += 1;
-                    return Ok((!(self.parse_unary()? as i64)) as f64);
-                }
-                _ => {}
             }
-        }
-        self.parse_atom()
+            self.parse_atom()
+        })();
+        self.leave_depth();
+        res
     }
 
     fn parse_atom(&mut self) -> Result<f64, String> {
@@ -761,7 +843,10 @@ impl<'a> MathParser<'a> {
             let val = self.parse_expr()?;
             self.skip_ws();
             if self.pos >= self.bytes.len() || self.bytes[self.pos] != b')' {
-                return Err(String::from("Kapanmayan parantez ')'"));
+                return Err(String::from(crate::i18n::t(
+                    "Kapanmayan parantez ')'",
+                    "Unclosed parenthesis ')'",
+                )));
             }
             self.pos += 1;
             return Ok(val);
@@ -816,7 +901,7 @@ impl<'a> MathParser<'a> {
                 .replace('_', "");
             return raw
                 .parse::<f64>()
-                .map_err(|_| format!("Geçersiz sayı: {raw}"));
+                .map_err(|_| format!("{}: {raw}", crate::i18n::t("Geçersiz sayı", "Invalid number")));
         }
 
         // Named constants
@@ -834,25 +919,37 @@ impl<'a> MathParser<'a> {
                 "kb" => Ok(1024.0),
                 "mb" => Ok(1024.0 * 1024.0),
                 "gb" => Ok(1024.0 * 1024.0 * 1024.0),
-                _ => Err(format!("Bilinmeyen sabit: {ident}")),
+                _ => Err(format!("{}: {ident}", crate::i18n::t("Bilinmeyen sabit", "Unknown constant"))),
             };
         }
 
+        let bad_ch = self
+            .src
+            .get(self.pos..)
+            .and_then(|s| s.chars().next())
+            .unwrap_or('?');
         Err(format!(
-            "Beklenmeyen karakter: '{}'",
-            self.bytes[self.pos] as char
+            "{}: '{bad_ch}'",
+            crate::i18n::t("Beklenmeyen karakter", "Unexpected character")
         ))
     }
 }
 
 pub fn eval_math_expr(expr: &str) -> Result<String, String> {
+    if expr.len() > MAX_MATH_LEN {
+        return Err(String::from(crate::i18n::t(
+            "İfade çok uzun (en fazla 512 bayt)",
+            "Expression too long (max 512 bytes)",
+        )));
+    }
     let mut parser = MathParser::new(expr);
     let val = parser.parse_expr()?;
     parser.skip_ws();
     if parser.pos < parser.bytes.len() {
+        let rem = expr.get(parser.pos..).unwrap_or("");
         return Err(format!(
-            "Beklenmeyen ifade devamı: '{}'",
-            &expr[parser.pos..]
+            "{}: '{rem}'",
+            crate::i18n::t("Beklenmeyen ifade devamı", "Unexpected trailing input")
         ));
     }
     if !val.is_finite() {
@@ -869,5 +966,41 @@ pub fn eval_math_expr(expr: &str) -> Result<String, String> {
         let formatted = format!("{val:.8}");
         let trimmed = formatted.trim_end_matches('0').trim_end_matches('.');
         Ok(format!("= {trimmed}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ps_escape_doubles_all_five_single_quotes_and_encodes_without_semicolons() {
+        let payload = "a'b\u{2018}c\u{2019}d\u{201A}e\u{201B}f; calc.exe";
+        let escaped = ps_escape_single_quoted(payload);
+        assert!(escaped.contains("''"));
+        assert!(escaped.contains("\u{2018}\u{2018}"));
+        assert!(escaped.contains("\u{2019}\u{2019}"));
+        assert!(escaped.contains("\u{201A}\u{201A}"));
+        assert!(escaped.contains("\u{201B}\u{201B}"));
+
+        let b64 = ps_encode_command(&format!("Write-Host {escaped}"));
+        assert!(!b64.contains(';'));
+        assert!(!b64.contains('\''));
+        assert!(!b64.contains('"'));
+        assert!(!b64.is_empty());
+
+        let math_script = build_external_terminal_script(ConsoleEngine::Math, "2 ** 8; calc");
+        assert!(math_script.starts_with("Write-Host '"));
+    }
+
+    #[test]
+    fn math_parser_caps_depth_and_handles_turkish_utf8_syntax_error() {
+        let deep = format!("{}1{}", "(".repeat(200), ")".repeat(200));
+        assert!(eval_math_expr(&deep).is_err());
+
+        let err = eval_math_expr("2 + ş").unwrap_err();
+        assert!(err.contains("'ş'"), "expected UTF-8 Turkish char in error: {err}");
+
+        assert!(eval_math_expr("2 ** 16").unwrap().contains("65536"));
     }
 }

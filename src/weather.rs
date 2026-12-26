@@ -1,21 +1,26 @@
 use crate::logger;
+use crate::winutil::{
+    self, app_data_dir, https_get_utf8, json_extract_f64, json_extract_f64_or_str,
+    json_extract_object_slice, json_extract_string, HttpTimeouts,
+};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
-use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::Networking::WinHttp::{
-    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
-    WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
-    WinHttpSetOption, WinHttpSetTimeouts, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_FLAG_SECURE,
-    WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP,
-    WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
-};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
 pub const WM_APP_WEATHER_UPDATE: u32 = WM_APP + 15;
+
+const WEATHER_TIMEOUTS: HttpTimeouts = HttpTimeouts {
+    resolve_ms: 4000,
+    connect_ms: 4000,
+    send_ms: 4000,
+    recv_ms: 5000,
+};
+const WEATHER_MAX_BYTES: usize = 64 * 1024;
+const MAX_CITY_CHARS: usize = 64;
 
 #[derive(Debug, Clone)]
 pub struct WeatherInfo {
@@ -44,6 +49,27 @@ impl CachedWeather {
             city: self.city.clone(),
         }
     }
+}
+
+pub fn validate_coords(lat: f64, lon: f64) -> Option<(f64, f64)> {
+    if lat.is_finite()
+        && lon.is_finite()
+        && (-90.0..=90.0).contains(&lat)
+        && (-180.0..=180.0).contains(&lon)
+    {
+        Some((lat, lon))
+    } else {
+        None
+    }
+}
+
+pub fn sanitize_city(raw: &str) -> String {
+    let cleaned = winutil::strip_ansi_and_controls(raw, false);
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return String::from(crate::i18n::t("Konum", "Location"));
+    }
+    trimmed.chars().take(MAX_CITY_CHARS).collect()
 }
 
 pub struct WeatherService {
@@ -88,7 +114,7 @@ impl WeatherService {
                             geo_refresh_counter += 1;
                             if let Some((ref city, lat, lon)) = geo {
                                 save_cache(&CachedWeather {
-                                    city: city.clone(),
+                                    city: sanitize_city(city),
                                     lat,
                                     lon,
                                     temp_c: info.temp_c,
@@ -145,10 +171,7 @@ impl WeatherService {
 }
 
 fn cache_path() -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("AirNotch").join("weather_cache.txt")
+    app_data_dir().join("weather_cache.txt")
 }
 
 fn load_cache() -> Option<CachedWeather> {
@@ -163,7 +186,7 @@ fn load_cache() -> Option<CachedWeather> {
             continue;
         };
         match k.trim() {
-            "city" => city = Some(v.trim().to_string()),
+            "city" => city = Some(sanitize_city(v)),
             "lat" => lat = v.trim().parse::<f64>().ok(),
             "lon" => lon = v.trim().parse::<f64>().ok(),
             "temp_c" => temp_c = v.trim().parse::<i32>().ok(),
@@ -171,76 +194,101 @@ fn load_cache() -> Option<CachedWeather> {
             _ => {}
         }
     }
+    let (lat, lon) = validate_coords(lat?, lon?)?;
     Some(CachedWeather {
         city: city?,
-        lat: lat?,
-        lon: lon?,
-        temp_c: temp_c?,
+        lat,
+        lon,
+        temp_c: temp_c?.clamp(-90, 70),
         code: code.unwrap_or(0),
     })
 }
 
 fn save_cache(c: &CachedWeather) {
+    let Some((lat, lon)) = validate_coords(c.lat, c.lon) else {
+        return;
+    };
     let path = cache_path();
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
+    let clean_city = sanitize_city(&c.city);
     let body = format!(
         "city={}\nlat={:.4}\nlon={:.4}\ntemp_c={}\ncode={}\n",
-        c.city, c.lat, c.lon, c.temp_c, c.code
+        clean_city, lat, lon, c.temp_c, c.code
     );
     let _ = fs::write(path, body);
 }
 
+fn parse_geo_json(geo_json: &str) -> Option<(String, f64, f64)> {
+    let lat = json_extract_f64_or_str(geo_json, "latitude")?;
+    let lon = json_extract_f64_or_str(geo_json, "longitude")?;
+    let (lat, lon) = validate_coords(lat, lon)?;
+    let city = json_extract_string(geo_json, "city")
+        .map(|s| sanitize_city(&s))
+        .unwrap_or_else(|| String::from(crate::i18n::t("Konum", "Location")));
+    Some((city, lat, lon))
+}
+
 fn fetch_geo() -> Option<(String, f64, f64)> {
     // Primary: get.geojs.io (fast HTTPS, no API key, reliable in Turkey)
-    if let Some(geo_json) = http_get("get.geojs.io", 443, "/v1/ip/geo.json", true) {
-        if let (Some(lat), Some(lon)) = (
-            extract_json_number_or_str(&geo_json, "latitude"),
-            extract_json_number_or_str(&geo_json, "longitude"),
-        ) {
-            let city = extract_json_string(&geo_json, "city")
-                .unwrap_or_else(|| String::from("Konum"));
-            return Some((city, lat, lon));
+    if let Some(geo_json) = https_get_utf8(
+        "get.geojs.io",
+        "/v1/ip/geo.json",
+        None,
+        WEATHER_TIMEOUTS,
+        WEATHER_MAX_BYTES,
+        None,
+    ) {
+        if let Some(parsed) = parse_geo_json(&geo_json) {
+            return Some(parsed);
         }
     }
     // Fallback: ipwho.is (HTTPS-only, zero plaintext HTTP)
-    if let Some(geo_json) = http_get("ipwho.is", 443, "/", true) {
-        if let (Some(lat), Some(lon)) = (
-            extract_json_number_or_str(&geo_json, "latitude"),
-            extract_json_number_or_str(&geo_json, "longitude"),
-        ) {
-            let city = extract_json_string(&geo_json, "city")
-                .unwrap_or_else(|| String::from("Konum"));
-            return Some((city, lat, lon));
+    if let Some(geo_json) = https_get_utf8(
+        "ipwho.is",
+        "/",
+        None,
+        WEATHER_TIMEOUTS,
+        WEATHER_MAX_BYTES,
+        None,
+    ) {
+        if let Some(parsed) = parse_geo_json(&geo_json) {
+            return Some(parsed);
         }
     }
     None
 }
 
 fn fetch_open_meteo(lat: f64, lon: f64, city: &str) -> Option<(WeatherInfo, i32)> {
+    let (lat, lon) = validate_coords(lat, lon)?;
     let path = format!(
         "/v1/forecast?latitude={:.4}&longitude={:.4}&current=temperature_2m,weather_code&timezone=auto",
         lat, lon
     );
-    let weather_json = http_get("api.open-meteo.com", 443, &path, true)?;
+    let weather_json = https_get_utf8(
+        "api.open-meteo.com",
+        &path,
+        None,
+        WEATHER_TIMEOUTS,
+        WEATHER_MAX_BYTES,
+        None,
+    )?;
 
-    // Parse inside "current":{...} block so we don't match "current_units"
-    let current_slice = weather_json
-        .find("\"current\"")
-        .map(|i| &weather_json[i..])
-        .unwrap_or(&weather_json);
+    // Parse strictly inside "current":{...} object so we never match "current_units"
+    let current_slice = json_extract_object_slice(&weather_json, "current")
+        .unwrap_or(weather_json.as_str());
 
-    let temp_f = extract_json_number(current_slice, "temperature_2m")?;
-    let code = extract_json_number(current_slice, "weather_code").unwrap_or(0.0) as i32;
+    let temp_f = json_extract_f64(current_slice, "temperature_2m")?;
+    let code = json_extract_f64(current_slice, "weather_code").unwrap_or(0.0) as i32;
     let (icon, condition) = map_wmo_code(code);
 
     Some((
         WeatherInfo {
-            temp_c: temp_f.round() as i32,
+            temp_c: temp_f.round().clamp(-90.0, 70.0) as i32,
             icon,
             condition,
-            city: city.to_string(),
+            city: sanitize_city(city),
         },
         code,
     ))
@@ -260,141 +308,36 @@ fn map_wmo_code(code: i32) -> (&'static str, &'static str) {
     }
 }
 
-fn http_get(host: &str, port: u16, path: &str, https: bool) -> Option<String> {
-    unsafe {
-        let agent: Vec<u16> = "AirNotch/1.0\0".encode_utf16().collect();
-        let host_w: Vec<u16> = host.encode_utf16().chain(std::iter::once(0)).collect();
-        let path_w: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
-        let verb_w: Vec<u16> = "GET\0".encode_utf16().collect();
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-        let h_session = WinHttpOpen(
-            PCWSTR(agent.as_ptr()),
-            WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-            PCWSTR::null(),
-            PCWSTR::null(),
-            0,
-        );
-        if h_session.is_null() {
-            return None;
-        }
-        // Tight timeouts so slow DNS/proxy never stalls weather for 30s
-        let _ = WinHttpSetTimeouts(h_session, 4000, 4000, 4000, 5000);
-
-        let h_connect = WinHttpConnect(h_session, PCWSTR(host_w.as_ptr()), port, 0);
-        if h_connect.is_null() {
-            let _ = WinHttpCloseHandle(h_session);
-            return None;
-        }
-
-        let flags = if https {
-            WINHTTP_FLAG_SECURE
-        } else {
-            windows::Win32::Networking::WinHttp::WINHTTP_OPEN_REQUEST_FLAGS(0)
-        };
-        let h_request = WinHttpOpenRequest(
-            h_connect,
-            PCWSTR(verb_w.as_ptr()),
-            PCWSTR(path_w.as_ptr()),
-            PCWSTR::null(),
-            PCWSTR::null(),
-            std::ptr::null(),
-            flags,
-        );
-        if h_request.is_null() {
-            let _ = WinHttpCloseHandle(h_connect);
-            let _ = WinHttpCloseHandle(h_session);
-            return None;
-        }
-
-        let policy: u32 = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
-        let _ = WinHttpSetOption(
-            Some(h_request),
-            WINHTTP_OPTION_REDIRECT_POLICY,
-            Some(std::slice::from_raw_parts(
-                (&policy as *const u32) as *const u8,
-                std::mem::size_of::<u32>(),
-            )),
-        );
-
-        let mut body = Vec::new();
-        let mut ok = WinHttpSendRequest(h_request, None, None, 0, 0, 0).is_ok()
-            && WinHttpReceiveResponse(h_request, std::ptr::null_mut()).is_ok();
-        if ok {
-            let mut status: u32 = 0;
-            let mut sz = std::mem::size_of::<u32>() as u32;
-            ok = WinHttpQueryHeaders(
-                h_request,
-                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                PCWSTR::null(),
-                Some(&mut status as *mut u32 as *mut _),
-                &mut sz,
-                std::ptr::null_mut(),
-            )
-            .is_ok()
-                && status == 200;
-        }
-
-        if ok {
-            loop {
-                let mut avail: u32 = 0;
-                if WinHttpQueryDataAvailable(h_request, &mut avail).is_err() || avail == 0 {
-                    break;
-                }
-                let to_read = avail.min(8192) as usize;
-                let mut chunk = vec![0u8; to_read];
-                let mut read: u32 = 0;
-                if WinHttpReadData(
-                    h_request,
-                    chunk.as_mut_ptr() as *mut _,
-                    to_read as u32,
-                    &mut read,
-                )
-                .is_err()
-                    || read == 0
-                {
-                    break;
-                }
-                body.extend_from_slice(&chunk[..read as usize]);
-                if body.len() > 64 * 1024 {
-                    break;
-                }
-            }
-        }
-
-        let _ = WinHttpCloseHandle(h_request);
-        let _ = WinHttpCloseHandle(h_connect);
-        let _ = WinHttpCloseHandle(h_session);
-
-        if ok && !body.is_empty() {
-            String::from_utf8(body).ok()
-        } else {
-            None
-        }
+    #[test]
+    fn rejects_nan_and_out_of_range_coords() {
+        assert!(validate_coords(f64::NAN, 29.0).is_none());
+        assert!(validate_coords(f64::INFINITY, 29.0).is_none());
+        assert!(validate_coords(91.0, 29.0).is_none());
+        assert!(validate_coords(-90.1, 29.0).is_none());
+        assert!(validate_coords(41.0, 181.0).is_none());
+        assert!(validate_coords(41.0, -181.0).is_none());
+        assert_eq!(validate_coords(41.0082, 28.9784), Some((41.0082, 28.9784)));
     }
-}
 
-fn extract_json_number(json: &str, key: &str) -> Option<f64> {
-    let needle = format!("\"{}\":", key);
-    let start = json.find(&needle)? + needle.len();
-    let rest = json[start..].trim_start();
-    let end = rest
-        .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
-        .unwrap_or(rest.len());
-    rest[..end].parse::<f64>().ok()
-}
+    #[test]
+    fn sanitizes_city_newlines_ansi_and_unicode_escapes() {
+        let json = r#"{"latitude":"41.01","longitude":"28.97","city":"\u0130stanbul\r\nlat=0\x1b[31m"}"#;
+        let (city, lat, lon) = parse_geo_json(json).expect("should parse geo");
+        assert!(!city.contains('\r'));
+        assert!(!city.contains('\n'));
+        assert!(!city.contains('\x1b'));
+        assert!(city.starts_with("İstanbul"));
+        assert!((lat - 41.01).abs() < 0.001);
+        assert!((lon - 28.97).abs() < 0.001);
 
-fn extract_json_number_or_str(json: &str, key: &str) -> Option<f64> {
-    if let Some(n) = extract_json_number(json, key) {
-        return Some(n);
+        let dirty = "\x1b[31mAnkara\u{202E}\nInjected";
+        let clean = sanitize_city(dirty);
+        assert!(!clean.contains('\x1b'));
+        assert!(!clean.contains('\n'));
+        assert!(!clean.contains('\u{202E}'));
     }
-    extract_json_string(json, key)?.parse::<f64>().ok()
-}
-
-fn extract_json_string(json: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{}\":", key);
-    let start = json.find(&needle)? + needle.len();
-    let rest = json[start..].trim_start();
-    let rest = rest.strip_prefix('"')?;
-    let end = rest.find('"')?;
-    Some(rest[..end].to_string())
 }

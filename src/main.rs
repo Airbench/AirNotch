@@ -26,6 +26,7 @@ mod updater;
 mod volume;
 mod vsync;
 mod weather;
+mod winutil;
 
 use captions::{CaptionsController, WM_APP_CAPTIONS_UPDATE};
 use clipboard::ClipboardHistory;
@@ -66,7 +67,8 @@ use windows::Win32::Foundation::{
     GetLastError, BOOL, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
-    CreateRectRgn, EnumDisplayMonitors, GetMonitorInfoW, SetWindowRgn, HDC, HMONITOR, MONITORINFO,
+    CreateRectRgn, DeleteObject, EnumDisplayMonitors, GetMonitorInfoW, SetWindowRgn, HDC, HMONITOR,
+    MONITORINFO,
 };
 use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
 use windows::Win32::System::LibraryLoader::{
@@ -257,7 +259,7 @@ fn main() -> windows::core::Result<()> {
             }
         };
         renderer.monitors_cache = all_monitors_with_hz();
-        renderer.active_refresh_hz = mon_hz;
+        renderer.set_refresh_hz(mon_hz);
         renderer.sync_geometry_config(&config);
         let vsync = VsyncPacer::new(hwnd, init_hmon, mon_hz);
         let media = MediaController::start(hwnd);
@@ -936,6 +938,7 @@ unsafe extern "system" fn wnd_proc(
                         s.renderer.set_cursor_down(false);
                         if s.dragging_seek.is_none()
                             && s.dragging_volume.is_none()
+                            && s.dragging_app_vol.is_none()
                             && !s.dragging_master_vol
                             && !s.dragging_hud_vol
                             && s.dragging_eq_band.is_none()
@@ -1258,7 +1261,7 @@ unsafe extern "system" fn wnd_proc(
                             s.renderer.hit_test_screenshot_action(x, y)
                         {
                             if save_desktop {
-                                let desktop = resolve_desktop_dir();
+                                let desktop = winutil::resolve_desktop_dir();
                                 if let Some(saved) = s.clipboard.save_image_file(clip_id, &desktop) {
                                     let fname = saved
                                         .file_name()
@@ -1407,7 +1410,7 @@ unsafe extern "system" fn wnd_proc(
                                         s.mon_rect = mr;
                                         s.win_origin = (win_x, mr.top);
                                         s.vsync.set_monitor(hmon, hz);
-                                        s.renderer.active_refresh_hz = hz;
+                                        s.renderer.set_refresh_hz(hz);
                                         move_window_to = Some((win_x, mr.top));
                                     }
                                     SettingsClick::ToggleFollowMouseMonitor => {
@@ -1697,6 +1700,8 @@ unsafe extern "system" fn wnd_proc(
                                                 s.config.usb_popup_enabled,
                                             );
                                             apply_streamer_mode(hwnd, s.config.streamer_mode);
+                                            register_toggle_hotkey(hwnd, &s.config.hotkey_mode);
+                                            set_autostart(s.config.start_with_windows);
                                             s.renderer.sync_geometry_config(&s.config);
                                         }
                                         s.renderer.settings_feedback = Some((
@@ -1718,6 +1723,8 @@ unsafe extern "system" fn wnd_proc(
                                             s.config.usb_popup_enabled,
                                         );
                                         apply_streamer_mode(hwnd, s.config.streamer_mode);
+                                        register_toggle_hotkey(hwnd, &s.config.hotkey_mode);
+                                        set_autostart(s.config.start_with_windows);
                                         s.renderer.sync_geometry_config(&s.config);
                                         s.renderer.settings_feedback = Some((
                                             crate::i18n::t("Tüm ayarlar varsayılana sıfırlandı ✓", "All settings reset to default ✓").to_string(),
@@ -1751,7 +1758,7 @@ unsafe extern "system" fn wnd_proc(
                                             });
                                             s.config.save();
                                             s.hud.push_toast(
-                                                String::from("Komut Sabitlendi ✓"),
+                                                String::from(crate::i18n::t("Komut Sabitlendi ✓", "Command Pinned ✓")),
                                                 String::from(crate::i18n::t("Üst satırdan tek tıkla çalıştırabilirsin", "Run it anytime with one click above")),
                                             );
                                         }
@@ -2352,7 +2359,7 @@ unsafe extern "system" fn wnd_proc(
                                         s.mon_rect = mr;
                                         s.win_origin = (win_x, mr.top);
                                         s.vsync.set_monitor(hmon, hz);
-                                        s.renderer.active_refresh_hz = hz;
+                                        s.renderer.set_refresh_hz(hz);
                                         follow_move = Some((win_x, mr.top));
                                     }
                                 }
@@ -3165,6 +3172,7 @@ unsafe extern "system" fn wnd_proc(
             let _ = UnregisterHotKey(hwnd, HOTKEY_LYRICS);
             let _ = UnregisterHotKey(hwnd, HOTKEY_CAPTIONS);
             let _ = KillTimer(hwnd, TIMER_FULLSCREEN);
+            let _ = KillTimer(hwnd, TIMER_HOVER_DELAY);
             APP_STATE.with(|cell| {
                 if let Ok(mut guard) = cell.try_borrow_mut() {
                     *guard = None;
@@ -3185,8 +3193,11 @@ fn sync_window_region(hwnd: HWND, last: &mut RECT, target: RECT) {
     unsafe {
         let hrgn = CreateRectRgn(target.left, target.top, target.right, target.bottom);
         if !hrgn.is_invalid() {
-            // Windows takes ownership of hrgn when SetWindowRgn succeeds
-            let _ = SetWindowRgn(hwnd, hrgn, false);
+            // Windows takes ownership of hrgn ONLY when SetWindowRgn succeeds (non-zero);
+            // otherwise we must free hrgn to avoid a GDI handle leak.
+            if SetWindowRgn(hwnd, hrgn, false) == 0 {
+                let _ = DeleteObject(hrgn);
+            }
         }
     }
 }
@@ -3519,6 +3530,7 @@ fn compute_mode(s: &AppState, media: &media::MediaState) -> IslandMode {
         || s.pinned_expanded
         || s.dragging_seek.is_some()
         || s.dragging_volume.is_some()
+        || s.dragging_app_vol.is_some()
         || s.dragging_master_vol
         || s.dragging_eq_band.is_some()
         || s.dragging_visual_slider.is_some()
@@ -3753,24 +3765,6 @@ unsafe extern "system" fn enum_mon_proc(
     BOOL(1)
 }
 
-fn resolve_desktop_dir() -> std::path::PathBuf {
-    let profile = std::env::var_os("USERPROFILE")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from("."));
-    let candidates = [
-        profile.join("OneDrive").join("Masaüstü"),
-        profile.join("OneDrive").join("Desktop"),
-        profile.join("Desktop"),
-        profile.join("Masaüstü"),
-    ];
-    for c in candidates {
-        if c.exists() {
-            return c;
-        }
-    }
-    profile.join("Desktop")
-}
-
 fn execute_power_action(action: PowerAction, s: &mut AppState) {
     use std::os::windows::process::CommandExt;
     use windows::Win32::System::Power::{
@@ -3778,16 +3772,17 @@ fn execute_power_action(action: PowerAction, s: &mut AppState) {
         ES_SYSTEM_REQUIRED,
     };
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let shutdown_exe = winutil::system32_exe("shutdown.exe");
     logger::info("power", format!("Güç eylemi çalıştırılıyor: {:?}", action));
     match action {
         PowerAction::Shutdown => {
-            let _ = std::process::Command::new("shutdown")
+            let _ = std::process::Command::new(&shutdown_exe)
                 .args(["/s", "/t", "0"])
                 .creation_flags(CREATE_NO_WINDOW)
                 .spawn();
         }
         PowerAction::Restart => {
-            let _ = std::process::Command::new("shutdown")
+            let _ = std::process::Command::new(&shutdown_exe)
                 .args(["/r", "/t", "0"])
                 .creation_flags(CREATE_NO_WINDOW)
                 .spawn();
@@ -3815,7 +3810,7 @@ fn execute_power_action(action: PowerAction, s: &mut AppState) {
             });
         }
         PowerAction::Lock => {
-            let _ = std::process::Command::new("rundll32.exe")
+            let _ = std::process::Command::new(winutil::system32_exe("rundll32.exe"))
                 .args(["user32.dll,LockWorkStation"])
                 .creation_flags(CREATE_NO_WINDOW)
                 .spawn();
@@ -3831,14 +3826,14 @@ fn execute_power_action(action: PowerAction, s: &mut AppState) {
             }
             s.hud.push_toast(
                 String::from(if s.renderer.caffeine_on {
-                    "Uyanık Tut Açık ☕"
+                    crate::i18n::t("Uyanık Tut Açık ☕", "Keep Awake On ☕")
                 } else {
-                    "Uyanık Tut Kapalı"
+                    crate::i18n::t("Uyanık Tut Kapalı", "Keep Awake Off")
                 }),
                 String::from(if s.renderer.caffeine_on {
-                    "Ekran ve uyku modu engellendi"
+                    crate::i18n::t("Ekran ve uyku modu engellendi", "Display and sleep prevented")
                 } else {
-                    "Normal güç ayarlarına dönüldü"
+                    crate::i18n::t("Normal güç ayarlarına dönüldü", "Returned to normal power settings")
                 }),
             );
         }
@@ -3858,31 +3853,40 @@ fn execute_power_action(action: PowerAction, s: &mut AppState) {
                 }
             };
             // Always cancel any existing Windows shutdown timer first
-            let _ = std::process::Command::new("shutdown")
+            let _ = std::process::Command::new(&shutdown_exe)
                 .arg("/a")
                 .creation_flags(CREATE_NO_WINDOW)
                 .status();
             if let Some(mins) = next_mins {
                 let secs = (mins * 60).to_string();
-                let _ = std::process::Command::new("shutdown")
+                let _ = std::process::Command::new(&shutdown_exe)
                     .args(["/s", "/t", &secs])
                     .creation_flags(CREATE_NO_WINDOW)
                     .spawn();
                 s.renderer.shutdown_timer_end = Some(Instant::now() + Duration::from_secs(mins * 60));
                 let label = if mins >= 60 {
-                    format!("{} saat", mins / 60)
+                    format!("{} {}", mins / 60, crate::i18n::t("saat", "hr"))
                 } else {
-                    format!("{mins} dakika")
+                    format!("{mins} {}", crate::i18n::t("dakika", "min"))
                 };
                 s.hud.push_toast(
-                    format!("Zamanlı Kapatma · {label}"),
-                    String::from("Süre dolunca bilgisayar kapanacak"),
+                    format!("{} · {label}", crate::i18n::t("Zamanlı Kapatma", "Shutdown Timer")),
+                    String::from(crate::i18n::t(
+                        "Süre dolunca bilgisayar kapanacak",
+                        "PC will shut down when timer ends",
+                    )),
                 );
             } else {
                 s.renderer.shutdown_timer_end = None;
                 s.hud.push_toast(
-                    String::from("Zamanlı Kapatma İptal ✓"),
-                    String::from("Otomatik kapatma kaldırıldı"),
+                    String::from(crate::i18n::t(
+                        "Zamanlı Kapatma İptal ✓",
+                        "Shutdown Timer Cancelled ✓",
+                    )),
+                    String::from(crate::i18n::t(
+                        "Otomatik kapatma kaldırıldı",
+                        "Scheduled shutdown removed",
+                    )),
                 );
             }
         }

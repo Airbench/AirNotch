@@ -1,5 +1,6 @@
 use crate::logger;
 use crate::shelf::extract_shell_icon_bgra;
+use crate::winutil::{self, ComGuard, LoadedLibrary};
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::io::{Read, Seek, SeekFrom};
@@ -24,9 +25,7 @@ use windows::Win32::Storage::FileSystem::{
     FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
 use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
-use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED, STGM_READ,
-};
+use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL, STGM_READ};
 use windows::Win32::System::Power::{
     CallNtPowerInformation, GetSystemPowerStatus, SystemBatteryState, SYSTEM_POWER_STATUS,
 };
@@ -629,7 +628,7 @@ impl SystemHud {
             }
         }
         thread::spawn(move || unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let _com = ComGuard::init_mta();
             apply_app_session_volume(pid, Some(pct), None);
         });
     }
@@ -646,7 +645,7 @@ impl SystemHud {
             s.muted
         };
         thread::spawn(move || unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let _com = ComGuard::init_mta();
             apply_app_session_volume(pid, None, Some(next_mute));
         });
     }
@@ -665,7 +664,7 @@ impl SystemHud {
         let active = Arc::clone(&self.active);
         let hwnd_raw = self.hwnd_raw;
         thread::spawn(move || unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let _com = ComGuard::init_mta();
             if set_default_audio_endpoint(&chosen.id) {
                 logger::info("hud", format!("Ses çıkışı seçildi: {}", chosen.name));
                 push_hud(
@@ -703,7 +702,7 @@ impl SystemHud {
                 return (first.name.clone(), first.is_headphone, 0, total);
             }
         }
-        (String::from("Ses Çıkışı"), false, 0, 0)
+        (String::from(crate::i18n::t("Ses Çıkışı", "Audio Output")), false, 0, 0)
     }
 
     #[allow(dead_code)]
@@ -729,7 +728,7 @@ impl SystemHud {
         let active = Arc::clone(&self.active);
         let hwnd_raw = self.hwnd_raw;
         thread::spawn(move || unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let _com = ComGuard::init_mta();
             if set_default_audio_endpoint(&next_dev.id) {
                 logger::info("hud", format!("Ses çıkışı değiştirildi: {}", next_dev.name));
                 push_hud(
@@ -763,7 +762,7 @@ impl SystemHud {
             Duration::from_millis(1600),
         );
         thread::spawn(move || unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let _com = ComGuard::init_mta();
             if let Ok(enumerator) =
                 CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
             {
@@ -812,7 +811,7 @@ impl SystemHud {
             }
         }
         thread::spawn(move || unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let _com = ComGuard::init_mta();
             if let Ok(enumerator) =
                 CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
             {
@@ -837,7 +836,7 @@ impl SystemHud {
             return;
         };
         thread::spawn(move || unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let _com = ComGuard::init_mta();
             if let Ok(enumerator) =
                 CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
             {
@@ -1091,7 +1090,10 @@ fn process_friendly_name_and_path(pid: u32) -> Option<(String, String)> {
             .file_stem()
             .and_then(|s| s.to_str())?
             .trim();
-        if stem.is_empty() || stem.eq_ignore_ascii_case("dynamic_island") {
+        if stem.is_empty()
+            || stem.eq_ignore_ascii_case("dynamic_island")
+            || stem.eq_ignore_ascii_case("airnotch")
+        {
             return None;
         }
         let pretty = match stem.to_ascii_lowercase().as_str() {
@@ -1301,15 +1303,17 @@ fn read_charge_mins_to_full() -> Option<u32> {
 }
 
 pub fn format_charge_eta_tr(mins: u32) -> String {
+    let m_u = crate::i18n::t("dk", "m");
+    let h_u = crate::i18n::t("sa", "h");
     if mins < 60 {
-        format!("~{} dk", mins.max(1))
+        format!("~{} {m_u}", mins.max(1))
     } else {
         let h = mins / 60;
         let m = mins % 60;
         if m == 0 {
-            format!("~{} sa", h)
+            format!("~{h} {h_u}")
         } else {
-            format!("~{} sa {} dk", h, m)
+            format!("~{h} {h_u} {m} {m_u}")
         }
     }
 }
@@ -1573,8 +1577,6 @@ fn set_radio_kind_state(target_kind: RadioKind, on: bool) -> bool {
 /// Returns a map keyed by lowercase 12-hex MAC address AND lowercase device name -> battery %.
 fn read_pnp_bluetooth_batteries() -> HashMap<String, u8> {
     use windows::core::PCSTR;
-    use windows::Win32::Foundation::FreeLibrary;
-    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -1600,13 +1602,13 @@ fn read_pnp_bluetooth_batteries() -> HashMap<String, u8> {
 
     let mut out = HashMap::new();
     unsafe {
-        let Ok(hmod) = LoadLibraryW(w!("cfgmgr32.dll")) else {
+        let Some(lib) = LoadedLibrary::load(w!("cfgmgr32.dll")) else {
             return out;
         };
-        let p_size = GetProcAddress(hmod, PCSTR(b"CM_Get_Device_ID_List_SizeW\0".as_ptr()));
-        let p_list = GetProcAddress(hmod, PCSTR(b"CM_Get_Device_ID_ListW\0".as_ptr()));
-        let p_loc = GetProcAddress(hmod, PCSTR(b"CM_Locate_DevNodeW\0".as_ptr()));
-        let p_prop = GetProcAddress(hmod, PCSTR(b"CM_Get_DevNode_PropertyW\0".as_ptr()));
+        let p_size = lib.get_proc(PCSTR(b"CM_Get_Device_ID_List_SizeW\0".as_ptr()));
+        let p_list = lib.get_proc(PCSTR(b"CM_Get_Device_ID_ListW\0".as_ptr()));
+        let p_loc = lib.get_proc(PCSTR(b"CM_Locate_DevNodeW\0".as_ptr()));
+        let p_prop = lib.get_proc(PCSTR(b"CM_Get_DevNode_PropertyW\0".as_ptr()));
 
         if let (Some(f_size), Some(f_list), Some(f_loc), Some(f_prop)) = (p_size, p_list, p_loc, p_prop) {
             let get_size: FnGetListSize = std::mem::transmute(f_size);
@@ -1672,7 +1674,6 @@ fn read_pnp_bluetooth_batteries() -> HashMap<String, u8> {
                 }
             }
         }
-        let _ = FreeLibrary(hmod);
     }
     out
 }
@@ -1916,8 +1917,21 @@ fn extract_toasts_from_bytes(bytes: &[u8]) -> Vec<(u64, String, String, String)>
         if let Ok(xml) = std::str::from_utf8(xml_slice) {
             let texts = extract_xml_text_nodes(xml);
             if let Some(first) = texts.first() {
-                let title = first.clone();
-                let body = texts.get(1).cloned().unwrap_or_default();
+                let title: String = winutil::strip_ansi_and_controls(first, false)
+                    .trim()
+                    .chars()
+                    .take(128)
+                    .collect();
+                let body: String = texts
+                    .get(1)
+                    .map(|b| {
+                        winutil::strip_ansi_and_controls(b, false)
+                            .trim()
+                            .chars()
+                            .take(256)
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 let app = infer_toast_app(xml);
                 if !title.is_empty() {
                     let h = fnv1a_64(format!("{app}|{title}|{body}").as_bytes());
@@ -2062,7 +2076,7 @@ impl DownloadTracker {
                 let fname = path
                     .file_stem()
                     .and_then(|s| s.to_str())
-                    .unwrap_or("İndirme")
+                    .unwrap_or_else(|| crate::i18n::t("İndirme", "Download"))
                     .to_string();
                 let cand = ActiveDownload {
                     filename: shorten_device_name(&fname),
@@ -2184,7 +2198,7 @@ fn prettify_consent_app_name(raw: &str) -> String {
     let base = last_seg.split('_').next().unwrap_or(last_seg);
     let base = base.rsplit('.').next().unwrap_or(base);
     match base.to_ascii_lowercase().as_str() {
-        "windowscamera" | "camera" => String::from("Kamera"),
+        "windowscamera" | "camera" => String::from(crate::i18n::t("Kamera", "Camera")),
         "discord" => String::from("Discord"),
         "teams" | "ms-teams" => String::from("Teams"),
         "zoom" => String::from("Zoom"),
@@ -2198,10 +2212,29 @@ fn prettify_consent_app_name(raw: &str) -> String {
             let mut chars = base.chars();
             match chars.next() {
                 Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-                None => String::from("Uygulama"),
+                None => String::from(crate::i18n::t("Uygulama", "App")),
             }
         }
     }
+}
+
+/// Prevents cross-model BLE telemetry overwrites (e.g. a nearby Beats or AirPods Max overwriting
+/// a connected AirPods Pro's battery), while still matching generic `"AirPods"` names.
+fn apple_ble_matches_bt_name(bt_name: &str, ble_model: &str) -> bool {
+    let b = bt_name.to_ascii_lowercase();
+    let m = ble_model.to_ascii_lowercase();
+    let b_is_beats = b.contains("beats");
+    let m_is_beats = m.contains("beats");
+    if b_is_beats != m_is_beats {
+        return false;
+    }
+    if b.contains("max") != m.contains("max") && (b.contains("max") || m.contains("max")) {
+        return false;
+    }
+    if b.contains("pro") && !m.contains("pro") {
+        return false;
+    }
+    b.contains("airpods") || b_is_beats
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2228,9 +2261,7 @@ fn run_hud_monitor(
     device_change_flag: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
 ) {
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-    }
+    let _com = ComGuard::init_mta();
 
     let mut vol_if: Option<IAudioEndpointVolume> = None;
     let mut last_vol = read_master_volume(&mut vol_if);
@@ -2289,6 +2320,7 @@ fn run_hud_monitor(
         *g = init_radio;
     }
     let mut tick: u32 = 0;
+    let mut slow_tick: u32 = 0;
 
     logger::info(
         "hud",
@@ -2388,12 +2420,13 @@ fn run_hud_monitor(
 
         // 3. Charger / battery, Mic & Webcam privacy state & Audio output device list (every ~640ms)
         if tick % 8 == 0 {
+            slow_tick = slow_tick.wrapping_add(1);
             let mic = read_mic_state();
             let mic_changed = mic.muted != last_mic.muted || mic.in_use != last_mic.in_use;
             if let Ok(mut g) = mic_state.lock() {
                 *g = mic;
             }
-            if tick % 16 == 0 || mic_changed {
+            if slow_tick % 2 == 0 || mic_changed {
                 let cam_app = read_capability_in_use("webcam");
                 let mic_reg_app = read_capability_in_use("microphone");
                 let mic_active = mic.in_use || mic_reg_app.is_some();
@@ -2403,7 +2436,7 @@ fn run_hud_monitor(
                     mic_in_use: mic_active && !mic.muted,
                     mic_app: mic_reg_app.unwrap_or_else(|| {
                         if mic.in_use {
-                            String::from("Mikrofon")
+                            String::from(crate::i18n::t("Mikrofon", "Microphone"))
                         } else {
                             String::new()
                         }
@@ -2451,9 +2484,8 @@ fn run_hud_monitor(
             let audio_open = audio_panel_open.load(Ordering::Relaxed);
             let sys_open = system_panel_open.load(Ordering::Relaxed);
 
-            // Audio output device list: every ~640ms when Audio tab is open, ~2.5s when closed
-            // Output devices: every ~0.95s (and live when Audio panel is open) for instant headphone pop-up!
-            if audio_open || tick % 12 == 0 {
+            // Output devices: every ~1.28s (and live every ~640ms when Audio panel is open) for instant headphone pop-up!
+            if audio_open || slow_tick % 2 == 0 {
                 let (devs, def_dev) = enumerate_output_devices();
                 if let Some(ref cur) = def_dev {
                     if let Some(ref prev_id) = last_audio_dev_id {
@@ -2482,10 +2514,12 @@ fn run_hud_monitor(
                             let mut detail_bat: Option<String> = None;
                             if cl.contains("airpods") || cl.contains("beats") {
                                 if let Some(ap) = airpods_watcher.latest() {
-                                    if bat.is_none() {
-                                        bat = ap.primary_percent();
+                                    if apple_ble_matches_bt_name(&clean_name, &ap.model) {
+                                        if bat.is_none() {
+                                            bat = ap.primary_percent();
+                                        }
+                                        detail_bat = format_airpods_detail(&ap);
                                     }
-                                    detail_bat = format_airpods_detail(&ap);
                                 }
                             }
 
@@ -2733,7 +2767,7 @@ fn run_hud_monitor(
             }
 
             // General USB PnP devices (headsets, mice, keyboards, 2.4G dongles, phones/tablets)
-            if tick % 30 == 0 || device_change_flag.swap(false, Ordering::AcqRel) {
+            if slow_tick % 4 == 0 || device_change_flag.swap(false, Ordering::AcqRel) {
                 let cur_usb_devs = crate::devices::read_connected_usb_devices();
                 for (key, name) in &cur_usb_devs {
                     if !last_usb_devs.contains_key(key) {
@@ -2783,28 +2817,21 @@ fn run_hud_monitor(
                 usb_device_count.store(last_usb_devs.len() + last_usb.len(), Ordering::Relaxed);
             }
 
-            // Radio status & Bluetooth device connect/disconnect + live battery: ~2.8s
-            let bt_period = if sys_open { 24 } else { 36 };
-            if tick % bt_period == 0 {
+            // Radio status & Bluetooth device connect/disconnect + live battery: ~1.9s when open, ~3.2s idle
+            let bt_period = if sys_open { 3 } else { 5 };
+            if slow_tick % bt_period == 0 {
                 let r_st = read_radio_status();
                 if let Ok(mut g) = radio_status.lock() {
                     *g = r_st;
                 }
                 let mut cur_bt = read_connected_bluetooth_devices();
-                // Enrich ALREADY-CONNECTED Apple AirPods / Beats with live BLE L/R/Case battery.
-                // Never insert unconnected nearby devices so strangers' AirPods never trigger pop-ups.
-                let has_connected_apple_audio = cur_bt.values().any(|(name, _)| {
-                    let nl = name.to_lowercase();
-                    nl.contains("airpods") || nl.contains("beats")
-                });
-                if has_connected_apple_audio {
-                    if let Some(ap) = airpods_watcher.latest() {
-                        if let Some(pct) = ap.primary_percent() {
-                            for (name, bat) in cur_bt.values_mut() {
-                                let nl = name.to_lowercase();
-                                if nl.contains("airpods") || nl.contains("beats") {
-                                    *bat = Some(pct);
-                                }
+                // Enrich ALREADY-CONNECTED Apple AirPods / Beats with matching BLE L/R/Case battery.
+                // Never insert unconnected nearby devices or cross-overwrite mismatched Apple models.
+                if let Some(ap) = airpods_watcher.latest() {
+                    if let Some(pct) = ap.primary_percent() {
+                        for (name, bat) in cur_bt.values_mut() {
+                            if apple_ble_matches_bt_name(name, &ap.model) {
+                                *bat = Some(pct);
                             }
                         }
                     }
@@ -2840,11 +2867,10 @@ fn run_hud_monitor(
                             crate::devices::DeviceEventKind::Connected,
                             *battery,
                         );
-                        let ap_detail = if name.to_lowercase().contains("airpods") || name.to_lowercase().contains("beats") {
-                            airpods_watcher.latest().and_then(|ap| format_airpods_detail(&ap))
-                        } else {
-                            None
-                        };
+                        let ap_detail = airpods_watcher
+                            .latest()
+                            .filter(|ap| apple_ble_matches_bt_name(name, &ap.model))
+                            .and_then(|ap| format_airpods_detail(&ap));
                         push_hud(
                             hwnd_raw,
                             &active,
@@ -3002,7 +3028,7 @@ fn run_hud_monitor(
                             hwnd_raw,
                             &active,
                             HudKind::Toast {
-                                title: String::from("Pil Tam Dolu ✓"),
+                                title: String::from(crate::i18n::t("Pil Tam Dolu ✓", "Battery Full ✓")),
                                 sub: String::from(crate::i18n::t("%100 · Şarjdan çıkarabilirsiniz", "100% · You can unplug now")),
                             },
                             Duration::from_millis(3200),

@@ -151,8 +151,7 @@ fn classify_preset(g: &[f32; 5]) -> EqPreset {
 }
 
 fn eq_config_path() -> PathBuf {
-    let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(base).join("AirNotch").join("eq.txt")
+    crate::winutil::app_data_dir().join("eq.txt")
 }
 
 fn detect_equalizer_apo() -> Option<PathBuf> {

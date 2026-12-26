@@ -12,6 +12,8 @@ const APPLE_COMPANY_ID: u16 = 0x004C;
 const MIN_NEARBY_RSSI_DBM: i16 = -62;
 const TELEMETRY_TTL_SECS: u64 = 25;
 const RSSI_STICKY_SECS: u64 = 6;
+const MAX_MFR_ENTRIES: u32 = 16;
+const BLE_CALLBACK_COOLDOWN_MS: u64 = 200;
 
 fn should_replace_telemetry(
     prev_model: &str,
@@ -24,9 +26,9 @@ fn should_replace_telemetry(
         return true;
     }
     if prev_model == new_model {
-        return new_rssi >= prev_rssi - 8;
+        return new_rssi >= prev_rssi.saturating_sub(8);
     }
-    new_rssi >= prev_rssi - 3
+    new_rssi >= prev_rssi.saturating_sub(3)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +59,9 @@ impl AirPodsTelemetry {
 /// Expects payload starting with `[0x07, 0x19, ...]` (at least 16 bytes).
 pub fn parse_apple_proximity_pairing(data: &[u8]) -> Option<AirPodsTelemetry> {
     if data.len() < 16 || data[0] != 0x07 || data[1] < 0x19 {
+        return None;
+    }
+    if (data[1] as usize).checked_add(2)? > data.len() {
         return None;
     }
 
@@ -133,6 +138,9 @@ impl AirPodsWatcher {
         let latest: Arc<Mutex<Option<(AirPodsTelemetry, i16, Instant)>>> =
             Arc::new(Mutex::new(None));
         let store = Arc::clone(&latest);
+        let last_event = Arc::new(Mutex::new(
+            Instant::now() - Duration::from_millis(BLE_CALLBACK_COOLDOWN_MS),
+        ));
 
         let watcher = (|| -> windows::core::Result<BluetoothLEAdvertisementWatcher> {
             let w = BluetoothLEAdvertisementWatcher::new()?;
@@ -145,6 +153,12 @@ impl AirPodsWatcher {
                 let Some(args) = args.as_ref() else {
                     return Ok(());
                 };
+                if let Ok(mut last_t) = last_event.lock() {
+                    if last_t.elapsed() < Duration::from_millis(BLE_CALLBACK_COOLDOWN_MS) {
+                        return Ok(());
+                    }
+                    *last_t = Instant::now();
+                }
                 let rssi = args.RawSignalStrengthInDBm().unwrap_or(-127);
                 if rssi < MIN_NEARBY_RSSI_DBM {
                     return Ok(());
@@ -155,7 +169,7 @@ impl AirPodsWatcher {
                 let Ok(mfr_list) = adv.ManufacturerData() else {
                     return Ok(());
                 };
-                let count = mfr_list.Size().unwrap_or(0);
+                let count = mfr_list.Size().unwrap_or(0).min(MAX_MFR_ENTRIES);
                 for i in 0..count {
                     let Ok(item) = mfr_list.GetAt(i) else {
                         continue;
@@ -281,5 +295,19 @@ mod tests {
         assert!(should_replace_telemetry("AirPods Pro 2", -48, 2, "AirPods Pro 2", -52));
         // Stale entry (>= 6s) is always replaced
         assert!(should_replace_telemetry("AirPods Pro 2", -48, 7, "AirPods (3rd Gen)", -60));
+        // i16::MIN RSSI must never underflow
+        assert!(should_replace_telemetry("AirPods Pro 2", i16::MIN, 1, "AirPods Pro 2", -50));
+        assert!(should_replace_telemetry("AirPods Pro 2", i16::MIN, 1, "AirPods (3rd Gen)", -50));
+    }
+
+    #[test]
+    fn rejects_short_tlv_payload() {
+        // Claims TLV length 0x19 (25 bytes -> needs 27 total) but only provides 16 bytes
+        let mut short = [0u8; 16];
+        short[0] = 0x07;
+        short[1] = 0x19;
+        short[3] = 0x14;
+        short[4] = 0x20;
+        assert!(parse_apple_proximity_pairing(&short).is_none());
     }
 }

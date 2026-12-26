@@ -1,12 +1,58 @@
 use crate::sysmon::OemBrand;
+use std::cell::RefCell;
 use std::f32::consts::PI;
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW,
     D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D_POINT_2F, D2D_RECT_F,
 };
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1DeviceContext, ID2D1Factory1, ID2D1SolidColorBrush, D2D1_ELLIPSE, D2D1_ROUNDED_RECT,
+    ID2D1DeviceContext, ID2D1Factory, ID2D1Factory1, ID2D1SolidColorBrush, ID2D1StrokeStyle,
+    D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_SOLID, D2D1_ELLIPSE, D2D1_LINE_JOIN_ROUND,
+    D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
 };
+
+thread_local! {
+    static ROUND_STROKE: RefCell<Option<ID2D1StrokeStyle>> = const { RefCell::new(None) };
+}
+
+/// Initializes a shared rounded-cap/rounded-join stroke style on the UI thread for crisp vector arcs.
+pub unsafe fn init_round_stroke_style(factory: &ID2D1Factory1) {
+    let props = D2D1_STROKE_STYLE_PROPERTIES {
+        startCap: D2D1_CAP_STYLE_ROUND,
+        endCap: D2D1_CAP_STYLE_ROUND,
+        dashCap: D2D1_CAP_STYLE_ROUND,
+        lineJoin: D2D1_LINE_JOIN_ROUND,
+        miterLimit: 10.0,
+        dashStyle: D2D1_DASH_STYLE_SOLID,
+        dashOffset: 0.0,
+    };
+    if let Ok(style) = ID2D1Factory::CreateStrokeStyle(factory, &props, None) {
+        ROUND_STROKE.with(|cell| {
+            *cell.borrow_mut() = Some(style);
+        });
+    }
+}
+
+/// Releases the cached stroke style before D2D factory teardown.
+pub fn clear_round_stroke_style() {
+    ROUND_STROKE.with(|cell| {
+        *cell.borrow_mut() = None;
+    });
+}
+
+/// Normalized Apple HIG vector stroke weight (`1.55 px` on a `16 px` reference grid).
+#[inline]
+pub fn stroke_for(size: f32) -> f32 {
+    (size / 16.0) * 1.55
+}
+
+#[inline]
+fn with_round_stroke<F: FnOnce(Option<&ID2D1StrokeStyle>)>(f: F) {
+    ROUND_STROKE.with(|cell| {
+        let borrow = cell.borrow();
+        f(borrow.as_ref());
+    });
+}
 
 /// Crisp vector speaker icon with 0..3 curved waves or mute slash.
 pub unsafe fn draw_volume_icon(
@@ -56,26 +102,29 @@ pub unsafe fn draw_volume_icon(
         }
     }
 
+    let sw = stroke_for(size);
     if muted || percent == 0 {
         // Clean crisp X next to speaker
         let x1 = cx + 2.2 * s;
         let x2 = cx + 7.2 * s;
         let y1 = cy - 2.6 * s;
         let y2 = cy + 2.6 * s;
-        ctx.DrawLine(
-            D2D_POINT_2F { x: x1, y: y1 },
-            D2D_POINT_2F { x: x2, y: y2 },
-            brush,
-            1.6 * s,
-            None,
-        );
-        ctx.DrawLine(
-            D2D_POINT_2F { x: x2, y: y1 },
-            D2D_POINT_2F { x: x1, y: y2 },
-            brush,
-            1.6 * s,
-            None,
-        );
+        with_round_stroke(|st| {
+            ctx.DrawLine(
+                D2D_POINT_2F { x: x1, y: y1 },
+                D2D_POINT_2F { x: x2, y: y2 },
+                brush,
+                sw,
+                st,
+            );
+            ctx.DrawLine(
+                D2D_POINT_2F { x: x2, y: y1 },
+                D2D_POINT_2F { x: x1, y: y2 },
+                brush,
+                sw,
+                st,
+            );
+        });
         return;
     }
 
@@ -88,26 +137,28 @@ pub unsafe fn draw_volume_icon(
         1
     };
 
-    for w_idx in 0..waves {
-        let rad = (3.0 + w_idx as f32 * 2.4) * s;
-        let segs = 8;
-        let start_a = -0.68f32;
-        let end_a = 0.68f32;
-        let mut prev = D2D_POINT_2F {
-            x: cx + rad * start_a.cos(),
-            y: cy + rad * start_a.sin(),
-        };
-        for step in 1..=segs {
-            let t = step as f32 / segs as f32;
-            let a = start_a + (end_a - start_a) * t;
-            let next = D2D_POINT_2F {
-                x: cx + rad * a.cos(),
-                y: cy + rad * a.sin(),
+    with_round_stroke(|st| {
+        for w_idx in 0..waves {
+            let rad = (3.0 + w_idx as f32 * 2.4) * s;
+            let segs = 8;
+            let start_a = -0.68f32;
+            let end_a = 0.68f32;
+            let mut prev = D2D_POINT_2F {
+                x: cx + rad * start_a.cos(),
+                y: cy + rad * start_a.sin(),
             };
-            ctx.DrawLine(prev, next, brush, 1.45 * s, None);
-            prev = next;
+            for step in 1..=segs {
+                let t = step as f32 / segs as f32;
+                let a = start_a + (end_a - start_a) * t;
+                let next = D2D_POINT_2F {
+                    x: cx + rad * a.cos(),
+                    y: cy + rad * a.sin(),
+                };
+                ctx.DrawLine(prev, next, brush, sw * 0.96, st);
+                prev = next;
+            }
         }
-    }
+    });
 }
 
 /// Crisp vector battery icon with live charge fill + optional charging bolt.
@@ -138,7 +189,7 @@ pub unsafe fn draw_battery_icon(
         radiusX: 2.8 * s,
         radiusY: 2.8 * s,
     };
-    ctx.DrawRoundedRectangle(&body, outline_brush, 1.35 * s, None);
+    ctx.DrawRoundedRectangle(&body, outline_brush, stroke_for(size), None);
 
     // Positive battery terminal nub
     let nub = D2D1_ROUNDED_RECT {
@@ -229,7 +280,7 @@ pub unsafe fn draw_capslock_icon(
         radiusX: 3.5 * s,
         radiusY: 3.5 * s,
     };
-    ctx.DrawRoundedRectangle(&key, brush, 1.3 * s, None);
+    ctx.DrawRoundedRectangle(&key, brush, stroke_for(size), None);
 
     // Upward arrow head
     if let Ok(path) = factory.CreatePathGeometry() {
@@ -296,6 +347,7 @@ pub unsafe fn draw_weather_icon(
     cloud_brush: &ID2D1SolidColorBrush,
 ) {
     let s = size / 18.0;
+    let sw = stroke_for(size);
     let draw_sun = |sx: f32, sy: f32, r: f32| {
         ctx.FillEllipse(
             &D2D1_ELLIPSE {
@@ -305,22 +357,24 @@ pub unsafe fn draw_weather_icon(
             },
             sun_brush,
         );
-        for i in 0..8 {
-            let a = i as f32 * (PI / 4.0);
-            ctx.DrawLine(
-                D2D_POINT_2F {
-                    x: sx + (r + 1.5 * s) * a.cos(),
-                    y: sy + (r + 1.5 * s) * a.sin(),
-                },
-                D2D_POINT_2F {
-                    x: sx + (r + 3.2 * s) * a.cos(),
-                    y: sy + (r + 3.2 * s) * a.sin(),
-                },
-                sun_brush,
-                1.2 * s,
-                None,
-            );
-        }
+        with_round_stroke(|st| {
+            for i in 0..8 {
+                let a = i as f32 * (PI / 4.0);
+                ctx.DrawLine(
+                    D2D_POINT_2F {
+                        x: sx + (r + 1.5 * s) * a.cos(),
+                        y: sy + (r + 1.5 * s) * a.sin(),
+                    },
+                    D2D_POINT_2F {
+                        x: sx + (r + 3.2 * s) * a.cos(),
+                        y: sy + (r + 3.2 * s) * a.sin(),
+                    },
+                    sun_brush,
+                    sw * 0.95,
+                    st,
+                );
+            }
+        });
     };
 
     let draw_cloud = |kx: f32, ky: f32, scale: f32| {
@@ -379,21 +433,23 @@ pub unsafe fn draw_weather_icon(
         }
         "🌧" | "🌦" => {
             draw_cloud(cx, cy - 1.6 * s, 0.9);
-            for dx in [-3.2f32, 0.0, 3.2] {
-                ctx.DrawLine(
-                    D2D_POINT_2F {
-                        x: cx + dx * s,
-                        y: cy + 3.2 * s,
-                    },
-                    D2D_POINT_2F {
-                        x: cx + (dx - 1.0) * s,
-                        y: cy + 6.4 * s,
-                    },
-                    sun_brush,
-                    1.3 * s,
-                    None,
-                );
-            }
+            with_round_stroke(|st| {
+                for dx in [-3.2f32, 0.0, 3.2] {
+                    ctx.DrawLine(
+                        D2D_POINT_2F {
+                            x: cx + dx * s,
+                            y: cy + 3.2 * s,
+                        },
+                        D2D_POINT_2F {
+                            x: cx + (dx - 1.0) * s,
+                            y: cy + 6.4 * s,
+                        },
+                        sun_brush,
+                        sw,
+                        st,
+                    );
+                }
+            });
         }
         "❄" => {
             draw_cloud(cx, cy - 1.6 * s, 0.9);
@@ -415,7 +471,7 @@ pub unsafe fn draw_weather_icon(
     }
 }
 
-/// Crisp vector Play triangle.
+/// Crisp vector Play triangle (optically centered inside circular transport controls).
 pub unsafe fn draw_play_icon(
     ctx: &ID2D1DeviceContext,
     factory: &ID2D1Factory1,
@@ -427,19 +483,20 @@ pub unsafe fn draw_play_icon(
     let s = size / 14.0;
     if let Ok(path) = factory.CreatePathGeometry() {
         if let Ok(sink) = path.Open() {
+            // Centroid at cx + 0.0*s (shifted +0.8*s right of naive bounds for optical balance)
             sink.BeginFigure(
                 D2D_POINT_2F {
-                    x: cx - 3.6 * s,
+                    x: cx - 2.8 * s,
                     y: cy - 5.2 * s,
                 },
                 D2D1_FIGURE_BEGIN_FILLED,
             );
             sink.AddLine(D2D_POINT_2F {
-                x: cx + 5.2 * s,
+                x: cx + 5.6 * s,
                 y: cy,
             });
             sink.AddLine(D2D_POINT_2F {
-                x: cx - 3.6 * s,
+                x: cx - 2.8 * s,
                 y: cy + 5.2 * s,
             });
             sink.EndFigure(D2D1_FIGURE_END_CLOSED);
@@ -730,7 +787,7 @@ pub unsafe fn draw_repeat_icon(
     }
 }
 
-/// Crisp vector Music Note icon (for Medya tab).
+/// Crisp vector Music Note icon (for Medya tab, optically centered around cx).
 pub unsafe fn draw_music_note_icon(
     ctx: &ID2D1DeviceContext,
     cx: f32,
@@ -739,34 +796,37 @@ pub unsafe fn draw_music_note_icon(
     brush: &ID2D1SolidColorBrush,
 ) {
     let s = size / 14.0;
-    let sw = 1.45 * s;
-    // Left and right note stems
-    ctx.DrawLine(
-        D2D_POINT_2F { x: cx - 2.0 * s, y: cy + 3.2 * s },
-        D2D_POINT_2F { x: cx - 2.0 * s, y: cy - 4.2 * s },
-        brush,
-        sw,
-        None,
-    );
-    ctx.DrawLine(
-        D2D_POINT_2F { x: cx + 4.2 * s, y: cy + 2.0 * s },
-        D2D_POINT_2F { x: cx + 4.2 * s, y: cy - 5.2 * s },
-        brush,
-        sw,
-        None,
-    );
-    // Top connecting beam
-    ctx.DrawLine(
-        D2D_POINT_2F { x: cx - 2.0 * s, y: cy - 4.2 * s },
-        D2D_POINT_2F { x: cx + 4.2 * s, y: cy - 5.2 * s },
-        brush,
-        2.0 * s,
-        None,
-    );
+    let sw = stroke_for(size);
+    let ox = 0.5 * s;
+    with_round_stroke(|st| {
+        // Left and right note stems
+        ctx.DrawLine(
+            D2D_POINT_2F { x: cx - 2.0 * s + ox, y: cy + 3.2 * s },
+            D2D_POINT_2F { x: cx - 2.0 * s + ox, y: cy - 4.2 * s },
+            brush,
+            sw,
+            st,
+        );
+        ctx.DrawLine(
+            D2D_POINT_2F { x: cx + 4.2 * s + ox, y: cy + 2.0 * s },
+            D2D_POINT_2F { x: cx + 4.2 * s + ox, y: cy - 5.2 * s },
+            brush,
+            sw,
+            st,
+        );
+        // Top connecting beam
+        ctx.DrawLine(
+            D2D_POINT_2F { x: cx - 2.0 * s + ox, y: cy - 4.2 * s },
+            D2D_POINT_2F { x: cx + 4.2 * s + ox, y: cy - 5.2 * s },
+            brush,
+            sw * 1.35,
+            st,
+        );
+    });
     // Two note heads
     ctx.FillEllipse(
         &D2D1_ELLIPSE {
-            point: D2D_POINT_2F { x: cx - 3.6 * s, y: cy + 3.4 * s },
+            point: D2D_POINT_2F { x: cx - 3.6 * s + ox, y: cy + 3.4 * s },
             radiusX: 2.2 * s,
             radiusY: 1.7 * s,
         },
@@ -774,7 +834,7 @@ pub unsafe fn draw_music_note_icon(
     );
     ctx.FillEllipse(
         &D2D1_ELLIPSE {
-            point: D2D_POINT_2F { x: cx + 2.6 * s, y: cy + 2.2 * s },
+            point: D2D_POINT_2F { x: cx + 2.6 * s + ox, y: cy + 2.2 * s },
             radiusX: 2.2 * s,
             radiusY: 1.7 * s,
         },
@@ -791,33 +851,35 @@ pub unsafe fn draw_clock_icon(
     brush: &ID2D1SolidColorBrush,
 ) {
     let s = size / 14.0;
-    let sw = 1.4 * s;
-    ctx.DrawEllipse(
-        &D2D1_ELLIPSE {
-            point: D2D_POINT_2F { x: cx, y: cy },
-            radiusX: 5.4 * s,
-            radiusY: 5.4 * s,
-        },
-        brush,
-        sw,
-        None,
-    );
-    // Vertical 12 o'clock hand
-    ctx.DrawLine(
-        D2D_POINT_2F { x: cx, y: cy },
-        D2D_POINT_2F { x: cx, y: cy - 3.0 * s },
-        brush,
-        sw,
-        None,
-    );
-    // Right-downward hand
-    ctx.DrawLine(
-        D2D_POINT_2F { x: cx, y: cy },
-        D2D_POINT_2F { x: cx + 2.4 * s, y: cy + 1.4 * s },
-        brush,
-        sw,
-        None,
-    );
+    let sw = stroke_for(size);
+    with_round_stroke(|st| {
+        ctx.DrawEllipse(
+            &D2D1_ELLIPSE {
+                point: D2D_POINT_2F { x: cx, y: cy },
+                radiusX: 5.4 * s,
+                radiusY: 5.4 * s,
+            },
+            brush,
+            sw,
+            st,
+        );
+        // Vertical 12 o'clock hand
+        ctx.DrawLine(
+            D2D_POINT_2F { x: cx, y: cy },
+            D2D_POINT_2F { x: cx, y: cy - 3.0 * s },
+            brush,
+            sw,
+            st,
+        );
+        // Right-downward hand
+        ctx.DrawLine(
+            D2D_POINT_2F { x: cx, y: cy },
+            D2D_POINT_2F { x: cx + 2.4 * s, y: cy + 1.4 * s },
+            brush,
+            sw,
+            st,
+        );
+    });
 }
 
 /// Crisp vector Folder / Shelf icon (for Raf tab).
@@ -829,7 +891,7 @@ pub unsafe fn draw_folder_icon(
     brush: &ID2D1SolidColorBrush,
 ) {
     let s = size / 14.0;
-    let sw = 1.35 * s;
+    let sw = stroke_for(size);
     // Folder tab on top-left
     let tab = D2D1_ROUNDED_RECT {
         rect: D2D_RECT_F {
@@ -865,34 +927,36 @@ pub unsafe fn draw_power_icon(
     brush: &ID2D1SolidColorBrush,
 ) {
     let s = size / 14.0;
-    let sw = 1.45 * s;
+    let sw = stroke_for(size);
     // Open arc from -50 deg to 230 deg (leaving gap at 12 o'clock)
     let rad = 4.6 * s;
     let segs = 14;
     let start_a = -0.35 * PI; // top-right
     let end_a = 1.35 * PI; // top-left
-    let mut prev = D2D_POINT_2F {
-        x: cx + rad * start_a.cos(),
-        y: cy + rad * start_a.sin(),
-    };
-    for i in 1..=segs {
-        let t = i as f32 / segs as f32;
-        let a = start_a + (end_a - start_a) * t;
-        let next = D2D_POINT_2F {
-            x: cx + rad * a.cos(),
-            y: cy + rad * a.sin(),
+    with_round_stroke(|st| {
+        let mut prev = D2D_POINT_2F {
+            x: cx + rad * start_a.cos(),
+            y: cy + rad * start_a.sin(),
         };
-        ctx.DrawLine(prev, next, brush, sw, None);
-        prev = next;
-    }
-    // Top vertical stem
-    ctx.DrawLine(
-        D2D_POINT_2F { x: cx, y: cy - 5.6 * s },
-        D2D_POINT_2F { x: cx, y: cy - 0.8 * s },
-        brush,
-        sw,
-        None,
-    );
+        for i in 1..=segs {
+            let t = i as f32 / segs as f32;
+            let a = start_a + (end_a - start_a) * t;
+            let next = D2D_POINT_2F {
+                x: cx + rad * a.cos(),
+                y: cy + rad * a.sin(),
+            };
+            ctx.DrawLine(prev, next, brush, sw, st);
+            prev = next;
+        }
+        // Top vertical stem
+        ctx.DrawLine(
+            D2D_POINT_2F { x: cx, y: cy - 5.6 * s },
+            D2D_POINT_2F { x: cx, y: cy - 0.8 * s },
+            brush,
+            sw,
+            st,
+        );
+    });
 }
 
 /// Crisp vector Clipboard icon (for Pano tab).
@@ -1032,23 +1096,25 @@ pub unsafe fn draw_headphones_icon(
     brush: &ID2D1SolidColorBrush,
 ) {
     let s = size / 18.0;
-    let sw = 1.6 * s;
+    let sw = stroke_for(size);
     // Smooth top headband arc (-PI to 0)
     let rad = 6.2 * s;
     let segs = 12;
-    let mut prev = D2D_POINT_2F {
-        x: cx - rad,
-        y: cy + 0.6 * s,
-    };
-    for i in 1..=segs {
-        let a = PI + (PI * i as f32 / segs as f32);
-        let next = D2D_POINT_2F {
-            x: cx + rad * a.cos(),
-            y: cy + 0.6 * s + rad * a.sin(),
+    with_round_stroke(|st| {
+        let mut prev = D2D_POINT_2F {
+            x: cx - rad,
+            y: cy + 0.6 * s,
         };
-        ctx.DrawLine(prev, next, brush, sw, None);
-        prev = next;
-    }
+        for i in 1..=segs {
+            let a = PI + (PI * i as f32 / segs as f32);
+            let next = D2D_POINT_2F {
+                x: cx + rad * a.cos(),
+                y: cy + 0.6 * s + rad * a.sin(),
+            };
+            ctx.DrawLine(prev, next, brush, sw, st);
+            prev = next;
+        }
+    });
     // Left and right rounded earcups
     let left_cup = D2D1_ROUNDED_RECT {
         rect: D2D_RECT_F {
@@ -1140,7 +1206,7 @@ pub unsafe fn draw_mouse_icon(
     brush: &ID2D1SolidColorBrush,
 ) {
     let s = size / 18.0;
-    let sw = 1.45 * s;
+    let sw = stroke_for(size);
     let body = D2D1_ROUNDED_RECT {
         rect: D2D_RECT_F {
             left: cx - 4.8 * s,
@@ -1156,7 +1222,7 @@ pub unsafe fn draw_mouse_icon(
         D2D_POINT_2F { x: cx - 4.6 * s, y: cy - 1.2 * s },
         D2D_POINT_2F { x: cx + 4.6 * s, y: cy - 1.2 * s },
         brush,
-        1.0 * s,
+        sw * 0.85,
         None,
     );
     let wheel = D2D1_ROUNDED_RECT {
@@ -1397,7 +1463,7 @@ pub unsafe fn draw_activity_icon(
     brush: &ID2D1SolidColorBrush,
 ) {
     let s = size / 14.0;
-    let sw = 1.55 * s;
+    let sw = stroke_for(size);
     let pts = [
         D2D_POINT_2F { x: cx - 6.2 * s, y: cy + 0.5 * s },
         D2D_POINT_2F { x: cx - 3.4 * s, y: cy + 0.5 * s },
@@ -1406,9 +1472,11 @@ pub unsafe fn draw_activity_icon(
         D2D_POINT_2F { x: cx + 3.2 * s, y: cy - 1.2 * s },
         D2D_POINT_2F { x: cx + 6.2 * s, y: cy - 1.2 * s },
     ];
-    for w in pts.windows(2) {
-        ctx.DrawLine(w[0], w[1], brush, sw, None);
-    }
+    with_round_stroke(|st| {
+        for w in pts.windows(2) {
+            ctx.DrawLine(w[0], w[1], brush, sw, st);
+        }
+    });
 }
 
 /// Crisp vector Leaf icon (Power Efficiency / Eco mode).
@@ -1462,30 +1530,32 @@ pub unsafe fn draw_balance_icon(
     brush: &ID2D1SolidColorBrush,
 ) {
     let s = size / 14.0;
-    let sw = 1.45 * s;
+    let sw = stroke_for(size);
     let r = 5.4 * s;
     let segs = 12;
-    let mut prev = D2D_POINT_2F {
-        x: cx - r,
-        y: cy + 2.2 * s,
-    };
-    for i in 1..=segs {
-        let a = PI + (PI * i as f32 / segs as f32);
-        let next = D2D_POINT_2F {
-            x: cx + r * a.cos(),
-            y: cy + 2.2 * s + r * a.sin(),
+    with_round_stroke(|st| {
+        let mut prev = D2D_POINT_2F {
+            x: cx - r,
+            y: cy + 2.2 * s,
         };
-        ctx.DrawLine(prev, next, brush, sw, None);
-        prev = next;
-    }
-    // Vertical centered needle + hub dot
-    ctx.DrawLine(
-        D2D_POINT_2F { x: cx, y: cy + 2.2 * s },
-        D2D_POINT_2F { x: cx, y: cy - 2.6 * s },
-        brush,
-        sw,
-        None,
-    );
+        for i in 1..=segs {
+            let a = PI + (PI * i as f32 / segs as f32);
+            let next = D2D_POINT_2F {
+                x: cx + r * a.cos(),
+                y: cy + 2.2 * s + r * a.sin(),
+            };
+            ctx.DrawLine(prev, next, brush, sw, st);
+            prev = next;
+        }
+        // Vertical centered needle + hub dot
+        ctx.DrawLine(
+            D2D_POINT_2F { x: cx, y: cy + 2.2 * s },
+            D2D_POINT_2F { x: cx, y: cy - 2.6 * s },
+            brush,
+            sw,
+            st,
+        );
+    });
     ctx.FillEllipse(
         &D2D1_ELLIPSE {
             point: D2D_POINT_2F { x: cx, y: cy + 2.2 * s },
@@ -1587,7 +1657,7 @@ pub unsafe fn draw_ram_trim_icon(
     brush: &ID2D1SolidColorBrush,
 ) {
     let s = size / 14.0;
-    let sw = 1.25 * s;
+    let sw = stroke_for(size);
     // Horizontal DIMM body
     let body = D2D1_ROUNDED_RECT {
         rect: D2D_RECT_F {
@@ -1631,7 +1701,7 @@ pub unsafe fn draw_fan_icon(
     brush: &ID2D1SolidColorBrush,
 ) {
     let s = size / 14.0;
-    let sw = 1.25 * s;
+    let sw = stroke_for(size);
     // Outer shroud ring
     ctx.DrawEllipse(
         &D2D1_ELLIPSE {
@@ -2318,7 +2388,6 @@ pub unsafe fn draw_mic_icon(
     brush: &ID2D1SolidColorBrush,
 ) {
     let s = size / 16.0;
-    let sw = 1.45 * s;
     // Capsule head
     let head = D2D1_ROUNDED_RECT {
         rect: D2D_RECT_F {
@@ -2335,45 +2404,48 @@ pub unsafe fn draw_mic_icon(
     // U-shaped cradle arc around lower half of mic
     let r = 4.2 * s;
     let segs = 10;
-    let mut prev = D2D_POINT_2F {
-        x: cx - r,
-        y: cy - 0.6 * s,
-    };
-    for i in 1..=segs {
-        let a = PI - (PI * i as f32 / segs as f32);
-        let next = D2D_POINT_2F {
-            x: cx + r * a.cos(),
-            y: cy - 0.6 * s + r * a.sin(),
+    let sw = stroke_for(size);
+    with_round_stroke(|st| {
+        let mut prev = D2D_POINT_2F {
+            x: cx - r,
+            y: cy - 0.6 * s,
         };
-        ctx.DrawLine(prev, next, brush, sw, None);
-        prev = next;
-    }
+        for i in 1..=segs {
+            let a = PI - (PI * i as f32 / segs as f32);
+            let next = D2D_POINT_2F {
+                x: cx + r * a.cos(),
+                y: cy - 0.6 * s + r * a.sin(),
+            };
+            ctx.DrawLine(prev, next, brush, sw, st);
+            prev = next;
+        }
 
-    // Stem + base
-    ctx.DrawLine(
-        D2D_POINT_2F { x: cx, y: cy + 3.6 * s },
-        D2D_POINT_2F { x: cx, y: cy + 6.0 * s },
-        brush,
-        sw,
-        None,
-    );
-    ctx.DrawLine(
-        D2D_POINT_2F { x: cx - 2.6 * s, y: cy + 6.0 * s },
-        D2D_POINT_2F { x: cx + 2.6 * s, y: cy + 6.0 * s },
-        brush,
-        sw,
-        None,
-    );
-
-    if muted {
+        // Stem + base
         ctx.DrawLine(
-            D2D_POINT_2F { x: cx - 5.4 * s, y: cy - 5.2 * s },
-            D2D_POINT_2F { x: cx + 5.4 * s, y: cy + 5.2 * s },
+            D2D_POINT_2F { x: cx, y: cy + 3.6 * s },
+            D2D_POINT_2F { x: cx, y: cy + 6.0 * s },
             brush,
-            1.75 * s,
-            None,
+            sw,
+            st,
         );
-    }
+        ctx.DrawLine(
+            D2D_POINT_2F { x: cx - 2.6 * s, y: cy + 6.0 * s },
+            D2D_POINT_2F { x: cx + 2.6 * s, y: cy + 6.0 * s },
+            brush,
+            sw,
+            st,
+        );
+
+        if muted {
+            ctx.DrawLine(
+                D2D_POINT_2F { x: cx - 5.4 * s, y: cy - 5.2 * s },
+                D2D_POINT_2F { x: cx + 5.4 * s, y: cy + 5.2 * s },
+                brush,
+                sw * 1.15,
+                st,
+            );
+        }
+    });
 }
 
 /// Crisp vector USB plug / trident icon.
@@ -2464,7 +2536,7 @@ pub unsafe fn draw_wifi_icon(
     brush: &ID2D1SolidColorBrush,
 ) {
     let s = size / 16.0;
-    let sw = 1.45 * s;
+    let sw = stroke_for(size);
     let base_y = cy + 4.4 * s;
     ctx.FillEllipse(
         &D2D1_ELLIPSE {
@@ -2474,24 +2546,26 @@ pub unsafe fn draw_wifi_icon(
         },
         brush,
     );
-    for rad in [3.8 * s, 6.8 * s, 9.8 * s] {
-        let segs = 10;
-        let start_a = -PI * 0.76;
-        let end_a = -PI * 0.24;
-        let mut prev = D2D_POINT_2F {
-            x: cx + rad * start_a.cos(),
-            y: base_y + rad * start_a.sin(),
-        };
-        for i in 1..=segs {
-            let a = start_a + (end_a - start_a) * (i as f32 / segs as f32);
-            let next = D2D_POINT_2F {
-                x: cx + rad * a.cos(),
-                y: base_y + rad * a.sin(),
+    with_round_stroke(|st| {
+        for rad in [3.8 * s, 6.8 * s, 9.8 * s] {
+            let segs = 10;
+            let start_a = -PI * 0.76;
+            let end_a = -PI * 0.24;
+            let mut prev = D2D_POINT_2F {
+                x: cx + rad * start_a.cos(),
+                y: base_y + rad * start_a.sin(),
             };
-            ctx.DrawLine(prev, next, brush, sw, None);
-            prev = next;
+            for i in 1..=segs {
+                let a = start_a + (end_a - start_a) * (i as f32 / segs as f32);
+                let next = D2D_POINT_2F {
+                    x: cx + rad * a.cos(),
+                    y: base_y + rad * a.sin(),
+                };
+                ctx.DrawLine(prev, next, brush, sw, st);
+                prev = next;
+            }
         }
-    }
+    });
 }
 
 /// Crisp vector Bluetooth rune icon.
@@ -2596,46 +2670,48 @@ pub unsafe fn draw_bell_icon(
     brush: &ID2D1SolidColorBrush,
 ) {
     let s = size / 16.0;
-    let sw = 1.45 * s;
+    let sw = stroke_for(size);
     // Top dome arch
     let r = 4.0 * s;
     let segs = 10;
-    let mut prev = D2D_POINT_2F {
-        x: cx - r,
-        y: cy - 1.4 * s,
-    };
-    for i in 1..=segs {
-        let a = PI + (PI * i as f32 / segs as f32);
-        let next = D2D_POINT_2F {
-            x: cx + r * a.cos(),
-            y: cy - 1.4 * s + r * a.sin(),
+    with_round_stroke(|st| {
+        let mut prev = D2D_POINT_2F {
+            x: cx - r,
+            y: cy - 1.4 * s,
         };
-        ctx.DrawLine(prev, next, brush, sw, None);
-        prev = next;
-    }
-    // Bell sides flaring slightly out
-    ctx.DrawLine(
-        D2D_POINT_2F { x: cx - r, y: cy - 1.4 * s },
-        D2D_POINT_2F { x: cx - 5.2 * s, y: cy + 3.2 * s },
-        brush,
-        sw,
-        None,
-    );
-    ctx.DrawLine(
-        D2D_POINT_2F { x: cx + r, y: cy - 1.4 * s },
-        D2D_POINT_2F { x: cx + 5.2 * s, y: cy + 3.2 * s },
-        brush,
-        sw,
-        None,
-    );
-    // Rim
-    ctx.DrawLine(
-        D2D_POINT_2F { x: cx - 5.6 * s, y: cy + 3.2 * s },
-        D2D_POINT_2F { x: cx + 5.6 * s, y: cy + 3.2 * s },
-        brush,
-        sw,
-        None,
-    );
+        for i in 1..=segs {
+            let a = PI + (PI * i as f32 / segs as f32);
+            let next = D2D_POINT_2F {
+                x: cx + r * a.cos(),
+                y: cy - 1.4 * s + r * a.sin(),
+            };
+            ctx.DrawLine(prev, next, brush, sw, st);
+            prev = next;
+        }
+        // Bell sides flaring slightly out
+        ctx.DrawLine(
+            D2D_POINT_2F { x: cx - r, y: cy - 1.4 * s },
+            D2D_POINT_2F { x: cx - 5.2 * s, y: cy + 3.2 * s },
+            brush,
+            sw,
+            st,
+        );
+        ctx.DrawLine(
+            D2D_POINT_2F { x: cx + r, y: cy - 1.4 * s },
+            D2D_POINT_2F { x: cx + 5.2 * s, y: cy + 3.2 * s },
+            brush,
+            sw,
+            st,
+        );
+        // Rim
+        ctx.DrawLine(
+            D2D_POINT_2F { x: cx - 5.6 * s, y: cy + 3.2 * s },
+            D2D_POINT_2F { x: cx + 5.6 * s, y: cy + 3.2 * s },
+            brush,
+            sw,
+            st,
+        );
+    });
     // Clapper dot
     ctx.FillEllipse(
         &D2D1_ELLIPSE {
@@ -2883,43 +2959,45 @@ pub unsafe fn draw_restart_icon(
     brush: &ID2D1SolidColorBrush,
 ) {
     let s = size / 16.0;
-    let sw = 1.65 * s;
+    let sw = stroke_for(size);
     let r = 5.2 * s;
     let segs = 24;
     let start_deg = 40.0f32;
     let sweep_deg = 295.0f32; // clockwise to 335 deg (-25 deg, ~2 o'clock)
-    let mut prev = D2D_POINT_2F {
-        x: cx + r * start_deg.to_radians().cos(),
-        y: cy + r * start_deg.to_radians().sin(),
-    };
-    for i in 1..=segs {
-        let a = (start_deg + sweep_deg * (i as f32 / segs as f32)).to_radians();
-        let next = D2D_POINT_2F {
-            x: cx + r * a.cos(),
-            y: cy + r * a.sin(),
+    with_round_stroke(|st| {
+        let mut prev = D2D_POINT_2F {
+            x: cx + r * start_deg.to_radians().cos(),
+            y: cy + r * start_deg.to_radians().sin(),
         };
-        ctx.DrawLine(prev, next, brush, sw, None);
-        prev = next;
-    }
-    // Symmetric arrowhead at the end of the clockwise arc (-25 deg)
-    let end_rad = (start_deg + sweep_deg).to_radians();
-    let tip = D2D_POINT_2F {
-        x: cx + r * end_rad.cos(),
-        y: cy + r * end_rad.sin(),
-    };
-    let back_angle = end_rad - std::f32::consts::FRAC_PI_2; // reverse of clockwise tangent
-    let wing_len = 3.2 * s;
-    let spread = 36.0f32.to_radians();
-    let w1 = D2D_POINT_2F {
-        x: tip.x + wing_len * (back_angle + spread).cos(),
-        y: tip.y + wing_len * (back_angle + spread).sin(),
-    };
-    let w2 = D2D_POINT_2F {
-        x: tip.x + wing_len * (back_angle - spread).cos(),
-        y: tip.y + wing_len * (back_angle - spread).sin(),
-    };
-    ctx.DrawLine(tip, w1, brush, sw, None);
-    ctx.DrawLine(tip, w2, brush, sw, None);
+        for i in 1..=segs {
+            let a = (start_deg + sweep_deg * (i as f32 / segs as f32)).to_radians();
+            let next = D2D_POINT_2F {
+                x: cx + r * a.cos(),
+                y: cy + r * a.sin(),
+            };
+            ctx.DrawLine(prev, next, brush, sw, st);
+            prev = next;
+        }
+        // Symmetric arrowhead at the end of the clockwise arc (-25 deg)
+        let end_rad = (start_deg + sweep_deg).to_radians();
+        let tip = D2D_POINT_2F {
+            x: cx + r * end_rad.cos(),
+            y: cy + r * end_rad.sin(),
+        };
+        let back_angle = end_rad - std::f32::consts::FRAC_PI_2; // reverse of clockwise tangent
+        let wing_len = 3.2 * s;
+        let spread = 36.0f32.to_radians();
+        let w1 = D2D_POINT_2F {
+            x: tip.x + wing_len * (back_angle + spread).cos(),
+            y: tip.y + wing_len * (back_angle + spread).sin(),
+        };
+        let w2 = D2D_POINT_2F {
+            x: tip.x + wing_len * (back_angle - spread).cos(),
+            y: tip.y + wing_len * (back_angle - spread).sin(),
+        };
+        ctx.DrawLine(tip, w1, brush, sw, st);
+        ctx.DrawLine(tip, w2, brush, sw, st);
+    });
 }
 
 /// Crisp Sleep crescent moon icon.
@@ -2931,40 +3009,42 @@ pub unsafe fn draw_sleep_moon_icon(
     brush: &ID2D1SolidColorBrush,
 ) {
     let s = size / 16.0;
-    let sw = 1.55 * s;
+    let sw = stroke_for(size);
     let r = 5.2 * s;
-    // Outer C-arc (from 45 deg to 240 deg)
-    let segs = 12;
-    let mut prev = D2D_POINT_2F {
-        x: cx + r * 40.0f32.to_radians().cos(),
-        y: cy + r * 40.0f32.to_radians().sin(),
-    };
-    for i in 1..=segs {
-        let a = (40.0 + 210.0 * (i as f32 / segs as f32)).to_radians();
-        let next = D2D_POINT_2F {
-            x: cx + r * a.cos(),
-            y: cy + r * a.sin(),
+    with_round_stroke(|st| {
+        // Outer C-arc (from 40 deg to 250 deg)
+        let segs = 12;
+        let mut prev = D2D_POINT_2F {
+            x: cx + r * 40.0f32.to_radians().cos(),
+            y: cy + r * 40.0f32.to_radians().sin(),
         };
-        ctx.DrawLine(prev, next, brush, sw, None);
-        prev = next;
-    }
-    // Inner crescent curve
-    let r2 = 4.2 * s;
-    let icx = cx + 2.2 * s;
-    let icy = cy - 1.6 * s;
-    let mut prev2 = D2D_POINT_2F {
-        x: icx + r2 * 78.0f32.to_radians().cos(),
-        y: icy + r2 * 78.0f32.to_radians().sin(),
-    };
-    for i in 1..=8 {
-        let a = (78.0 + 132.0 * (i as f32 / 8.0)).to_radians();
-        let next2 = D2D_POINT_2F {
-            x: icx + r2 * a.cos(),
-            y: icy + r2 * a.sin(),
+        for i in 1..=segs {
+            let a = (40.0 + 210.0 * (i as f32 / segs as f32)).to_radians();
+            let next = D2D_POINT_2F {
+                x: cx + r * a.cos(),
+                y: cy + r * a.sin(),
+            };
+            ctx.DrawLine(prev, next, brush, sw, st);
+            prev = next;
+        }
+        // Inner crescent curve
+        let r2 = 4.2 * s;
+        let icx = cx + 2.2 * s;
+        let icy = cy - 1.6 * s;
+        let mut prev2 = D2D_POINT_2F {
+            x: icx + r2 * 78.0f32.to_radians().cos(),
+            y: icy + r2 * 78.0f32.to_radians().sin(),
         };
-        ctx.DrawLine(prev2, next2, brush, sw, None);
-        prev2 = next2;
-    }
+        for i in 1..=8 {
+            let a = (78.0 + 132.0 * (i as f32 / 8.0)).to_radians();
+            let next2 = D2D_POINT_2F {
+                x: icx + r2 * a.cos(),
+                y: icy + r2 * a.sin(),
+            };
+            ctx.DrawLine(prev2, next2, brush, sw, st);
+            prev2 = next2;
+        }
+    });
 }
 
 /// Crisp Hibernate snowflake / freeze crystal icon.
@@ -3106,7 +3186,7 @@ pub unsafe fn draw_monitor_off_icon(
     );
 }
 
-/// Crisp Caffeine coffee cup + steam icon.
+/// Crisp Caffeine coffee cup + steam icon (optically centered around cx).
 pub unsafe fn draw_coffee_icon(
     ctx: &ID2D1DeviceContext,
     cx: f32,
@@ -3115,13 +3195,14 @@ pub unsafe fn draw_coffee_icon(
     brush: &ID2D1SolidColorBrush,
 ) {
     let s = size / 16.0;
-    let sw = 1.45 * s;
+    let sw = stroke_for(size);
+    let ox = 0.4 * s;
     // Cup body
     let cup = D2D1_ROUNDED_RECT {
         rect: D2D_RECT_F {
-            left: cx - 4.6 * s,
+            left: cx - 4.6 * s + ox,
             top: cy - 1.2 * s,
-            right: cx + 3.0 * s,
+            right: cx + 3.0 * s + ox,
             bottom: cy + 5.0 * s,
         },
         radiusX: 1.8 * s,
@@ -3131,9 +3212,9 @@ pub unsafe fn draw_coffee_icon(
     // Handle on right
     let handle = D2D1_ROUNDED_RECT {
         rect: D2D_RECT_F {
-            left: cx + 2.8 * s,
+            left: cx + 2.8 * s + ox,
             top: cy - 0.2 * s,
-            right: cx + 5.5 * s,
+            right: cx + 5.4 * s + ox,
             bottom: cy + 3.2 * s,
         },
         radiusX: 1.4 * s,
@@ -3141,15 +3222,17 @@ pub unsafe fn draw_coffee_icon(
     };
     ctx.DrawRoundedRectangle(&handle, brush, sw * 0.9, None);
     // Two gentle steam wisps above cup
-    for &ox in &[-2.2 * s, 0.6 * s] {
-        ctx.DrawLine(
-            D2D_POINT_2F { x: cx + ox, y: cy - 2.8 * s },
-            D2D_POINT_2F { x: cx + ox + 0.4 * s, y: cy - 5.4 * s },
-            brush,
-            sw * 0.85,
-            None,
-        );
-    }
+    with_round_stroke(|st| {
+        for &sx in &[-2.2 * s + ox, 0.6 * s + ox] {
+            ctx.DrawLine(
+                D2D_POINT_2F { x: cx + sx, y: cy - 2.8 * s },
+                D2D_POINT_2F { x: cx + sx + 0.4 * s, y: cy - 5.4 * s },
+                brush,
+                sw * 0.9,
+                st,
+            );
+        }
+    });
 }
 
 /// Crisp Sleep-Timer stopwatch icon.
@@ -3365,7 +3448,7 @@ pub unsafe fn draw_palette_icon(
     brush: &ID2D1SolidColorBrush,
 ) {
     let s = size / 16.0;
-    let sw = 1.35 * s;
+    let sw = stroke_for(size);
     ctx.DrawEllipse(
         &D2D1_ELLIPSE {
             point: D2D_POINT_2F { x: cx, y: cy },
@@ -3414,7 +3497,7 @@ pub unsafe fn draw_shield_icon(
             sink.AddLine(D2D_POINT_2F { x: cx - 4.8 * s, y: cy - 3.6 * s });
             sink.EndFigure(D2D1_FIGURE_END_CLOSED);
             let _ = sink.Close();
-            ctx.DrawGeometry(&path, brush, 1.4 * s, None);
+            ctx.DrawGeometry(&path, brush, stroke_for(size), None);
         }
     }
 }
@@ -3438,4 +3521,38 @@ pub unsafe fn draw_eye_badge_icon(
             brush,
         );
     }
+}
+
+/// Crisp vector Document / File fallback icon (replaces raw emoji in File Shelf).
+pub unsafe fn draw_document_icon(
+    ctx: &ID2D1DeviceContext,
+    cx: f32,
+    cy: f32,
+    size: f32,
+    brush: &ID2D1SolidColorBrush,
+) {
+    let s = size / 16.0;
+    let sw = stroke_for(size);
+    let page = D2D1_ROUNDED_RECT {
+        rect: D2D_RECT_F {
+            left: cx - 4.8 * s,
+            top: cy - 6.0 * s,
+            right: cx + 4.8 * s,
+            bottom: cy + 6.0 * s,
+        },
+        radiusX: 1.6 * s,
+        radiusY: 1.6 * s,
+    };
+    ctx.DrawRoundedRectangle(&page, brush, sw, None);
+    with_round_stroke(|st| {
+        for &(y_off, right_off) in &[(-2.2 * s, 2.4 * s), (0.6 * s, 2.4 * s), (3.2 * s, 0.8 * s)] {
+            ctx.DrawLine(
+                D2D_POINT_2F { x: cx - 2.4 * s, y: cy + y_off },
+                D2D_POINT_2F { x: cx + right_off, y: cy + y_off },
+                brush,
+                sw * 0.85,
+                st,
+            );
+        }
+    });
 }

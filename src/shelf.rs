@@ -1,12 +1,13 @@
 use crate::logger;
+use crate::winutil::{self, app_data_dir, is_unc_or_device_path, to_wide_null};
 use std::mem::{size_of, ManuallyDrop};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use windows::core::{implement, w, Error, Interface, HRESULT, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
-    BOOL, DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, DV_E_FORMATETC,
-    E_NOTIMPL, HGLOBAL, HWND, LPARAM, POINTL, SIZE, S_FALSE, S_OK, WPARAM,
+    GlobalFree, BOOL, DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS,
+    DV_E_FORMATETC, E_NOTIMPL, HGLOBAL, HWND, LPARAM, POINTL, SIZE, S_FALSE, S_OK, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP, BITMAPINFO,
@@ -27,9 +28,11 @@ use windows::Win32::System::Ole::{
 use windows::Win32::System::SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS};
 use windows::Win32::UI::Shell::{
     DragQueryFileW, IShellItem, IShellItemImageFactory, IShellLinkW, SHCreateItemFromIDList,
-    SHGetFileInfoW, ShellExecuteW, ShellLink, DROPFILES, HDROP, SHFILEINFOW, SHGFI_ICON,
-    SHGFI_LARGEICON, SHGFI_PIDL, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
+    SHGetFileInfoW, SHOpenFolderAndSelectItems, SHParseDisplayName, ShellExecuteW, ShellLink,
+    DROPFILES, HDROP, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_PIDL,
+    SIGDN_DESKTOPABSOLUTEPARSING, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
 };
+use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyIcon, GetIconInfo, PostMessageW, HICON, ICONINFO, SW_SHOWNORMAL, WM_APP,
 };
@@ -38,6 +41,9 @@ pub const WM_APP_SHELF_DRAG_ENTER: u32 = WM_APP + 10;
 pub const WM_APP_SHELF_DRAG_LEAVE: u32 = WM_APP + 11;
 pub const WM_APP_SHELF_UPDATED: u32 = WM_APP + 12;
 pub const WM_APP_VAULT_UPDATED: u32 = WM_APP + 13;
+
+const MAX_DROP_BATCH: usize = 64;
+const MAX_SHELF_ITEMS: usize = 128;
 
 static NEXT_SHELF_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -48,31 +54,69 @@ pub enum VaultItemKind {
     Url,
 }
 
-pub fn is_web_url(s: &str) -> bool {
-    let lower = s.trim().to_ascii_lowercase();
-    lower.starts_with("http://") || lower.starts_with("https://")
+fn is_valid_url_host(authority: &str) -> bool {
+    if authority.is_empty()
+        || authority.contains('@')
+        || authority.contains("..")
+        || authority.starts_with('.')
+        || authority.ends_with('.')
+    {
+        return false;
+    }
+    let (host, port_opt) = match authority.rsplit_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (authority, None),
+    };
+    if host.len() < 3 || !host.contains('.') {
+        return false;
+    }
+    if let Some(p) = port_opt {
+        if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+        if p.parse::<u16>().ok().filter(|&n| n > 0).is_none() {
+            return false;
+        }
+    }
+    host.chars()
+        .all(|c| c.is_alphanumeric() || c == '.' || c == '-')
 }
 
-/// Normalizes a user-supplied URL or bare domain (e.g. `github.com`) into `https://...`.
+pub fn is_web_url(s: &str) -> bool {
+    let trimmed = s.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    (lower.starts_with("http://") || lower.starts_with("https://"))
+        && normalize_web_url(trimmed).is_some()
+}
+
+/// Normalizes and strictly validates a user-supplied URL or bare domain (e.g. `github.com`)
+/// into `https://...`, blocking whitespace, control/BiDi chars, quotes, angle brackets, and `\`.
 pub fn normalize_web_url(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.contains(' ') || trimmed.contains('\n') || trimmed.contains('\r') {
+    if trimmed.is_empty() || trimmed.len() > 512 {
+        return None;
+    }
+    if trimmed.chars().any(|c| {
+        c.is_whitespace()
+            || c.is_control()
+            || winutil::is_bidi_control(c)
+            || matches!(c, '"' | '\'' | '<' | '>' | '\\')
+    }) {
         return None;
     }
     let lower = trimmed.to_ascii_lowercase();
     if lower.starts_with("http://") || lower.starts_with("https://") {
         let rest = &trimmed[trimmed.find("://")? + 3..];
-        if rest.is_empty() || !rest.contains('.') {
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        if !is_valid_url_host(authority) {
             return None;
         }
         return Some(trimmed.to_string());
     }
     // Accept bare domains like "github.com" or "youtube.com/watch?v=..."
-    if trimmed.contains('.') && !trimmed.contains('\\') && !trimmed.starts_with('.') {
-        let host = trimmed.split('/').next().unwrap_or("");
-        if host.len() >= 4
-            && host.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == ':')
-        {
+    if trimmed.contains('.') && !trimmed.starts_with('.') {
+        let authority = trimmed.split(['/', '?', '#']).next().unwrap_or("");
+        if is_valid_url_host(authority) {
             return Some(format!("https://{trimmed}"));
         }
     }
@@ -159,10 +203,10 @@ impl FileShelf {
     }
 
     pub fn add_file_path(&self, path: PathBuf) {
-        if !path.exists() {
+        let path_str = path.to_string_lossy().to_string();
+        if is_unc_or_device_path(&path_str) || !path.exists() {
             return;
         }
-        let path_str = path.to_string_lossy().to_string();
         let name = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -170,7 +214,9 @@ impl FileShelf {
             .to_string();
         let icon_bgra = extract_vault_icon_bgra(&path_str);
         if let Ok(mut guard) = self.store.lock() {
-            if guard.items.iter().any(|it| it.path == path) {
+            if guard.items.len() >= MAX_SHELF_ITEMS
+                || guard.items.iter().any(|it| it.path == path)
+            {
                 return;
             }
             guard.items.push(ShelfItem {
@@ -274,11 +320,25 @@ impl FileShelf {
             return;
         };
         let path_str = path.to_string_lossy();
-        let path_h = HSTRING::from(path.as_os_str());
-        let dir_h = if is_web_url(&path_str) {
-            None
+        let is_url = path_str.trim().to_ascii_lowercase().starts_with("http://")
+            || path_str.trim().to_ascii_lowercase().starts_with("https://");
+        let (path_h, dir_h) = if is_url {
+            let Some(clean_url) = normalize_web_url(&path_str) else {
+                logger::warn("vault", "Geçersiz URL başlatılması engellendi.");
+                return;
+            };
+            (HSTRING::from(clean_url), None)
         } else {
-            path.parent().map(|p| HSTRING::from(p.as_os_str()))
+            if is_unc_or_device_path(&path_str)
+                || (is_lnk_path(&path_str) && lnk_references_unc(&path_str))
+            {
+                logger::warn("vault", "UNC/aygıt yolu başlatılması engellendi.");
+                return;
+            }
+            (
+                HSTRING::from(path.as_os_str()),
+                path.parent().map(|p| HSTRING::from(p.as_os_str())),
+            )
         };
         logger::info("vault", format!("Uygulama başlatılıyor: {}", path.display()));
         unsafe {
@@ -302,8 +362,15 @@ impl FileShelf {
         let Some(path) = path_opt else {
             return;
         };
-        if is_web_url(&path.to_string_lossy()) || path.is_dir() {
+        let path_str = path.to_string_lossy();
+        if is_web_url(&path_str) || path.is_dir() {
             self.launch_vault_item(index);
+            return;
+        }
+        if is_unc_or_device_path(&path_str)
+            || (is_lnk_path(&path_str) && lnk_references_unc(&path_str))
+        {
+            logger::warn("vault", "UNC/aygıt yolu yönetici olarak başlatılması engellendi.");
             return;
         }
         let path_h = HSTRING::from(path.as_os_str());
@@ -335,17 +402,20 @@ impl FileShelf {
             self.launch_vault_item(index);
             return;
         }
-        // For .lnk files, prefer revealing the resolved target .exe if it exists
-        let target_str = if raw.to_ascii_lowercase().ends_with(".lnk") {
+        if is_unc_or_device_path(&raw) || (is_lnk_path(&raw) && lnk_references_unc(&raw)) {
+            return;
+        }
+        // For .lnk files, prefer revealing the resolved local target .exe if it exists
+        let target_str = if is_lnk_path(&raw) {
             resolve_lnk_icon_source(&raw).unwrap_or(raw)
         } else {
             raw
         };
-        let arg = HSTRING::from(format!("/select,\"{}\"", target_str));
-        logger::info("vault", format!("Dosya konumu açılıyor: {}", target_str));
-        unsafe {
-            ShellExecuteW(None, w!("open"), w!("explorer.exe"), &arg, None, SW_SHOWNORMAL);
+        if is_unc_or_device_path(&target_str) || !std::path::Path::new(&target_str).exists() {
+            return;
         }
+        logger::info("vault", format!("Dosya konumu açılıyor: {}", target_str));
+        reveal_in_explorer(&target_str);
     }
 
     pub fn move_vault_item(&self, from: usize, to: usize) -> bool {
@@ -388,11 +458,38 @@ impl FileShelf {
     }
 }
 
+struct PidlGuard(*mut ITEMIDLIST);
+
+impl Drop for PidlGuard {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                CoTaskMemFree(Some(self.0 as *const _));
+            }
+        }
+    }
+}
+
+/// Reveals a local file/folder in Windows Explorer using native `SHParseDisplayName` +
+/// `SHOpenFolderAndSelectItems` (completely immune to `explorer.exe /select,"..."` quote injection).
+fn reveal_in_explorer(local_path: &str) {
+    if is_unc_or_device_path(local_path) {
+        return;
+    }
+    unsafe {
+        let wide = to_wide_null(local_path);
+        let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
+        if SHParseDisplayName(PCWSTR(wide.as_ptr()), None, &mut pidl, 0, None).is_ok()
+            && !pidl.is_null()
+        {
+            let _guard = PidlGuard(pidl);
+            let _ = SHOpenFolderAndSelectItems(pidl, None, 0);
+        }
+    }
+}
+
 fn vault_config_path() -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("AirNotch").join("app_vault.txt")
+    app_data_dir().join("app_vault.txt")
 }
 
 fn display_app_name(path: &std::path::Path) -> String {
@@ -425,15 +522,23 @@ fn load_vault_items() -> Vec<ShelfItem> {
         if trimmed.is_empty() {
             continue;
         }
-        let path = PathBuf::from(trimmed);
-        let is_url = is_web_url(trimmed);
-        if !is_url && !path.exists() {
-            continue;
-        }
-        let icon_bgra = if is_url {
-            None
+        let lower = trimmed.to_ascii_lowercase();
+        let looks_like_url = lower.starts_with("http://") || lower.starts_with("https://");
+        let (path, icon_bgra) = if looks_like_url {
+            let Some(clean_url) = normalize_web_url(trimmed) else {
+                continue;
+            };
+            (PathBuf::from(clean_url), None)
         } else {
-            extract_vault_icon_bgra(trimmed)
+            if is_unc_or_device_path(trimmed) {
+                continue;
+            }
+            let p = PathBuf::from(trimmed);
+            if !p.exists() {
+                continue;
+            }
+            let icon = extract_vault_icon_bgra(trimmed);
+            (p, icon)
         };
         out.push(ShelfItem {
             id: NEXT_SHELF_ID.fetch_add(1, Ordering::Relaxed),
@@ -596,11 +701,11 @@ impl IDropTarget_Impl for ShelfDropTarget_Impl {
             let fmt = hdrop_format();
             if let Ok(mut medium) = obj.GetData(&fmt) {
                 let hdrop = HDROP(medium.u.hGlobal.0);
-                let count = DragQueryFileW(hdrop, 0xFFFF_FFFF, None);
+                let count = (DragQueryFileW(hdrop, 0xFFFF_FFFF, None) as usize).min(MAX_DROP_BATCH);
                 let mut added = 0usize;
 
                 let mut dropped_paths: Vec<(String, PathBuf)> = Vec::new();
-                for i in 0..count {
+                for i in 0..count as u32 {
                     let len = DragQueryFileW(hdrop, i, None);
                     if len == 0 {
                         continue;
@@ -608,6 +713,9 @@ impl IDropTarget_Impl for ShelfDropTarget_Impl {
                     let mut buf = vec![0u16; (len + 1) as usize];
                     DragQueryFileW(hdrop, i, Some(&mut buf));
                     let path_str = String::from_utf16_lossy(&buf[..len as usize]);
+                    if is_unc_or_device_path(&path_str) {
+                        continue;
+                    }
                     let path = PathBuf::from(&path_str);
                     dropped_paths.push((path_str, path));
                 }
@@ -646,12 +754,15 @@ impl IDropTarget_Impl for ShelfDropTarget_Impl {
                             .and_then(|n| n.to_str())
                             .unwrap_or(&path_str)
                             .to_string();
-                        let already = self
+                        let already_or_full = self
                             .store
                             .lock()
-                            .map(|g| g.items.iter().any(|it| it.path == path))
+                            .map(|g| {
+                                g.items.len() >= MAX_SHELF_ITEMS
+                                    || g.items.iter().any(|it| it.path == path)
+                            })
                             .unwrap_or(false);
-                        if already {
+                        if already_or_full {
                             continue;
                         }
                         let icon_bgra = extract_vault_icon_bgra(&path_str);
@@ -739,6 +850,7 @@ impl FileDropDataObject {
         let hmem = GlobalAlloc(GMEM_MOVEABLE, total_bytes)?;
         let ptr = GlobalLock(hmem);
         if ptr.is_null() {
+            let _ = GlobalFree(hmem);
             return Err(Error::from(DV_E_FORMATETC));
         }
 
@@ -847,29 +959,133 @@ impl IDataObject_Impl for FileDropDataObject_Impl {
     }
 }
 
-/// Resolves a `.lnk` shortcut to its real target `.exe` or custom icon path so the extracted
-/// app logo has NO Windows shortcut arrow overlay.
+fn is_lnk_path(path: &str) -> bool {
+    path.trim().to_ascii_lowercase().ends_with(".lnk")
+}
+
+/// Pure predicate checking whether any `.lnk` path field references a UNC/device path.
+pub fn lnk_fields_reference_unc(
+    target_path: &str,
+    icon_path: &str,
+    pidl_parsing_name: &str,
+    working_dir: &str,
+) -> bool {
+    is_unc_or_device_path(target_path)
+        || is_unc_or_device_path(icon_path)
+        || is_unc_or_device_path(pidl_parsing_name)
+        || is_unc_or_device_path(working_dir)
+}
+
+fn read_wide_cstr(buf: &[u16]) -> String {
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..len])
+}
+
+/// Parses a local `.lnk` shortcut via `IShellLinkW` and returns `true` if its target path,
+/// icon location, PIDL parsing name, or working directory references a UNC/device path
+/// (or fails closed if the `.lnk` cannot be parsed cleanly), preventing outbound SMB/Net-NTLMv2 leaks.
+fn lnk_references_unc(lnk_path: &str) -> bool {
+    if !is_lnk_path(lnk_path) {
+        return false;
+    }
+    if is_unc_or_device_path(lnk_path) {
+        return true;
+    }
+    let _com = winutil::ComGuard::init_mta();
+    unsafe {
+        let Ok(link) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER)
+        else {
+            return true;
+        };
+        let Ok(pf) = link.cast::<IPersistFile>() else {
+            return true;
+        };
+        let wide = to_wide_null(lnk_path);
+        if pf.Load(PCWSTR(wide.as_ptr()), STGM_READ).is_err() {
+            return true;
+        }
+
+        let mut target_buf = [0u16; 1024];
+        let target_path = if link
+            .GetPath(&mut target_buf, std::ptr::null_mut(), 0)
+            .is_ok()
+        {
+            read_wide_cstr(&target_buf)
+        } else {
+            String::new()
+        };
+        // Also inspect raw (unexpanded) path in case SLGP_RAWPATH (4) exposes a UNC target
+        let mut raw_target_buf = [0u16; 1024];
+        let raw_target_path = if link
+            .GetPath(&mut raw_target_buf, std::ptr::null_mut(), 4)
+            .is_ok()
+        {
+            read_wide_cstr(&raw_target_buf)
+        } else {
+            String::new()
+        };
+
+        let mut icon_buf = [0u16; 1024];
+        let mut icon_idx: i32 = 0;
+        let icon_path = if link.GetIconLocation(&mut icon_buf, &mut icon_idx).is_ok() {
+            read_wide_cstr(&icon_buf)
+        } else {
+            String::new()
+        };
+
+        let mut wd_buf = [0u16; 1024];
+        let working_dir = if link.GetWorkingDirectory(&mut wd_buf).is_ok() {
+            read_wide_cstr(&wd_buf)
+        } else {
+            String::new()
+        };
+
+        let mut pidl_parsing_name = String::new();
+        if let Ok(pidl) = link.GetIDList() {
+            if !pidl.is_null() {
+                let _pidl_guard = PidlGuard(pidl);
+                if let Ok(item) = SHCreateItemFromIDList::<IShellItem>(pidl) {
+                    if let Ok(pw) = item.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING) {
+                        if let Ok(s) = pw.to_string() {
+                            pidl_parsing_name = s;
+                        }
+                        CoTaskMemFree(Some(pw.0 as *const _));
+                    }
+                }
+            }
+        }
+
+        is_unc_or_device_path(&raw_target_path)
+            || lnk_fields_reference_unc(&target_path, &icon_path, &pidl_parsing_name, &working_dir)
+    }
+}
+
+/// Resolves a `.lnk` shortcut to its real local target `.exe` or custom icon path so the extracted
+/// app logo has NO Windows shortcut arrow overlay. Blocks UNC/device paths to prevent Net-NTLMv2 leaks.
 fn resolve_lnk_icon_source(lnk_path: &str) -> Option<String> {
+    if is_unc_or_device_path(lnk_path) || lnk_references_unc(lnk_path) {
+        return None;
+    }
     unsafe {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
         let pf: IPersistFile = link.cast().ok()?;
-        let wide: Vec<u16> = lnk_path.encode_utf16().chain(std::iter::once(0)).collect();
+        let wide = to_wide_null(lnk_path);
         pf.Load(PCWSTR(wide.as_ptr()), STGM_READ).ok()?;
 
-        // 1. Prefer explicit custom icon path if present and exists
+        // 1. Prefer explicit custom icon path if present, local (non-UNC), and exists
         let mut icon_buf = [0u16; 520];
         let mut icon_idx: i32 = 0;
         if link.GetIconLocation(&mut icon_buf, &mut icon_idx).is_ok() {
             let len = icon_buf.iter().position(|&c| c == 0).unwrap_or(0);
             if len > 0 {
                 let icon_path = String::from_utf16_lossy(&icon_buf[..len]);
-                if std::path::Path::new(&icon_path).exists() {
+                if !is_unc_or_device_path(&icon_path) && std::path::Path::new(&icon_path).exists() {
                     return Some(icon_path);
                 }
             }
         }
 
-        // 2. Otherwise use the resolved target .exe path (never has shortcut arrow overlay!)
+        // 2. Otherwise use the resolved local target .exe path (never has shortcut arrow overlay!)
         let mut target_buf = [0u16; 520];
         if link
             .GetPath(&mut target_buf, std::ptr::null_mut(), 0)
@@ -878,7 +1094,9 @@ fn resolve_lnk_icon_source(lnk_path: &str) -> Option<String> {
             let len = target_buf.iter().position(|&c| c == 0).unwrap_or(0);
             if len > 0 {
                 let target_path = String::from_utf16_lossy(&target_buf[..len]);
-                if std::path::Path::new(&target_path).exists() {
+                if !is_unc_or_device_path(&target_path)
+                    && std::path::Path::new(&target_path).exists()
+                {
                     return Some(target_path);
                 }
             }
@@ -940,8 +1158,16 @@ fn extract_lnk_pidl_icon_bgra(lnk_path: &str) -> Option<(u32, u32, Vec<u8>)> {
 }
 
 /// Extracts a clean app logo without shortcut arrow overlays for App Vault items.
+/// Short-circuits immediately (zero fallthrough to PIDL or `SHGetFileInfoW`) if a `.lnk`
+/// references any UNC/device path.
 fn extract_vault_icon_bgra(path: &str) -> Option<(u32, u32, Vec<u8>)> {
-    if path.to_ascii_lowercase().ends_with(".lnk") {
+    if is_unc_or_device_path(path) {
+        return None;
+    }
+    if is_lnk_path(path) {
+        if lnk_references_unc(path) {
+            return None;
+        }
         if let Some(resolved) = resolve_lnk_icon_source(path) {
             if let Some(icon) = extract_shell_icon_bgra(&resolved) {
                 return Some(icon);
@@ -1048,10 +1274,13 @@ unsafe fn hicon_to_bgra(hicon: HICON) -> Option<(u32, u32, Vec<u8>)> {
     result
 }
 
-/// Extracts a native premultiplied BGRA bitmap from the Windows Shell icon of a file/folder/exe.
+/// Extracts a native premultiplied BGRA bitmap from the Windows Shell icon of a local file/folder/exe.
 pub fn extract_shell_icon_bgra(path: &str) -> Option<(u32, u32, Vec<u8>)> {
+    if is_unc_or_device_path(path) || (is_lnk_path(path) && lnk_references_unc(path)) {
+        return None;
+    }
     unsafe {
-        let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+        let wide = to_wide_null(path);
         let mut shfi = SHFILEINFOW::default();
         let res = SHGetFileInfoW(
             PCWSTR(wide.as_ptr()),
@@ -1069,3 +1298,56 @@ pub fn extract_shell_icon_bgra(path: &str) -> Option<(u32, u32, Vec<u8>)> {
 
 #[allow(dead_code)]
 fn _unused_pwstr(_: PWSTR) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_web_url_validates_and_rejects_injection_chars() {
+        assert_eq!(
+            normalize_web_url("github.com/Airbench/AirNotch").as_deref(),
+            Some("https://github.com/Airbench/AirNotch")
+        );
+        assert_eq!(
+            normalize_web_url("https://localhost.local:8080/test").as_deref(),
+            Some("https://localhost.local:8080/test")
+        );
+        assert!(normalize_web_url("https://evil.com/\tcalc").is_none());
+        assert!(normalize_web_url("https://evil.com/\"quote").is_none());
+        assert!(normalize_web_url("https://evil.com/'quote").is_none());
+        assert!(normalize_web_url("https://evil.com/<script>").is_none());
+        assert!(normalize_web_url("https://evil.com\\smb").is_none());
+        assert!(normalize_web_url("https://evil.com/\u{202E}spoof").is_none());
+        assert!(normalize_web_url("javascript:alert(1)").is_none());
+    }
+
+    #[test]
+    fn lnk_fields_reference_unc_detects_all_unc_vectors() {
+        assert!(lnk_fields_reference_unc(r"\\attacker\share\app.exe", "", "", ""));
+        assert!(lnk_fields_reference_unc(
+            r"C:\Windows\notepad.exe",
+            r"/\remote.invalid\share\icon.ico",
+            "",
+            ""
+        ));
+        assert!(lnk_fields_reference_unc(
+            "",
+            "",
+            r"\/remote.invalid/share/app.exe",
+            ""
+        ));
+        assert!(lnk_fields_reference_unc(
+            r"C:\Windows\notepad.exe",
+            "",
+            "",
+            r"\\attacker\cwd"
+        ));
+        assert!(!lnk_fields_reference_unc(
+            r"C:\Program Files\App\app.exe",
+            r"C:\Program Files\App\app.ico",
+            r"C:\Program Files\App\app.exe",
+            r"C:\Program Files\App"
+        ));
+    }
+}

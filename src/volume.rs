@@ -1,3 +1,4 @@
+use crate::winutil::{to_wide_null, ComGuard};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use windows::core::{Interface, PCWSTR, PWSTR};
@@ -10,9 +11,7 @@ use windows::Win32::Media::Audio::{
     eMultimedia, eRender, AudioSessionStateActive, IAudioSessionControl2, IAudioSessionEnumerator,
     IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator,
 };
-use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED,
-};
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER,
     HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_SZ,
@@ -33,7 +32,12 @@ static AUMID_CACHE: OnceLock<Mutex<HashMap<String, AppIdentity>>> = OnceLock::ne
 
 pub fn resolve_app_identity(app_id: &str) -> AppIdentity {
     let cache = AUMID_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(existing) = cache.lock().unwrap().get(app_id).cloned() {
+    if let Some(existing) = cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(app_id)
+        .cloned()
+    {
         return existing;
     }
 
@@ -64,7 +68,7 @@ pub fn resolve_app_identity(app_id: &str) -> AppIdentity {
 
     cache
         .lock()
-        .unwrap()
+        .unwrap_or_else(|e| e.into_inner())
         .insert(app_id.to_string(), ident.clone());
     ident
 }
@@ -101,7 +105,7 @@ fn lookup_aumid_in_registry(root: HKEY, app_id: &str) -> Option<AppIdentity> {
 
             let key_name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
             if key_name.to_ascii_lowercase().contains(&needle) {
-                let child_w: Vec<u16> = key_name.encode_utf16().chain(std::iter::once(0)).collect();
+                let child_w = to_wide_null(&key_name);
                 let display_name = read_reg_sz(hkey, PCWSTR(child_w.as_ptr()), windows::core::w!("DisplayName"));
                 let icon_uri = read_reg_sz(hkey, PCWSTR(child_w.as_ptr()), windows::core::w!("IconUri"));
                 let install_dir_lower = icon_uri.and_then(|uri| extract_install_dir(&uri));
@@ -233,16 +237,17 @@ fn app_id_matches_process(app_id: &str, ident: &AppIdentity, full_path: &str, ex
     false
 }
 
-fn enum_audio_sessions() -> Option<IAudioSessionEnumerator> {
+fn enum_audio_sessions() -> Option<(ComGuard, IAudioSessionEnumerator)> {
     unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let com = ComGuard::init_mta();
         let enumerator: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
         let device = enumerator
             .GetDefaultAudioEndpoint(eRender, eMultimedia)
             .ok()?;
         let mgr: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None).ok()?;
-        mgr.GetSessionEnumerator().ok()
+        let sessions = mgr.GetSessionEnumerator().ok()?;
+        Some((com, sessions))
     }
 }
 
@@ -253,7 +258,7 @@ pub fn get_app_volume(app_id: &str) -> Option<f32> {
     let ident = resolve_app_identity(app_id);
     let mut fallback: Option<f32> = None;
     unsafe {
-        let sessions = enum_audio_sessions()?;
+        let (_com, sessions) = enum_audio_sessions()?;
         let count = sessions.GetCount().ok()?;
         for i in 0..count {
             let Ok(ctrl) = sessions.GetSession(i) else {
@@ -292,7 +297,7 @@ pub fn set_app_volume(app_id: &str, level: f32) -> Option<f32> {
     let clamped = level.clamp(0.0, 1.0);
     let mut updated = false;
     unsafe {
-        let sessions = enum_audio_sessions()?;
+        let (_com, sessions) = enum_audio_sessions()?;
         let count = sessions.GetCount().ok()?;
         for i in 0..count {
             let Ok(ctrl) = sessions.GetSession(i) else {

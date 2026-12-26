@@ -128,7 +128,7 @@ impl IslandRenderer {
             };
             if active {
                 self.d2d_ctx
-                    .FillRoundedRectangle(&rr, &self.btn_hover_brush);
+                    .FillRoundedRectangle(&rr, &self.btn_active_brush);
                 self.d2d_ctx
                     .DrawRoundedRectangle(&rr, &self.accent_brush, 0.95, None);
             } else if hovered {
@@ -577,7 +577,7 @@ impl IslandRenderer {
             right: rx + rw,
             bottom: y1 + h1,
         };
-        self.draw_settings_pill(add_r, crate::i18n::t("+ Özel", "+ Custom"), true, SettingsClick::ToggleColorBuilder);
+        self.draw_settings_pill(add_r, crate::i18n::t("+ Özel", "+ Custom"), false, SettingsClick::ToggleColorBuilder);
 
         // Saved custom color dots
         let dot_cy = y1 + h1 * 0.5;
@@ -774,23 +774,26 @@ impl IslandRenderer {
             );
         }
 
-        // Footer Row: Akışkan Gradyan | Ritim Kenar | Sıfırla
+        // Footer Row: Akışkan Gradyan | Ritim Kenar | Sıfırla (proportional so 90%/100%/110% TR/EN fit cleanly)
         let fy = ry_top + rh - 24.0;
         let fh = 22.0;
+        let fgap = 5.0;
+        let w1 = ((rw - fgap * 2.0) * 0.40).round();
+        let w2 = ((rw - fgap * 2.0) * 0.40).round();
         let b1 = D2D_RECT_F {
             left: rx,
             top: fy,
-            right: rx + 138.0,
+            right: rx + w1,
             bottom: fy + fh,
         };
         let b2 = D2D_RECT_F {
-            left: b1.right + 5.0,
+            left: b1.right + fgap,
             top: fy,
-            right: b1.right + 143.0,
+            right: b1.right + fgap + w2,
             bottom: fy + fh,
         };
         let b3 = D2D_RECT_F {
-            left: b2.right + 5.0,
+            left: b2.right + fgap,
             top: fy,
             right: rx + rw,
             bottom: fy + fh,
@@ -828,7 +831,12 @@ impl IslandRenderer {
             right: rx + rw,
             bottom: ry_top + h0,
         };
-        self.draw_settings_pill(back_r, "← Geri", false, SettingsClick::ToggleColorBuilder);
+        self.draw_settings_pill(
+            back_r,
+            crate::i18n::t("← Geri", "← Back"),
+            false,
+            SettingsClick::ToggleColorBuilder,
+        );
 
         let slot_w = 104.0;
         let s0_r = D2D_RECT_F {
@@ -1226,7 +1234,7 @@ impl IslandRenderer {
         );
         self.draw_settings_pill(
             save_g,
-            "2-Renk Gradyan Kaydet",
+            crate::i18n::t("2-Renk Gradyan Kaydet", "Save 2-Color Gradient"),
             true,
             SettingsClick::SaveBuilderAsGradient,
         );
@@ -1851,7 +1859,7 @@ impl IslandRenderer {
         self.d2d_ctx.FillRoundedRectangle(&rr5, &self.btn_bg_brush);
         self.d2d_ctx
             .DrawRoundedRectangle(&rr5, &self.border_brush, 0.6, None);
-        let lbl_w = 104.0;
+        let lbl_w = if rw < 360.0 { 80.0 } else { 100.0 };
         self.draw_left_text(
             crate::i18n::t("Söz Animasyonu", "Lyrics Anim"),
             D2D_RECT_F {
@@ -1862,18 +1870,26 @@ impl IslandRenderer {
             },
             &self.text_brush,
         );
-        let anim_opts: [(u8, &str); 6] = [
-            (0, crate::i18n::t("Kayma", "Slide")),
-            (1, crate::i18n::t("Solma", "Fade")),
-            (2, crate::i18n::t("Yay", "Pop")),
-            (3, crate::i18n::t("Daktilo", "Type")),
-            (5, "Karaoke"),
-            (4, crate::i18n::t("Yok", "Off")),
-        ];
         let p_gap = 2.5;
         let pills_left = rx + lbl_w + 2.0;
         let pills_w = (rx + rw - 6.0 - pills_left).max(140.0);
         let pw = (pills_w - p_gap * 5.0) / 6.0;
+        let tight_pills = pw < 44.0;
+        let anim_opts: [(u8, &str); 6] = [
+            (0, crate::i18n::t("Kayma", "Slide")),
+            (1, crate::i18n::t("Solma", "Fade")),
+            (2, crate::i18n::t("Yay", "Pop")),
+            (
+                3,
+                if tight_pills {
+                    crate::i18n::t("Dakt.", "Type")
+                } else {
+                    crate::i18n::t("Daktilo", "Type")
+                },
+            ),
+            (5, if tight_pills { "Kar." } else { "Karaoke" }),
+            (4, crate::i18n::t("Yok", "Off")),
+        ];
         let ph = (row_h - 6.0).max(14.0);
         let py = y5 + (row_h - ph) * 0.5;
         for (i, &(id, lbl)) in anim_opts.iter().enumerate() {
@@ -2156,7 +2172,9 @@ impl IslandRenderer {
         let pv_prog = (pv_el / pv_dur).clamp(0.0, 1.0);
         let k_dur = (1.8 / (spd_pct as f32 / 100.0)).clamp(0.5, 4.0);
         let pv_kf = (pv_el / k_dur).clamp(0.0, 1.0);
-        let approx_w = (sample_cur.chars().count() as f32 * 6.4).min(pv_r.right - pv_r.left);
+        let exact_w = self
+            .measure_text_width(sample_cur, &self.artist_format)
+            .min(pv_r.right - pv_r.left);
         let _ = self
             .artist_format
             .SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -2170,7 +2188,7 @@ impl IslandRenderer {
             pv_prog,
             pv_kf,
             config.lyrics_anim_style,
-            approx_w,
+            exact_w,
         );
         self.d2d_ctx.PopAxisAlignedClip();
         let _ = self
@@ -2248,7 +2266,7 @@ impl IslandRenderer {
             let icon_brush = if enabled {
                 &self.text_brush
             } else {
-                &self.border_brush
+                &self.tertiary_brush
             };
             match tab_from_id(tab_id) {
                 IslandTab::Media => {
@@ -2434,13 +2452,14 @@ impl IslandRenderer {
                 .push((er, ConsoleClick::SelectEngine(eng)));
             let active = self.console.engine == eng;
             if active {
+                let er_rad = (er.bottom - er.top) * 0.5;
                 let err = D2D1_ROUNDED_RECT {
                     rect: er,
-                    radiusX: 9.0,
-                    radiusY: 9.0,
+                    radiusX: er_rad,
+                    radiusY: er_rad,
                 };
                 self.d2d_ctx
-                    .FillRoundedRectangle(&err, &self.btn_hover_brush);
+                    .FillRoundedRectangle(&err, &self.btn_active_brush);
                 self.d2d_ctx
                     .DrawRoundedRectangle(&err, &self.accent_brush, 0.95, None);
             }
@@ -2476,13 +2495,14 @@ impl IslandRenderer {
             ConsoleClick::SaveCurrentSnippet,
         );
 
-        // Quick snippet badges in the middle
+        // Quick snippet badges in the middle (measured accurately via DirectWrite CreateTextLayout)
         let mut sx = seg_r.right + 7.0;
         let max_sx = pin_r.left - 6.0;
         for (idx, snip) in config.console_snippets.iter().enumerate() {
             let disp_lbl = crate::i18n::snippet_label(&snip.label);
-            let lbl_chars = disp_lbl.chars().count().min(12) as f32;
-            let bw = (lbl_chars * 6.4 + 16.0).clamp(44.0, 92.0);
+            let short_lbl = truncate_label(disp_lbl, 12);
+            let bw = (self.measure_text_width(&short_lbl, &self.glyph_format) + 18.0)
+                .clamp(44.0, 96.0);
             if sx + bw > max_sx {
                 break;
             }
@@ -2494,7 +2514,7 @@ impl IslandRenderer {
             };
             self.draw_console_pill(
                 sr,
-                &truncate_label(disp_lbl, 12),
+                &short_lbl,
                 false,
                 ConsoleClick::RunSnippet(idx),
             );
@@ -2593,18 +2613,16 @@ impl IslandRenderer {
             radiusY: 11.0,
         };
         if snap.running {
-            let red = D2D1_COLOR_F {
-                r: 1.0,
-                g: 0.34,
-                b: 0.34,
-                a: 1.0,
-            };
             self.d2d_ctx
                 .FillRoundedRectangle(&run_rr, self.brush_for_btn(run_r));
-            self.eq_bar_brush.SetColor(&red);
+            self.eq_bar_brush.SetColor(&SEMANTIC_RED);
             self.d2d_ctx
                 .DrawRoundedRectangle(&run_rr, &self.eq_bar_brush, 1.2, None);
-            self.draw_glyph_colored("■ Durdur", run_r, &self.eq_bar_brush);
+            self.draw_glyph_colored(
+                crate::i18n::t("■ Durdur", "■ Stop"),
+                run_r,
+                &self.eq_bar_brush,
+            );
         } else {
             self.d2d_ctx
                 .FillRoundedRectangle(&run_rr, self.brush_for_btn(run_r));
@@ -2783,7 +2801,7 @@ impl IslandRenderer {
         click: SettingsClick,
     ) {
         self.settings_action_rects.push((rect, click));
-        let r = ((rect.bottom - rect.top) * 0.5).min(10.0);
+        let r = (rect.bottom - rect.top) * 0.5;
         let rr = D2D1_ROUNDED_RECT {
             rect,
             radiusX: r,
@@ -2792,7 +2810,7 @@ impl IslandRenderer {
         self.d2d_ctx.FillRoundedRectangle(
             &rr,
             if active {
-                &self.btn_hover_brush
+                &self.btn_active_brush
             } else {
                 self.brush_for_btn(rect)
             },
@@ -2826,7 +2844,7 @@ impl IslandRenderer {
         click: ConsoleClick,
     ) {
         self.console_action_rects.push((rect, click));
-        let r = ((rect.bottom - rect.top) * 0.5).min(10.0);
+        let r = (rect.bottom - rect.top) * 0.5;
         let rr = D2D1_ROUNDED_RECT {
             rect,
             radiusX: r,
@@ -2875,8 +2893,8 @@ impl IslandRenderer {
         self.settings_action_rects.push((r, click));
         let rr = D2D1_ROUNDED_RECT {
             rect: r,
-            radiusX: 9.0,
-            radiusY: 9.0,
+            radiusX: 10.0,
+            radiusY: 10.0,
         };
         self.d2d_ctx
             .FillRoundedRectangle(&rr, self.brush_for_btn(r));
@@ -2923,8 +2941,8 @@ impl IslandRenderer {
         self.settings_action_rects.push((r, click));
         let rr = D2D1_ROUNDED_RECT {
             rect: r,
-            radiusX: 9.0,
-            radiusY: 9.0,
+            radiusX: 10.0,
+            radiusY: 10.0,
         };
         self.d2d_ctx
             .FillRoundedRectangle(&rr, self.brush_for_btn(r));
@@ -2946,23 +2964,25 @@ impl IslandRenderer {
             right: x + w - 7.0,
             bottom: y + h - 3.0,
         };
+        let pr = (pill.bottom - pill.top) * 0.5;
         let prr = D2D1_ROUNDED_RECT {
             rect: pill,
-            radiusX: 8.5,
-            radiusY: 8.5,
+            radiusX: pr,
+            radiusY: pr,
         };
-        self.d2d_ctx
-            .FillRoundedRectangle(&prr, &self.btn_bg_brush);
-        self.d2d_ctx.DrawRoundedRectangle(
+        self.d2d_ctx.FillRoundedRectangle(
             &prr,
             if accent_val {
-                &self.accent_brush
+                &self.btn_active_brush
             } else {
-                &self.border_brush
+                &self.btn_bg_brush
             },
-            if accent_val { 0.9 } else { 0.65 },
-            None,
         );
+        // Subtle tone-shift only when inactive (eliminates 3-level nested borders)
+        if accent_val {
+            self.d2d_ctx
+                .DrawRoundedRectangle(&prr, &self.accent_brush, 0.9, None);
+        }
         self.draw_glyph_colored(
             value,
             pill,
@@ -3988,15 +4008,20 @@ impl IslandRenderer {
                 &self.accent_brush,
             );
         } else {
+            let idle_lbl = if inner_w < 490.0 {
+                crate::i18n::t("Sürücüsüz Termal", "Driverless Thermal")
+            } else {
+                crate::i18n::t("Güvenli · Sürücüsüz Termal Kontrol", "Safe · Driverless Thermal Control")
+            };
             self.draw_left_text(
-                crate::i18n::t("Güvenli · Sürücüsüz Termal Kontrol", "Safe · Driverless Thermal Control"),
+                idle_lbl,
                 D2D_RECT_F {
                     left: left + pad + 2.0,
                     top: foot_y,
                     right: left + pad + inner_w - right_block - 6.0,
                     bottom: foot_y + foot_h,
                 },
-                &self.subtext_brush,
+                &self.tertiary_brush,
             );
         }
 
@@ -4024,7 +4049,7 @@ impl IslandRenderer {
                 bottom: foot_y + foot_h,
             },
             crate::i18n::t("⚡ Oyun Boost", "⚡ Game Boost"),
-            true,
+            false,
             PerfClick::RunGameBoost,
         );
         bx += boost_w + 5.0;
@@ -4070,13 +4095,13 @@ impl IslandRenderer {
         let inner_l = left + pad_x;
         let inner_r = left + w - pad_x;
         let header_h = 20.0;
-        // Top-right sync offset controls: [ − ] [ 0.0s ] [ + ]
-        let off_btn_w = 18.0;
-        let off_val_w = 38.0;
-        let off_gap = 2.0;
+        // Top-right sync offset controls: [ − ] [ 0.0s ] [ + ] (20 px tall visual, 28 px hit target)
+        let off_btn_w = 22.0;
+        let off_val_w = 40.0;
+        let off_gap = 3.0;
         let off_total = off_btn_w * 2.0 + off_val_w + off_gap * 2.0;
-        let off_y = top + 7.0;
-        let off_h = 16.0;
+        let off_y = top + 5.0;
+        let off_h = 20.0;
         let off_x0 = inner_r - off_total;
         let r_minus = D2D_RECT_F { left: off_x0, top: off_y, right: off_x0 + off_btn_w, bottom: off_y + off_h };
         let r_val = D2D_RECT_F { left: r_minus.right + off_gap, top: off_y, right: r_minus.right + off_gap + off_val_w, bottom: off_y + off_h };
@@ -4124,8 +4149,8 @@ impl IslandRenderer {
         {
             let brr = D2D1_ROUNDED_RECT {
                 rect: *br,
-                radiusX: 7.0,
-                radiusY: 7.0,
+                radiusX: off_h * 0.5,
+                radiusY: off_h * 0.5,
             };
             let is_nonzero = idx_b == 1 && self.lyrics_offset_ms != 0;
             self.d2d_ctx.FillRoundedRectangle(&brr, self.brush_for_btn(*br));

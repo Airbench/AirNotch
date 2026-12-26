@@ -11,7 +11,7 @@
 ![Binary](https://img.shields.io/badge/Size-~1.4%20MB%20Zero%20Deps-6366F1?style=for-the-badge)
 ![License](https://img.shields.io/badge/License-MIT-3B82F6?style=for-the-badge)
 
-**[English](#english)** · **[Türkçe](#türkçe)** · **[Changelog](CHANGELOG.md)** · **[Website](https://airbench.github.io)** · **[Download `.exe`](https://github.com/Airbench/AirNotch/releases/latest)**
+**[English](#english)** · **[Türkçe](#türkçe)** · **[Design System](DESIGN.md)** · **[Changelog](CHANGELOG.md)** · **[Website](https://airbench.github.io)** · **[Download `.exe`](https://github.com/Airbench/AirNotch/releases/latest)**
 
 <br/>
 
@@ -56,7 +56,7 @@
 - **Hardware Privacy Dots & Smart Bluetooth HUD:** Live webcam (green) & mic (orange) indicators via Windows ConsentStore; animated AirPods/Galaxy Buds connection pop-up with device silhouettes, **native Apple AirPods & Beats BLE L/R/Case battery decoder**, 44 px battery ring + `≤20%` low-battery alert, draggable volume HUD, and Caps/Num/Scroll Lock HUD.
 - **2-Column In-Notch Settings & Gradient Studio:** 8 categories (`General`, `Appearance` with 6 themes + 2-color custom gradient studio, `Display` with clickable multi-monitor map + per-monitor `60–360 Hz` VSync + Battery 60 FPS, `Privacy`, `Eyes & Media`, `Tabs`, `Devices` with USB/BT history, and `DevTools` with live debug console, FPS/Hz overlay & 1-click Bug Reporter).
 - **Streamer & Gaming Modes:** `WDA_EXCLUDEFROMCAPTURE` hides AirNotch completely from OBS/screen shares; Gaming Mode enables full-screen auto-hide or click-through (`HTTRANSPARENT`).
-- **Bilingual UI, Global Hotkey & 1-Click Self-Updater:** Auto-detects EN/TR with zero-restart switching, global hotkeys (`Alt + Space`, `Alt + Shift + N`, `Ctrl + Shift + D`), animated cursor-tracking idle eyes, and **SHA-256 verified** automatic updates.
+- **Bilingual UI, Global Hotkey & 1-Click Self-Updater:** Auto-detects EN/TR with zero-restart switching, global hotkeys (`Alt + Space`, `Alt + Shift + N`, `Ctrl + Shift + D`), animated cursor-tracking idle eyes, Apple HIG & Dark Liquid Glass styling (see [`DESIGN.md`](DESIGN.md)), Red-Team audited Win32/WinHTTP security hardening, and **SHA-256 verified** automatic updates.
 
 ### File Shelf & 1-Click Drop Actions
 AirNotch includes a native **OLE Drag & Drop File Shelf** inspired by macOS drop zones:
@@ -151,7 +151,7 @@ cargo build --release
 - **Donanım Gizlilik Noktaları & Akıllı HUD:** Kamera (yeşil) ve mikrofon (turuncu) kullanımını sıfır izinle canlı algılar; **AirPods / Galaxy Buds tarzı büyük animasyonlu Bluetooth bağlantı kartı** (süzülen `L / R` kulak içi, kafaüstü, hoparlör, kablosuz fare, klavye, gamepad, telefon, tablet ve saat silüetleri, **yerel Apple AirPods & Beats BLE Sol/Sağ/Kutu pil çözücüsü**, canlı **Ses Seviyesi %** çubuğu, 44 px dairesel pil halkası, otomatik **≤%20 düşük pil uyarısı**, **Ses** ve **Sistem** sekmelerinde canlı Bluetooth pil rozetleri), sürüklenebilir ses HUD'u (%80+ uyarı parlaması) ve kilit tuşları (`Caps / Num / Scroll Lock`) HUD'u içerir.
 - **8 Sayfalık 2 Sütunlu Ayarlar & Gradyan Stüdyosu:** `Genel`, `Görünüm` (6 tema + 2 renkli özel gradyan oluşturucu + ekran damlalığı), `Ekran` (tıklanabilir çoklu monitör haritası + **monitöre özel donanımsal VSync `60–360 Hz`** + **Pilde 60 FPS** + yapışık çentik / yüzen ada + ölçek), `Gizlilik`, `Göz & Medya` (fareyi takip eden canlı gözler), `Sekmeler`, **`Cihazlar`** (**USB / Bluetooth ayrımı & kalıcı bağlantı geçmişi**) ve **`Tanılama (DevTools)`** (**uygulama içi canlı log konsolu, FPS/Hz Debug HUD katmanı, önceki çökme uyarısı ve tek tık GitHub Bug Raporlayıcı**).
 - **Çift Dilli Arayüz (İngilizce & Türkçe):** Windows sistem dilini otomatik algılar (`Oto`) ve Ayarlar sol altından yeniden başlatma olmadan tek tıkla `EN / TR` geçişi sunar.
-- **Global Kısayol & Tek Tıkla Otomatik Güncelleyici:** Her ekrandan klavye kısayoluyla çentiği aç/kapat (`Alt + Space`, `Alt + Shift + N` veya `Ctrl + Shift + D`). Yeni sürüm çıktığında HUD bildirimi + Ayarlar yeşil rozetiyle haber verir; tek tıkla indirip **SHA-256 doğrulaması** yaparak kendini otomatik günceller ve yeniden başlatır.
+- **Global Kısayol & Tek Tıkla Otomatik Güncelleyici:** Her ekrandan klavye kısayoluyla çentiği aç/kapat (`Alt + Space`, `Alt + Shift + N` veya `Ctrl + Shift + D`). Yeni sürüm çıktığında HUD bildirimi + Ayarlar yeşil rozetiyle haber verir; Apple HIG & Dark Liquid Glass tasarım sistemi ([`DESIGN.md`](DESIGN.md)) ve Red-Team güvenlik sertleştirmesiyle tek tıkla indirip **SHA-256 doğrulaması** yaparak kendini otomatik günceller ve yeniden başlatır.
 - **Yayıncı & Oyun Modu:** Ekran paylaşımı ve OBS kayıtlarında %100 görünmezlik (`WDA_EXCLUDEFROMCAPTURE`) ve tam ekran oyunlarda tıklama geçirgenliği (`click-through`).
 
 ### Dosya Rafı & Tek Tıkla Sürükle-Bırak İşlemleri (File Shelf & Drop Actions)

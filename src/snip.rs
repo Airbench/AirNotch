@@ -11,7 +11,7 @@ use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection, CreatePen,
     CreateSolidBrush, DeleteDC, DeleteObject, EndPaint, FillRect, GetDC, InvalidateRect,
     ReleaseDC, SelectObject, SetBkMode, SetTextColor, TextOutW, BITMAPINFO, BITMAPINFOHEADER,
-    BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
+    BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -40,11 +40,14 @@ struct SnipState {
     h: i32,
     orig_dc: HDC,
     orig_bmp: HBITMAP,
+    orig_old: HGDIOBJ,
     orig_pixels: *mut u8,
     dim_dc: HDC,
     dim_bmp: HBITMAP,
+    dim_old: HGDIOBJ,
     buf_dc: HDC,
     buf_bmp: HBITMAP,
+    buf_old: HGDIOBJ,
     dragging: bool,
     start_x: i32,
     start_y: i32,
@@ -137,7 +140,7 @@ fn run_snip_overlay() -> Option<PathBuf> {
             let _ = ReleaseDC(None, screen_dc);
             return None;
         };
-        SelectObject(orig_dc, orig_bmp);
+        let orig_old = SelectObject(orig_dc, orig_bmp);
         let _ = BitBlt(orig_dc, 0, 0, vw, vh, screen_dc, vx, vy, SRCCOPY);
 
         // Create a pre-dimmed (~52% brightness) copy for zero-flicker dimmed backdrop
@@ -145,13 +148,14 @@ fn run_snip_overlay() -> Option<PathBuf> {
         let mut dim_bits: *mut core::ffi::c_void = std::ptr::null_mut();
         let Ok(dim_bmp) = CreateDIBSection(dim_dc, &bmi, DIB_RGB_COLORS, &mut dim_bits, None, 0)
         else {
+            SelectObject(orig_dc, orig_old);
             let _ = DeleteObject(orig_bmp);
             let _ = DeleteDC(orig_dc);
             let _ = DeleteDC(dim_dc);
             let _ = ReleaseDC(None, screen_dc);
             return None;
         };
-        SelectObject(dim_dc, dim_bmp);
+        let dim_old = SelectObject(dim_dc, dim_bmp);
         let total_bytes = (vw as usize) * (vh as usize) * 4;
         if !orig_bits.is_null() && !dim_bits.is_null() {
             let src = std::slice::from_raw_parts(orig_bits as *const u8, total_bytes);
@@ -167,7 +171,18 @@ fn run_snip_overlay() -> Option<PathBuf> {
         // Offscreen double-buffer for tear-free WM_PAINT
         let buf_dc = CreateCompatibleDC(screen_dc);
         let buf_bmp = CreateCompatibleBitmap(screen_dc, vw, vh);
-        SelectObject(buf_dc, buf_bmp);
+        if buf_bmp.is_invalid() {
+            SelectObject(dim_dc, dim_old);
+            let _ = DeleteObject(dim_bmp);
+            let _ = DeleteDC(dim_dc);
+            SelectObject(orig_dc, orig_old);
+            let _ = DeleteObject(orig_bmp);
+            let _ = DeleteDC(orig_dc);
+            let _ = DeleteDC(buf_dc);
+            let _ = ReleaseDC(None, screen_dc);
+            return None;
+        }
+        let buf_old = SelectObject(buf_dc, buf_bmp);
         let _ = ReleaseDC(None, screen_dc);
 
         SNIP_STATE.with(|cell| {
@@ -176,11 +191,14 @@ fn run_snip_overlay() -> Option<PathBuf> {
                 h: vh,
                 orig_dc,
                 orig_bmp,
+                orig_old,
                 orig_pixels: orig_bits as *mut u8,
                 dim_dc,
                 dim_bmp,
+                dim_old,
                 buf_dc,
                 buf_bmp,
+                buf_old,
                 dragging: false,
                 start_x: 0,
                 start_y: 0,
@@ -225,14 +243,17 @@ fn run_snip_overlay() -> Option<PathBuf> {
             }
         }
 
-        // Cleanup GDI resources and return captured file path
+        // Cleanup GDI resources (restore stock bitmaps BEFORE DeleteObject so GDI actually frees them!)
         SNIP_STATE.with(|cell| {
             let st = cell.borrow_mut().take();
             if let Some(s) = st {
+                SelectObject(s.buf_dc, s.buf_old);
                 let _ = DeleteObject(s.buf_bmp);
                 let _ = DeleteDC(s.buf_dc);
+                SelectObject(s.dim_dc, s.dim_old);
                 let _ = DeleteObject(s.dim_bmp);
                 let _ = DeleteDC(s.dim_dc);
+                SelectObject(s.orig_dc, s.orig_old);
                 let _ = DeleteObject(s.orig_bmp);
                 let _ = DeleteDC(s.orig_dc);
                 s.captured_path

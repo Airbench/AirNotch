@@ -1,5 +1,7 @@
+use crate::winutil::{self, app_data_dir, json_escape_str, resolve_desktop_dir};
 use std::fs;
-use std::path::PathBuf;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::Storage::FileSystem::{
@@ -10,6 +12,45 @@ use windows::Win32::System::Registry::{
     RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD,
     RRF_RT_REG_SZ,
 };
+
+const MAX_CONFIG_FILE_BYTES: u64 = 256 * 1024;
+const MAX_SAVED_COLORS: usize = 8;
+const MAX_SAVED_GRADIENTS: usize = 6;
+const MAX_CONSOLE_SNIPPETS: usize = 8;
+const MAX_SNIPPET_LABEL_CHARS: usize = 32;
+const MAX_SNIPPET_CODE_CHARS: usize = 240;
+
+fn read_bounded_text(path: &Path, max_bytes: u64) -> Option<String> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > max_bytes {
+        return None;
+    }
+    let f = fs::File::open(path).ok()?;
+    let mut buf = Vec::with_capacity(meta.len() as usize);
+    f.take(max_bytes + 1).read_to_end(&mut buf).ok()?;
+    if (buf.len() as u64) > max_bytes {
+        return None;
+    }
+    String::from_utf8(buf).ok()
+}
+
+pub fn is_valid_gradient_mode(val: &str) -> bool {
+    matches!(
+        val,
+        "off"
+            | "aurora"
+            | "sunset"
+            | "ocean"
+            | "cyber"
+            | "emerald"
+            | "custom_0"
+            | "custom_1"
+            | "custom_2"
+            | "custom_3"
+            | "custom_4"
+            | "custom_5"
+    )
+}
 
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const DWM_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\DWM");
@@ -375,6 +416,7 @@ impl AppConfig {
 
     pub fn launch_preferred_player(&self) {
         let (_, target) = self.resolved_player_button_and_target();
+        let explorer = winutil::windows_exe("explorer.exe");
         if target == "vlc" {
             let vlc_paths = [
                 r"C:\Program Files\VideoLAN\VLC\vlc.exe",
@@ -386,11 +428,11 @@ impl AppConfig {
                     return;
                 }
             }
-            let _ = std::process::Command::new("explorer.exe")
+            let _ = std::process::Command::new(&explorer)
                 .arg("mswindowsmusic:")
                 .spawn();
         } else {
-            let _ = std::process::Command::new("explorer.exe")
+            let _ = std::process::Command::new(&explorer)
                 .arg(target)
                 .spawn();
         }
@@ -610,16 +652,7 @@ impl AppConfig {
     pub fn export_backup_to_desktop(&self) -> Option<PathBuf> {
         self.save();
         let src = Self::config_path();
-        let user = std::env::var_os("USERPROFILE").map(PathBuf::from)?;
-        let one_drive_tr = user.join("OneDrive").join("Masaüstü");
-        let one_drive_en = user.join("OneDrive").join("Desktop");
-        let desktop = if one_drive_tr.exists() {
-            one_drive_tr
-        } else if one_drive_en.exists() {
-            one_drive_en
-        } else {
-            user.join("Desktop")
-        };
+        let desktop = resolve_desktop_dir();
         let _ = fs::create_dir_all(&desktop);
         let dst = desktop.join("AirNotch_Ayarlar_Yedek.json");
         fs::copy(&src, &dst).ok()?;
@@ -639,9 +672,11 @@ impl AppConfig {
                 .join("AirNotch_Ayarlar_Yedek.json"),
             user.join("Desktop")
                 .join("AirNotch_Ayarlar_Yedek.json"),
+            user.join("Masaüstü")
+                .join("AirNotch_Ayarlar_Yedek.json"),
         ];
         for p in candidates {
-            if let Ok(content) = fs::read_to_string(&p) {
+            if let Some(content) = read_bounded_text(&p, MAX_CONFIG_FILE_BYTES) {
                 parse_json_config(&content, self);
                 self.save();
                 return true;
@@ -651,10 +686,7 @@ impl AppConfig {
     }
 
     pub fn base_dir() -> PathBuf {
-        let base = std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("."));
-        base.join("AirNotch")
+        app_data_dir()
     }
 
     pub fn config_path() -> PathBuf {
@@ -668,9 +700,9 @@ impl AppConfig {
     pub fn load() -> Self {
         let mut cfg = Self::default();
         let json_path = Self::config_path();
-        if let Ok(content) = fs::read_to_string(&json_path) {
+        if let Some(content) = read_bounded_text(&json_path, MAX_CONFIG_FILE_BYTES) {
             parse_json_config(&content, &mut cfg);
-        } else if let Ok(legacy) = fs::read_to_string(Self::legacy_config_path()) {
+        } else if let Some(legacy) = read_bounded_text(&Self::legacy_config_path(), MAX_CONFIG_FILE_BYTES) {
             parse_legacy_txt(&legacy, &mut cfg);
             cfg.save();
         } else {
@@ -737,13 +769,13 @@ impl AppConfig {
             self.ambient_glow,
             self.pastel_border,
             self.fast_animation,
-            self.eye_style,
+            json_escape_str(&self.eye_style),
             self.eye_follow_mouse,
             self.eye_notif_react,
-            self.accent_mode,
+            json_escape_str(&self.accent_mode),
             custom_hex,
             colors_json,
-            self.gradient_mode,
+            json_escape_str(&self.gradient_mode),
             grads_json,
             self.gradient_target,
             self.gradient_animated,
@@ -765,7 +797,7 @@ impl AppConfig {
             self.vault_menu_style,
             self.hover_delay_ms,
             self.compact_scroll_action,
-            self.music_player,
+            json_escape_str(&self.music_player),
             self.idle_eyes_secs,
             self.sneak_peek,
             self.vinyl_art,
@@ -787,8 +819,8 @@ impl AppConfig {
             self.hud_lock_keys,
             self.usb_popup_enabled,
             self.debug_hud_enabled,
-            self.hotkey_mode,
-            self.language,
+            json_escape_str(&self.hotkey_mode),
+            json_escape_str(&self.language),
             snips_json,
         );
 
@@ -908,11 +940,52 @@ fn json_find_raw<'a>(json: &'a str, key: &str) -> Option<&'a str> {
     let colon = rest.find(':')?;
     let val = rest[colon + 1..].trim_start();
     if let Some(after_quote) = val.strip_prefix('"') {
-        let end = after_quote.find('"')?;
-        Some(&after_quote[..end])
+        let bytes = after_quote.as_bytes();
+        let mut i = 0usize;
+        while i < bytes.len() {
+            if bytes[i] == b'\\' {
+                i += 2;
+                continue;
+            }
+            if bytes[i] == b'"' {
+                return Some(&after_quote[..i]);
+            }
+            i += 1;
+        }
+        None
     } else if let Some(after_bracket) = val.strip_prefix('[') {
-        let end = after_bracket.find(']')?;
-        Some(&after_bracket[..end])
+        // String-aware array scan so `]` inside quoted strings never truncates the array!
+        let bytes = after_bracket.as_bytes();
+        let mut i = 0usize;
+        let mut in_str = false;
+        let mut depth = 1usize;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if in_str {
+                if b == b'\\' {
+                    i += 2;
+                    continue;
+                }
+                if b == b'"' {
+                    in_str = false;
+                }
+                i += 1;
+                continue;
+            }
+            match b {
+                b'"' => in_str = true,
+                b'[' => depth += 1,
+                b']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(&after_bracket[..i]);
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        None
     } else {
         let end = val
             .find(|c: char| matches!(c, ',' | '}' | '\n' | '\r'))
@@ -923,14 +996,30 @@ fn json_find_raw<'a>(json: &'a str, key: &str) -> Option<&'a str> {
 
 fn parse_quoted_array(raw: &str) -> Vec<String> {
     let mut out = Vec::new();
-    let mut rest = raw;
-    while let Some(start) = rest.find('"') {
-        let after = &rest[start + 1..];
-        let Some(end) = after.find('"') else {
-            break;
-        };
-        out.push(after[..end].to_string());
-        rest = &after[end + 1..];
+    let bytes = raw.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            let start = i + 1;
+            let mut j = start;
+            while j < bytes.len() {
+                if bytes[j] == b'\\' {
+                    j += 2;
+                    continue;
+                }
+                if bytes[j] == b'"' {
+                    out.push(raw[start..j].to_string());
+                    i = j + 1;
+                    break;
+                }
+                j += 1;
+            }
+            if j >= bytes.len() {
+                break;
+            }
+        } else {
+            i += 1;
+        }
     }
     out
 }
@@ -1019,7 +1108,7 @@ fn parse_json_config(content: &str, cfg: &mut AppConfig) {
         }
     }
     if let Some(val) = json_find_raw(content, "hotkey_mode") {
-        if matches!(val, "alt_space" | "ctrl_shift_d" | "off") {
+        if matches!(val, "alt_space" | "alt_shift_n" | "ctrl_shift_d" | "off") {
             cfg.hotkey_mode = val.to_string();
         }
     }
@@ -1059,17 +1148,20 @@ fn parse_json_config(content: &str, cfg: &mut AppConfig) {
         let parsed: Vec<(u8, u8, u8)> = parse_quoted_array(raw)
             .into_iter()
             .filter_map(|s| parse_hex_rgb(&s))
+            .take(MAX_SAVED_COLORS)
             .collect();
         if !parsed.is_empty() {
             cfg.saved_colors = parsed;
         }
     }
     if let Some(val) = json_find_raw(content, "gradient_mode") {
-        cfg.gradient_mode = val.to_string();
+        if is_valid_gradient_mode(val) {
+            cfg.gradient_mode = val.to_string();
+        }
     }
     if let Some(raw) = json_find_raw(content, "saved_gradients") {
         let mut grads = Vec::new();
-        for item in parse_quoted_array(raw) {
+        for item in parse_quoted_array(raw).into_iter().take(MAX_SAVED_GRADIENTS) {
             if let Some((a, b)) = item.split_once(':') {
                 if let (Some((r1, g1, b1)), Some((r2, g2, b2))) =
                     (parse_hex_rgb(a), parse_hex_rgb(b))
@@ -1182,12 +1274,32 @@ fn parse_json_config(content: &str, cfg: &mut AppConfig) {
     if let Some(raw) = json_find_raw(content, "console_snippets") {
         let mut snips = Vec::new();
         for item in parse_quoted_array(raw) {
+            if snips.len() >= MAX_CONSOLE_SNIPPETS {
+                break;
+            }
             let mut parts = item.splitn(3, '|');
             if let (Some(l), Some(e), Some(c)) = (parts.next(), parts.next(), parts.next()) {
+                let eng = unescape_pipe_and_json(e).trim().to_ascii_lowercase();
+                if !matches!(eng.as_str(), "math" | "ps" | "py" | "js") {
+                    continue;
+                }
+                let label: String = winutil::strip_ansi_and_controls(&unescape_pipe_and_json(l), false)
+                    .trim()
+                    .chars()
+                    .take(MAX_SNIPPET_LABEL_CHARS)
+                    .collect();
+                let code: String = winutil::strip_ansi_and_controls(&unescape_pipe_and_json(c), false)
+                    .trim()
+                    .chars()
+                    .take(MAX_SNIPPET_CODE_CHARS)
+                    .collect();
+                if label.is_empty() || code.is_empty() {
+                    continue;
+                }
                 snips.push(ConsoleSnippet {
-                    label: unescape_pipe_and_json(l),
-                    engine: unescape_pipe_and_json(e),
-                    code: unescape_pipe_and_json(c),
+                    label,
+                    engine: eng,
+                    code,
                 });
             }
         }
@@ -1258,7 +1370,7 @@ fn parse_legacy_txt(content: &str, cfg: &mut AppConfig) {
             }
             "hotkey_mode" => {
                 let val = v.trim();
-                if matches!(val, "alt_space" | "ctrl_shift_d" | "off") {
+                if matches!(val, "alt_space" | "alt_shift_n" | "ctrl_shift_d" | "off") {
                     cfg.hotkey_mode = val.to_string();
                 }
             }
@@ -1315,12 +1427,15 @@ pub fn is_autostart_enabled() -> bool {
 pub fn set_autostart(enabled: bool) {
     unsafe {
         if enabled {
-            let mut buf = [0u16; 512];
+            let mut buf = [0u16; 4096];
             let len = GetModuleFileNameW(None, &mut buf) as usize;
-            if len == 0 {
+            if len == 0 || len >= buf.len() {
                 return;
             }
             let exe = String::from_utf16_lossy(&buf[..len]);
+            if exe.contains('"') || exe.contains('\0') {
+                return;
+            }
             let quoted = HSTRING::from(format!("\"{exe}\""));
             let bytes: &[u8] = std::slice::from_raw_parts(
                 quoted.as_ptr() as *const u8,
@@ -1337,5 +1452,42 @@ pub fn set_autostart(enabled: bool) {
         } else {
             let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, APP_VALUE);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_config_preserves_alt_shift_n_and_rejects_bad_gradient_mode() {
+        let mut cfg = AppConfig::default();
+        let json = r#"{
+            "appearance": { "gradient_mode": "evil\",\"injected\":true" },
+            "system": { "hotkey_mode": "alt_shift_n" }
+        }"#;
+        parse_json_config(json, &mut cfg);
+        assert_eq!(cfg.hotkey_mode, "alt_shift_n");
+        assert_eq!(cfg.gradient_mode, "off");
+
+        let valid_json = r#"{"appearance":{"gradient_mode":"custom_3"}}"#;
+        parse_json_config(valid_json, &mut cfg);
+        assert_eq!(cfg.gradient_mode, "custom_3");
+    }
+
+    #[test]
+    fn json_find_raw_handles_brackets_inside_quoted_snippets_and_caps_count() {
+        let mut items = Vec::new();
+        items.push("\"Bracket|py|[x*x for x in range(8)]\"".to_string());
+        items.push("\"BadEng|cmd|calc\"".to_string());
+        for i in 0..12 {
+            items.push(format!("\"S{i}|math|1+{i}\""));
+        }
+        let json = format!(r#"{{"console_snippets": [{}]}}"#, items.join(", "));
+        let mut cfg = AppConfig::default();
+        parse_json_config(&json, &mut cfg);
+        assert_eq!(cfg.console_snippets.len(), MAX_CONSOLE_SNIPPETS);
+        assert_eq!(cfg.console_snippets[0].code, "[x*x for x in range(8)]");
+        assert!(cfg.console_snippets.iter().all(|s| s.engine != "cmd"));
     }
 }

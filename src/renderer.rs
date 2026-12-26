@@ -55,12 +55,13 @@ use windows::Win32::Graphics::DirectComposition::{
     DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget, IDCompositionVisual,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
+    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTypography,
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
     DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_BOLD,
     DWRITE_FONT_WEIGHT_NORMAL, DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
     DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_METRICS,
-    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
-    DWRITE_WORD_WRAPPING_WRAP,
+    DWRITE_TEXT_RANGE, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+    DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
@@ -83,6 +84,53 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 
 pub const CANVAS_LOGICAL_W: f32 = 740.0;
 pub const CANVAS_LOGICAL_H: f32 = 272.0;
+
+/// Expanded notch outer corner radius (26 px) — concentric inner cards derive via `concentric_radius`.
+pub(super) const NOTCH_EXPANDED_RADIUS: f32 = 26.0;
+
+/// Apple Dark Vibrancy semantic palette tokens.
+pub(super) const SEMANTIC_BLUE: D2D1_COLOR_F = D2D1_COLOR_F {
+    r: 10.0 / 255.0,
+    g: 132.0 / 255.0,
+    b: 1.0,
+    a: 1.0,
+};
+pub(super) const SEMANTIC_GREEN: D2D1_COLOR_F = D2D1_COLOR_F {
+    r: 48.0 / 255.0,
+    g: 209.0 / 255.0,
+    b: 88.0 / 255.0,
+    a: 1.0,
+};
+pub(super) const SEMANTIC_ORANGE: D2D1_COLOR_F = D2D1_COLOR_F {
+    r: 1.0,
+    g: 159.0 / 255.0,
+    b: 10.0 / 255.0,
+    a: 1.0,
+};
+pub(super) const SEMANTIC_RED: D2D1_COLOR_F = D2D1_COLOR_F {
+    r: 1.0,
+    g: 69.0 / 255.0,
+    b: 58.0 / 255.0,
+    a: 1.0,
+};
+pub(super) const SEMANTIC_PURPLE: D2D1_COLOR_F = D2D1_COLOR_F {
+    r: 191.0 / 255.0,
+    g: 90.0 / 255.0,
+    b: 242.0 / 255.0,
+    a: 1.0,
+};
+pub(super) const SEMANTIC_CYAN: D2D1_COLOR_F = D2D1_COLOR_F {
+    r: 100.0 / 255.0,
+    g: 210.0 / 255.0,
+    b: 1.0,
+    a: 1.0,
+};
+
+/// Apple HIG concentric corner radius rule: `R_inner = max(4.0, R_outer - padding)`.
+#[inline]
+pub(super) fn concentric_radius(outer_r: f32, pad: f32) -> f32 {
+    (outer_r - pad).max(4.0)
+}
 
 const DEFAULT_ACCENT: D2D1_COLOR_F = D2D1_COLOR_F {
     r: 0.11,
@@ -295,14 +343,14 @@ struct Spring {
 }
 
 impl Spring {
-    /// Geometry spring (width, height, radius): organic liquid bounce
+    /// Geometry spring (width, height, radius): organic liquid bounce (`ζ ≈ 0.77`)
     fn geometry(initial: f32) -> Self {
         Self {
             value: initial,
             target: initial,
             velocity: 0.0,
             stiffness: 245.0,
-            damping: 20.0,
+            damping: 24.0,
             snap_eps: 0.15,
             vel_eps: 0.5,
         }
@@ -398,15 +446,18 @@ pub struct IslandRenderer {
     glyph_format: IDWriteTextFormat,
     mono_format: IDWriteTextFormat,
     clock_big_format: IDWriteTextFormat,
+    tabular_typography: Option<IDWriteTypography>,
     bg_brush: ID2D1SolidColorBrush,
     border_brush: ID2D1SolidColorBrush,
     divider_brush: ID2D1SolidColorBrush,
     text_brush: ID2D1SolidColorBrush,
     subtext_brush: ID2D1SolidColorBrush,
+    tertiary_brush: ID2D1SolidColorBrush,
     accent_brush: ID2D1SolidColorBrush,
     eq_bar_brush: ID2D1SolidColorBrush,
     btn_bg_brush: ID2D1SolidColorBrush,
     btn_hover_brush: ID2D1SolidColorBrush,
+    btn_active_brush: ID2D1SolidColorBrush,
     frost_noise_brush: Option<ID2D1BitmapBrush>,
     art_cache: HashMap<u64, ID2D1Bitmap1>,
     art_colors: HashMap<u64, (D2D1_COLOR_F, D2D1_COLOR_F)>,
@@ -600,7 +651,7 @@ impl IslandRenderer {
                 }
                 dxgi_factory.EnumAdapters1(0).ok()
             })();
-            let adapter_ref = primary_adapter.as_ref().map(|a| a.cast().unwrap());
+            let adapter_ref = primary_adapter.as_ref().and_then(|a| a.cast().ok());
 
             let feature_levels = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0];
             let mut d3d_device = None;
@@ -615,7 +666,8 @@ impl IslandRenderer {
                 None,
                 None,
             )?;
-            let d3d_device = d3d_device.unwrap();
+            let d3d_device =
+                d3d_device.ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))?;
             let dxgi_device: IDXGIDevice = d3d_device.cast()?;
             if let Ok(dxgi_dev1) = dxgi_device.cast::<IDXGIDevice1>() {
                 let _ = dxgi_dev1.SetMaximumFrameLatency(1);
@@ -623,6 +675,7 @@ impl IslandRenderer {
 
             let d2d_factory: ID2D1Factory1 =
                 D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            icons::init_round_stroke_style(&d2d_factory);
             let d2d_device: ID2D1Device = d2d_factory.CreateDevice(&dxgi_device)?;
             let d2d_ctx: ID2D1DeviceContext =
                 d2d_device.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
@@ -744,16 +797,24 @@ impl IslandRenderer {
             clock_big_format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
             clock_big_format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
 
+            let tabular_typography = dwrite_factory.CreateTypography().ok().and_then(|typo| {
+                let feat = DWRITE_FONT_FEATURE {
+                    nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
+                    parameter: 1,
+                };
+                typo.AddFontFeature(feat).ok().map(|()| typo)
+            });
+
             let wic_factory: IWICImagingFactory =
                 CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
 
             let d2d_rt: ID2D1RenderTarget = d2d_ctx.cast()?;
             let bg_brush = d2d_rt.CreateSolidColorBrush(
                 &D2D1_COLOR_F {
-                    r: 0.02,
-                    g: 0.02,
-                    b: 0.03,
-                    a: 0.98,
+                    r: 14.0 / 255.0,
+                    g: 16.0 / 255.0,
+                    b: 22.0 / 255.0,
+                    a: 0.94,
                 },
                 None,
             )?;
@@ -762,7 +823,7 @@ impl IslandRenderer {
                     r: 1.0,
                     g: 1.0,
                     b: 1.0,
-                    a: 0.14,
+                    a: 0.12,
                 },
                 None,
             )?;
@@ -771,25 +832,34 @@ impl IslandRenderer {
                     r: 1.0,
                     g: 1.0,
                     b: 1.0,
-                    a: 0.18,
+                    a: 0.11,
                 },
                 None,
             )?;
             let text_brush = d2d_rt.CreateSolidColorBrush(
                 &D2D1_COLOR_F {
-                    r: 0.96,
-                    g: 0.96,
-                    b: 0.98,
-                    a: 1.0,
+                    r: 246.0 / 255.0,
+                    g: 247.0 / 255.0,
+                    b: 251.0 / 255.0,
+                    a: 0.98,
                 },
                 None,
             )?;
             let subtext_brush = d2d_rt.CreateSolidColorBrush(
                 &D2D1_COLOR_F {
-                    r: 0.84,
-                    g: 0.87,
-                    b: 0.93,
-                    a: 1.0,
+                    r: 246.0 / 255.0,
+                    g: 247.0 / 255.0,
+                    b: 251.0 / 255.0,
+                    a: 0.68,
+                },
+                None,
+            )?;
+            let tertiary_brush = d2d_rt.CreateSolidColorBrush(
+                &D2D1_COLOR_F {
+                    r: 246.0 / 255.0,
+                    g: 247.0 / 255.0,
+                    b: 251.0 / 255.0,
+                    a: 0.42,
                 },
                 None,
             )?;
@@ -797,10 +867,10 @@ impl IslandRenderer {
             let eq_bar_brush = d2d_rt.CreateSolidColorBrush(&DEFAULT_ACCENT, None)?;
             let btn_bg_brush = d2d_rt.CreateSolidColorBrush(
                 &D2D1_COLOR_F {
-                    r: 0.05,
-                    g: 0.07,
-                    b: 0.11,
-                    a: 0.30,
+                    r: 1.0,
+                    g: 1.0,
+                    b: 1.0,
+                    a: 0.08,
                 },
                 None,
             )?;
@@ -809,7 +879,16 @@ impl IslandRenderer {
                     r: 1.0,
                     g: 1.0,
                     b: 1.0,
-                    a: 0.24,
+                    a: 0.14,
+                },
+                None,
+            )?;
+            let btn_active_brush = d2d_rt.CreateSolidColorBrush(
+                &D2D1_COLOR_F {
+                    r: 1.0,
+                    g: 1.0,
+                    b: 1.0,
+                    a: 0.18,
                 },
                 None,
             )?;
@@ -834,15 +913,18 @@ impl IslandRenderer {
                 glyph_format,
                 mono_format,
                 clock_big_format,
+                tabular_typography,
                 bg_brush,
                 border_brush,
                 divider_brush,
                 text_brush,
                 subtext_brush,
+                tertiary_brush,
                 accent_brush,
                 eq_bar_brush,
                 btn_bg_brush,
                 btn_hover_brush,
+                btn_active_brush,
                 frost_noise_brush,
                 art_cache: HashMap::new(),
                 art_colors: HashMap::new(),
@@ -1126,6 +1208,12 @@ impl IslandRenderer {
         self.last_x_offset = config.x_offset;
     }
 
+    pub fn set_refresh_hz(&mut self, hz: u32) {
+        let clamped = hz.clamp(24, 500);
+        self.active_refresh_hz = clamped;
+        self.refresh_period = 1.0 / (clamped as f32);
+    }
+
     fn notch_left_for_w(&self, w: f32) -> f32 {
         ((CANVAS_LOGICAL_W - w) * 0.5)
             .clamp(16.0, (CANVAS_LOGICAL_W - w - 16.0).max(16.0))
@@ -1237,7 +1325,7 @@ impl IslandRenderer {
         }
         let lx = client_x as f32 / self.dpi_scale;
         let ly = client_y as f32 / self.dpi_scale;
-        point_in_rect(lx, ly, self.exit_btn_rect)
+        point_in_rect(lx, ly, expand_rect(self.exit_btn_rect, 3.0, 3.0))
     }
 
     pub fn hit_test_settings_btn(&self, client_x: i32, client_y: i32) -> bool {
@@ -1246,7 +1334,7 @@ impl IslandRenderer {
         }
         let lx = client_x as f32 / self.dpi_scale;
         let ly = client_y as f32 / self.dpi_scale;
-        point_in_rect(lx, ly, self.settings_btn_rect)
+        point_in_rect(lx, ly, expand_rect(self.settings_btn_rect, 3.0, 3.0))
     }
 
     pub fn hit_test_visual_slider(&self, client_x: i32, client_y: i32) -> Option<(usize, u8)> {
@@ -1412,7 +1500,8 @@ impl IslandRenderer {
         let lx = client_x as f32 / self.dpi_scale;
         let ly = client_y as f32 / self.dpi_scale;
         for &(order_slot, rect, tab) in &self.top_tab_slots {
-            if (rect.right - rect.left) > 1.0 && point_in_rect(lx, ly, rect) {
+            if (rect.right - rect.left) > 1.0 && point_in_rect(lx, ly, expand_rect(rect, 0.0, 3.0))
+            {
                 return Some((order_slot, tab));
             }
         }
@@ -1472,7 +1561,7 @@ impl IslandRenderer {
         let ly = client_y as f32 / self.dpi_scale;
         let deltas = [-200_i64, 0, 200];
         for (i, &r) in self.lyrics_offset_rects.iter().enumerate() {
-            if (r.right - r.left) > 1.0 && point_in_rect(lx, ly, r) {
+            if (r.right - r.left) > 1.0 && point_in_rect(lx, ly, expand_rect(r, 0.0, 4.0)) {
                 return Some(deltas[i]);
             }
         }
@@ -2125,7 +2214,7 @@ impl IslandRenderer {
         let lx = client_x as f32 / self.dpi_scale;
         let ly = client_y as f32 / self.dpi_scale;
         for idx in 0..self.active_btn_groups {
-            if point_in_rect(lx, ly, self.session_btns[idx].dismiss) {
+            if point_in_rect(lx, ly, expand_rect(self.session_btns[idx].dismiss, 3.0, 3.0)) {
                 return Some(idx);
             }
         }
@@ -2485,18 +2574,22 @@ impl IslandRenderer {
                 };
 
                 // Clip all interior content strictly inside the living notch geometry
-                let notch_mask: ID2D1Geometry = notch_geo.cast().unwrap();
-                let mut clip_params = D2D1_LAYER_PARAMETERS1 {
-                    contentBounds: tight_bounds,
-                    geometricMask: ManuallyDrop::new(Some(notch_mask)),
-                    maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                    maskTransform: Matrix3x2::identity(),
-                    opacity: 1.0,
-                    opacityBrush: ManuallyDrop::new(None),
-                    layerOptions: D2D1_LAYER_OPTIONS1_NONE,
+                let pushed_clip = if let Ok(notch_mask) = notch_geo.cast::<ID2D1Geometry>() {
+                    let mut clip_params = D2D1_LAYER_PARAMETERS1 {
+                        contentBounds: tight_bounds,
+                        geometricMask: ManuallyDrop::new(Some(notch_mask)),
+                        maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                        maskTransform: Matrix3x2::identity(),
+                        opacity: 1.0,
+                        opacityBrush: ManuallyDrop::new(None),
+                        layerOptions: D2D1_LAYER_OPTIONS1_NONE,
+                    };
+                    self.d2d_ctx.PushLayer(&clip_params, None);
+                    ManuallyDrop::drop(&mut clip_params.geometricMask);
+                    true
+                } else {
+                    false
                 };
-                self.d2d_ctx.PushLayer(&clip_params, None);
-                ManuallyDrop::drop(&mut clip_params.geometricMask);
 
                 // Subtle dual-tone ambient glow radiating from the cover's palette
                 if (media.has_session() || config.active_gradient_colors().is_some())
@@ -2504,6 +2597,9 @@ impl IslandRenderer {
                 {
                     self.draw_ambient_glow(left, top, w, h, bass_energy, config.ambient_glow);
                 }
+
+                // Crisp 1 px inner top specular rim highlight (Apple Liquid Glass depth)
+                self.draw_specular_top_rim(left, top, w, h, r, floating_pill, config);
 
                 let priv_state = hud.privacy_state();
 
@@ -2779,7 +2875,9 @@ impl IslandRenderer {
                     }
                 }
 
-                self.d2d_ctx.PopLayer();
+                if pushed_clip {
+                    self.d2d_ctx.PopLayer();
+                }
                 let border_geo_res = match &self.cached_border_geo {
                     Some((k, g)) if *k == geo_key => Ok(g.clone()),
                     _ => {
@@ -3141,8 +3239,9 @@ impl IslandRenderer {
         }
     }
 
-    /// Renders a rich translucent frosted-glacier ("buzlu cam") base tinted by the live screen backdrop,
-    /// layered with micro-frost crystalline grain and top/bottom ice refraction highlights.
+    /// Renders an Apple Liquid Glass dark-vibrancy base tinted gently by the live screen backdrop,
+    /// with dynamic WCAG AA backdrop-luminance contrast clamping, restrained optical depth sheen,
+    /// and micro-frost crystalline grain.
     unsafe fn draw_frosted_base(
         &self,
         notch_geo: &ID2D1PathGeometry,
@@ -3153,53 +3252,29 @@ impl IslandRenderer {
         config: &AppConfig,
     ) {
         let frost = (config.frost_level as f32 / 100.0).clamp(0.0, 1.0);
-        let br = self.backdrop_color.r;
-        let bg = self.backdrop_color.g;
-        let bb = self.backdrop_color.b;
-        let luma = 0.299 * br + 0.587 * bg + 0.114 * bb;
+        let (mut top_col, mut bot_col) =
+            compute_liquid_glass_base(self.backdrop_color, config.frost_level);
 
-        // Higher frost -> lighter icy glacier mist & more translucency; 0% -> deep sleek dark glass
-        let mut top_r = (0.04 + (br * 0.36 + 0.10) * frost).min(0.48);
-        let mut top_g = (0.05 + (bg * 0.36 + 0.13) * frost).min(0.52);
-        let mut top_b = (0.07 + (bb * 0.38 + 0.17) * frost).min(0.60);
-
-        let mut bot_r = (0.02 + (br * 0.24 + 0.05) * frost).min(0.34);
-        let mut bot_g = (0.03 + (bg * 0.24 + 0.07) * frost).min(0.38);
-        let mut bot_b = (0.04 + (bb * 0.26 + 0.10) * frost).min(0.44);
-
-        // Optional subtle colorful glass gradient tint (when target = Cam or Tümü)
+        // Optional subtle colorful glass gradient tint (when target = Cam or Tümü), clamped to preserve WCAG AA
         if matches!(config.gradient_target, 1 | 3) {
             if let Some(((r1, g1, b1), (r2, g2, b2))) = config.active_gradient_colors() {
-                top_r = (top_r * 0.76 + r1 * 0.22).min(0.54);
-                top_g = (top_g * 0.76 + g1 * 0.22).min(0.54);
-                top_b = (top_b * 0.76 + b1 * 0.22).min(0.62);
-                bot_r = (bot_r * 0.76 + r2 * 0.20).min(0.44);
-                bot_g = (bot_g * 0.76 + g2 * 0.20).min(0.44);
-                bot_b = (bot_b * 0.76 + b2 * 0.20).min(0.52);
+                top_col.r = (top_col.r * 0.80 + r1 * 0.14).min(0.24);
+                top_col.g = (top_col.g * 0.80 + g1 * 0.14).min(0.24);
+                top_col.b = (top_col.b * 0.80 + b1 * 0.16).min(0.28);
+                bot_col.r = (bot_col.r * 0.80 + r2 * 0.12).min(0.20);
+                bot_col.g = (bot_col.g * 0.80 + g2 * 0.12).min(0.20);
+                bot_col.b = (bot_col.b * 0.80 + b2 * 0.14).min(0.24);
             }
         }
-
-        let top_alpha = (0.92 - frost * 0.50 + (1.0 - luma) * 0.08).clamp(0.38, 0.94);
-        let bot_alpha = (0.96 - frost * 0.44 + (1.0 - luma) * 0.08).clamp(0.46, 0.97);
 
         let base_stops = [
             D2D1_GRADIENT_STOP {
                 position: 0.0,
-                color: D2D1_COLOR_F {
-                    r: top_r,
-                    g: top_g,
-                    b: top_b,
-                    a: top_alpha,
-                },
+                color: top_col,
             },
             D2D1_GRADIENT_STOP {
                 position: 1.0,
-                color: D2D1_COLOR_F {
-                    r: bot_r,
-                    g: bot_g,
-                    b: bot_b,
-                    a: bot_alpha,
-                },
+                color: bot_col,
             },
         ];
 
@@ -3225,42 +3300,43 @@ impl IslandRenderer {
             self.d2d_ctx.FillGeometry(notch_geo, &self.bg_brush, None);
         }
 
-        // Layered top + bottom icy frost glass refraction sheen
+        // Restrained Liquid Glass top optical depth sheen (never washes out white text on bright wallpapers)
+        let sheen_scale = (1.0 - (frost - 0.72).max(0.0) * 1.4).clamp(0.35, 1.0);
         let sheen_stops = [
             D2D1_GRADIENT_STOP {
                 position: 0.0,
                 color: D2D1_COLOR_F {
+                    r: 0.94,
+                    g: 0.97,
+                    b: 1.0,
+                    a: 0.085 * sheen_scale,
+                },
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.22,
+                color: D2D1_COLOR_F {
+                    r: 0.90,
+                    g: 0.95,
+                    b: 1.0,
+                    a: 0.015 * sheen_scale,
+                },
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.86,
+                color: D2D1_COLOR_F {
                     r: 0.88,
-                    g: 0.96,
+                    g: 0.94,
                     b: 1.0,
-                    a: 0.24 + luma * 0.10,
-                },
-            },
-            D2D1_GRADIENT_STOP {
-                position: 0.42,
-                color: D2D1_COLOR_F {
-                    r: 0.82,
-                    g: 0.92,
-                    b: 1.0,
-                    a: 0.07,
-                },
-            },
-            D2D1_GRADIENT_STOP {
-                position: 0.82,
-                color: D2D1_COLOR_F {
-                    r: 0.78,
-                    g: 0.90,
-                    b: 1.0,
-                    a: 0.04,
+                    a: 0.0,
                 },
             },
             D2D1_GRADIENT_STOP {
                 position: 1.0,
                 color: D2D1_COLOR_F {
-                    r: 0.88,
-                    g: 0.96,
+                    r: 0.94,
+                    g: 0.97,
                     b: 1.0,
-                    a: 0.15,
+                    a: 0.045 * sheen_scale,
                 },
             },
         ];
@@ -3272,11 +3348,11 @@ impl IslandRenderer {
         ) {
             let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
                 startPoint: D2D_POINT_2F {
-                    x: left + w * 0.15,
+                    x: left + w * 0.25,
                     y: top,
                 },
                 endPoint: D2D_POINT_2F {
-                    x: left + w * 0.55,
+                    x: left + w * 0.50,
                     y: top + h,
                 },
             };
@@ -3285,11 +3361,115 @@ impl IslandRenderer {
             }
         }
 
-        // Micro-frost crystalline grain overlay scaled by frost_level
-        if frost > 0.12 {
+        // Micro-frost crystalline grain overlay (present across frosted presets, silent on near-pure OLED)
+        if config.frost_level >= 15 && config.frost_level <= 92 {
             if let Some(ref noise_brush) = self.frost_noise_brush {
                 self.d2d_ctx.FillGeometry(notch_geo, noise_brush, None);
             }
+        }
+    }
+
+    /// Draws the signature Apple Liquid Glass `1.0 px` inner top specular rim highlight
+    /// (`rgba(255,255,255, 0.16..0.22)` fading gracefully toward left/right edges).
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn draw_specular_top_rim(
+        &self,
+        left: f32,
+        top: f32,
+        w: f32,
+        h: f32,
+        r: f32,
+        floating_pill: bool,
+        config: &AppConfig,
+    ) {
+        let rim_scale = (config.border_glow as f32 / 70.0).clamp(0.25, 1.25);
+        let peak_a = (0.20 * rim_scale).clamp(0.10, 0.24);
+        let inset = if floating_pill {
+            (r * 0.65).clamp(6.0, w * 0.25)
+        } else {
+            4.0
+        };
+        let x0 = left + inset;
+        let x1 = (left + w - inset).max(x0 + 8.0);
+        let y_top = top + 0.75;
+
+        let rim_stops = [
+            D2D1_GRADIENT_STOP {
+                position: 0.0,
+                color: D2D1_COLOR_F {
+                    r: 1.0,
+                    g: 1.0,
+                    b: 1.0,
+                    a: peak_a * 0.12,
+                },
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.18,
+                color: D2D1_COLOR_F {
+                    r: 1.0,
+                    g: 1.0,
+                    b: 1.0,
+                    a: peak_a,
+                },
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.82,
+                color: D2D1_COLOR_F {
+                    r: 1.0,
+                    g: 1.0,
+                    b: 1.0,
+                    a: peak_a,
+                },
+            },
+            D2D1_GRADIENT_STOP {
+                position: 1.0,
+                color: D2D1_COLOR_F {
+                    r: 1.0,
+                    g: 1.0,
+                    b: 1.0,
+                    a: peak_a * 0.12,
+                },
+            },
+        ];
+        if let Ok(sc) = ID2D1RenderTarget::CreateGradientStopCollection(
+            &self.d2d_ctx,
+            &rim_stops,
+            D2D1_GAMMA_2_2,
+            D2D1_EXTEND_MODE_CLAMP,
+        ) {
+            let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                startPoint: D2D_POINT_2F { x: x0, y: y_top },
+                endPoint: D2D_POINT_2F { x: x1, y: y_top },
+            };
+            if let Ok(br) = self.d2d_ctx.CreateLinearGradientBrush(&props, None, &sc) {
+                self.d2d_ctx.DrawLine(
+                    D2D_POINT_2F { x: x0, y: y_top },
+                    D2D_POINT_2F { x: x1, y: y_top },
+                    &br,
+                    1.0,
+                    None,
+                );
+            }
+        }
+
+        // Subtle inner bottom catchlight on expanded glass panels
+        if h >= 90.0 {
+            let bx0 = left + r.clamp(8.0, w * 0.25);
+            let bx1 = (left + w - r.clamp(8.0, w * 0.25)).max(bx0 + 8.0);
+            let y_bot = top + h - 0.85;
+            self.eq_bar_brush.SetColor(&D2D1_COLOR_F {
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+                a: (0.07 * rim_scale).clamp(0.03, 0.10),
+            });
+            self.d2d_ctx.DrawLine(
+                D2D_POINT_2F { x: bx0, y: y_bot },
+                D2D_POINT_2F { x: bx1, y: y_bot },
+                &self.eq_bar_brush,
+                1.0,
+                None,
+            );
         }
     }
 
@@ -3569,33 +3749,33 @@ impl IslandRenderer {
             }
         }
 
-        // 3. Crisp Liquid Glass frosted-white specular bevel (1.4 px)
+        // 3. Subtle Apple Liquid Glass outer contrast border (1.0 px, rgba(255,255,255, 0.10..0.18))
         let glass_stops = [
             D2D1_GRADIENT_STOP {
                 position: 0.0,
                 color: D2D1_COLOR_F {
-                    r: 0.96,
-                    g: 0.98,
+                    r: 1.0,
+                    g: 1.0,
                     b: 1.0,
-                    a: (0.48 * glow_scale).min(0.85),
+                    a: (0.18 * glow_scale).clamp(0.08, 0.24),
                 },
             },
             D2D1_GRADIENT_STOP {
-                position: 0.6,
+                position: 0.55,
                 color: D2D1_COLOR_F {
-                    r: 0.88,
-                    g: 0.94,
+                    r: 0.95,
+                    g: 0.97,
                     b: 1.0,
-                    a: (0.30 * glow_scale).min(0.65),
+                    a: (0.11 * glow_scale).clamp(0.05, 0.16),
                 },
             },
             D2D1_GRADIENT_STOP {
                 position: 1.0,
                 color: D2D1_COLOR_F {
-                    r: 0.94,
-                    g: 0.97,
+                    r: 0.96,
+                    g: 0.98,
                     b: 1.0,
-                    a: ((0.44 + bass * 0.14) * glow_scale).min(0.90),
+                    a: ((0.14 + bass_pulse * 0.08) * glow_scale).clamp(0.07, 0.24),
                 },
             },
         ];
@@ -3609,12 +3789,12 @@ impl IslandRenderer {
                 .d2d_ctx
                 .CreateLinearGradientBrush(&props_vert, None, &sc_g)
             {
-                self.d2d_ctx.DrawGeometry(notch_geo, &g_brush, 1.4, None);
+                self.d2d_ctx.DrawGeometry(notch_geo, &g_brush, 1.0, None);
                 return;
             }
         }
         self.d2d_ctx
-            .DrawGeometry(notch_geo, &self.border_brush, 1.4, None);
+            .DrawGeometry(notch_geo, &self.border_brush, 1.0, None);
     }
 
     unsafe fn draw_hud(
@@ -3796,30 +3976,24 @@ impl IslandRenderer {
             } => {
                 let label_owned = if charging {
                     if percent >= 100 {
-                        String::from("Pil Tam Dolu")
+                        String::from(crate::i18n::t("Pil Tam Dolu", "Battery Full"))
                     } else if let Some(mins) = mins_to_full {
-                        format!("Şarj · {} kaldı", crate::hud::format_charge_eta_tr(mins))
+                        if crate::i18n::is_en() {
+                            format!("Charging · {}m left", mins)
+                        } else {
+                            format!("Şarj · {} kaldı", crate::hud::format_charge_eta_tr(mins))
+                        }
                     } else {
                         String::from(crate::i18n::t("Şarj Oluyor", "Charging"))
                     }
                 } else {
-                    String::from("Pil Modu")
+                    String::from(crate::i18n::t("Pil Modu", "On Battery"))
                 };
                 let label = label_owned.as_str();
                 let tint = if charging {
-                    D2D1_COLOR_F {
-                        r: 0.22,
-                        g: 0.88,
-                        b: 0.48,
-                        a: 1.0,
-                    }
+                    SEMANTIC_GREEN
                 } else if percent <= 20 {
-                    D2D1_COLOR_F {
-                        r: 0.96,
-                        g: 0.34,
-                        b: 0.30,
-                        a: 1.0,
-                    }
+                    SEMANTIC_RED
                 } else {
                     D2D1_COLOR_F {
                         r: 0.85,
@@ -3890,13 +4064,7 @@ impl IslandRenderer {
                 self.draw_glyph_colored(&format!("%{}", percent), pct_rect, &self.eq_bar_brush);
             }
             &HudKind::LowBattery { percent } => {
-                let warn_c = D2D1_COLOR_F {
-                    r: 0.98,
-                    g: 0.34,
-                    b: 0.28,
-                    a: 1.0,
-                };
-                self.eq_bar_brush.SetColor(&warn_c);
+                self.eq_bar_brush.SetColor(&SEMANTIC_RED);
                 icons::draw_battery_icon(
                     &self.d2d_ctx,
                     &self.d2d_factory,
@@ -3914,21 +4082,16 @@ impl IslandRenderer {
                     right: left + w - 16.0,
                     bottom: top + h,
                 };
-                self.draw_glyph_colored(
-                    &format!("Düşük Pil  ·  %{}", percent),
-                    rect,
-                    &self.eq_bar_brush,
-                );
+                let low_lbl = if crate::i18n::is_en() {
+                    format!("Low Battery  ·  {}%", percent)
+                } else {
+                    format!("Düşük Pil  ·  %{}", percent)
+                };
+                self.draw_glyph_colored(&low_lbl, rect, &self.eq_bar_brush);
             }
             &HudKind::KeyLock { label, on } => {
                 let icon_brush = if on {
-                    let c = D2D1_COLOR_F {
-                        r: 0.30,
-                        g: 0.88,
-                        b: 0.62,
-                        a: 1.0,
-                    };
-                    self.eq_bar_brush.SetColor(&c);
+                    self.eq_bar_brush.SetColor(&SEMANTIC_GREEN);
                     &self.eq_bar_brush
                 } else {
                     &self.subtext_brush
@@ -3948,28 +4111,14 @@ impl IslandRenderer {
                     bottom: top + h,
                 };
                 let text = if on {
-                    format!("{label} Açık")
+                    format!("{label} {}", crate::i18n::t("Açık", "On"))
                 } else {
-                    format!("{label} Kapalı")
+                    format!("{label} {}", crate::i18n::t("Kapalı", "Off"))
                 };
                 self.draw_glyph_colored(&text, rect, icon_brush);
             }
             &HudKind::Mic { muted } => {
-                let c = if muted {
-                    D2D1_COLOR_F {
-                        r: 1.0,
-                        g: 0.32,
-                        b: 0.28,
-                        a: 1.0,
-                    }
-                } else {
-                    D2D1_COLOR_F {
-                        r: 0.28,
-                        g: 0.90,
-                        b: 0.54,
-                        a: 1.0,
-                    }
-                };
+                let c = if muted { SEMANTIC_RED } else { SEMANTIC_GREEN };
                 self.eq_bar_brush.SetColor(&c);
                 icons::draw_mic_icon(&self.d2d_ctx, left + 44.0, cy, 18.0, muted, &self.eq_bar_brush);
                 let rect = D2D_RECT_F {
@@ -3979,9 +4128,9 @@ impl IslandRenderer {
                     bottom: top + h,
                 };
                 let label = if muted {
-                    "Mikrofon Kapalı"
+                    crate::i18n::t("Mikrofon Kapalı", "Microphone Muted")
                 } else {
-                    "Mikrofon Açık"
+                    crate::i18n::t("Mikrofon Açık", "Microphone Active")
                 };
                 self.draw_glyph_colored(label, rect, &self.eq_bar_brush);
             }
@@ -4041,7 +4190,9 @@ impl IslandRenderer {
                     right: save_btn.left - 6.0,
                     bottom: top + 24.0,
                 };
-                let tw: Vec<u16> = "Ekran Görüntüsü".encode_utf16().collect();
+                let tw: Vec<u16> = crate::i18n::t("Ekran Görüntüsü", "Screenshot")
+                    .encode_utf16()
+                    .collect();
                 self.d2d_ctx.DrawText(
                     &tw,
                     &self.title_format,
@@ -4056,7 +4207,9 @@ impl IslandRenderer {
                     right: save_btn.left - 6.0,
                     bottom: top + h - 4.0,
                 };
-                let sw: Vec<u16> = "Panoya kopyalandı".encode_utf16().collect();
+                let sw: Vec<u16> = crate::i18n::t("Panoya kopyalandı", "Copied to clipboard")
+                    .encode_utf16()
+                    .collect();
                 self.d2d_ctx.DrawText(
                     &sw,
                     &self.artist_format,
@@ -4067,13 +4220,13 @@ impl IslandRenderer {
                 );
 
                 for (r, lbl, accent) in [
-                    (save_btn, "Kaydet", true),
-                    (shelf_btn, "Rafa At", false),
+                    (save_btn, crate::i18n::t("Kaydet", "Save"), true),
+                    (shelf_btn, crate::i18n::t("Rafa At", "Shelf"), false),
                 ] {
                     let rr = D2D1_ROUNDED_RECT {
                         rect: r,
-                        radiusX: 10.0,
-                        radiusY: 10.0,
+                        radiusX: btn_h * 0.5,
+                        radiusY: btn_h * 0.5,
                     };
                     self.d2d_ctx
                         .FillRoundedRectangle(&rr, self.brush_for_btn(r));
@@ -4798,9 +4951,9 @@ impl IslandRenderer {
                     bottom: top + h - 4.0,
                 };
                 let sub = if *is_headphone {
-                    "Kulaklık Bağlandı"
+                    crate::i18n::t("Kulaklık Bağlandı", "Headphones Connected")
                 } else {
-                    "Ses Çıkışı Değişti"
+                    crate::i18n::t("Ses Çıkışı Değişti", "Audio Output Changed")
                 };
                 let sub_w: Vec<u16> = sub.encode_utf16().collect();
                 self.d2d_ctx.DrawText(
@@ -5400,12 +5553,12 @@ impl IslandRenderer {
         now: Instant,
     ) {
         // Top icon-only segmented tab bar rendered in user's custom `config.tab_order` (only enabled tabs)
-        let tab_bar_h = 32.0;
-        let tab_h = 22.0;
+        let tab_bar_h = 34.0;
+        let tab_h = 24.0;
         let tab_y = top + 5.0;
-        let icon_tab_w = 27.5;
-        let shelf_w = if shelf_items.is_empty() { 27.5 } else { 38.0 };
-        let tab_gap = 3.8;
+        let icon_tab_w = 28.0;
+        let shelf_w = if shelf_items.is_empty() { 28.0 } else { 38.0 };
+        let tab_gap = 4.0;
         let visible_tabs: Vec<(usize, u8)> = config
             .tab_order
             .iter()
@@ -5445,12 +5598,13 @@ impl IslandRenderer {
         }
 
         // First pass: inactive button backgrounds + smooth sliding active tab pill
+        let tab_r = tab_h * 0.5;
         for &(_order_slot, rect, tab_kind) in &self.top_tab_slots {
             if tab != tab_kind {
                 let rr = D2D1_ROUNDED_RECT {
                     rect,
-                    radiusX: 11.0,
-                    radiusY: 11.0,
+                    radiusX: tab_r,
+                    radiusY: tab_r,
                 };
                 self.d2d_ctx
                     .FillRoundedRectangle(&rr, self.brush_for_btn(rect));
@@ -5474,13 +5628,13 @@ impl IslandRenderer {
             };
             let pill_rr = D2D1_ROUNDED_RECT {
                 rect: pill_rect,
-                radiusX: 11.0,
-                radiusY: 11.0,
+                radiusX: tab_r,
+                radiusY: tab_r,
             };
             self.d2d_ctx
-                .FillRoundedRectangle(&pill_rr, &self.btn_hover_brush);
+                .FillRoundedRectangle(&pill_rr, &self.btn_active_brush);
             self.d2d_ctx
-                .DrawRoundedRectangle(&pill_rr, &self.accent_brush, 1.1, None);
+                .DrawRoundedRectangle(&pill_rr, &self.accent_brush, 1.0, None);
         }
 
         // Second pass: crisp vector icons on top of the sliding pill
@@ -5581,20 +5735,20 @@ impl IslandRenderer {
             }
         }
 
-        // Top-left Settings gear button (toggles Settings page open/closed)
-        let gear_rect = rect_centered(left + 22.0, icon_cy, 10.0);
+        // Top-left Settings gear button (toggles Settings page open/closed; 22x22 visual, 28x28 hit)
+        let gear_rect = rect_centered(left + 22.0, icon_cy, 11.0);
         self.settings_btn_rect = gear_rect;
         let gear_active = tab == IslandTab::Settings;
         let gear_rr = D2D1_ROUNDED_RECT {
             rect: gear_rect,
-            radiusX: 10.0,
-            radiusY: 10.0,
+            radiusX: 11.0,
+            radiusY: 11.0,
         };
         if gear_active {
             self.d2d_ctx
-                .FillRoundedRectangle(&gear_rr, &self.btn_hover_brush);
+                .FillRoundedRectangle(&gear_rr, &self.btn_active_brush);
             self.d2d_ctx
-                .DrawRoundedRectangle(&gear_rr, &self.accent_brush, 1.1, None);
+                .DrawRoundedRectangle(&gear_rr, &self.accent_brush, 1.0, None);
         } else {
             self.d2d_ctx
                 .FillRoundedRectangle(&gear_rr, self.brush_for_btn(gear_rect));
@@ -5639,13 +5793,13 @@ impl IslandRenderer {
             self.d2d_ctx.FillEllipse(&dot, &self.eq_bar_brush);
         }
 
-        // App exit button cleanly pinned at top-right with vector power symbol
-        let exit_rect = rect_centered(left + w - 22.0, icon_cy, 10.0);
+        // App exit button cleanly pinned at top-right (22x22 visual, 28x28 hit)
+        let exit_rect = rect_centered(left + w - 22.0, icon_cy, 11.0);
         self.exit_btn_rect = exit_rect;
         let exit_rr = D2D1_ROUNDED_RECT {
             rect: exit_rect,
-            radiusX: 10.0,
-            radiusY: 10.0,
+            radiusX: 11.0,
+            radiusY: 11.0,
         };
         self.d2d_ctx
             .FillRoundedRectangle(&exit_rr, self.brush_for_btn(exit_rect));
@@ -6035,7 +6189,7 @@ impl IslandRenderer {
         let (_, _, full_date) = format_local_clock_tr();
         let weather = self.weather.snapshot();
 
-        // Big live clock with seconds
+        // Big live clock with seconds (DirectWrite tabular-nums prevents 1 Hz horizontal jitter)
         let clock_w: Vec<u16> = time_sec.encode_utf16().collect();
         let clock_rect = D2D_RECT_F {
             left: left + 22.0,
@@ -6043,14 +6197,40 @@ impl IslandRenderer {
             right: left + w * 0.60,
             bottom: top + 64.0,
         };
-        self.d2d_ctx.DrawText(
-            &clock_w,
-            &self.clock_big_format,
-            &clock_rect,
-            &self.text_brush,
-            D2D1_DRAW_TEXT_OPTIONS_NONE,
-            DWRITE_MEASURING_MODE_NATURAL,
-        );
+        let cw = (clock_rect.right - clock_rect.left).max(40.0);
+        let ch = (clock_rect.bottom - clock_rect.top).max(20.0);
+        if let Ok(layout) =
+            self._dwrite_factory
+                .CreateTextLayout(&clock_w, &self.clock_big_format, cw, ch)
+        {
+            if let Some(ref typo) = self.tabular_typography {
+                let _ = layout.SetTypography(
+                    typo,
+                    DWRITE_TEXT_RANGE {
+                        startPosition: 0,
+                        length: clock_w.len() as u32,
+                    },
+                );
+            }
+            self.d2d_ctx.DrawTextLayout(
+                D2D_POINT_2F {
+                    x: clock_rect.left,
+                    y: clock_rect.top,
+                },
+                &layout,
+                &self.text_brush,
+                D2D1_DRAW_TEXT_OPTIONS_NONE,
+            );
+        } else {
+            self.d2d_ctx.DrawText(
+                &clock_w,
+                &self.clock_big_format,
+                &clock_rect,
+                &self.text_brush,
+                D2D1_DRAW_TEXT_OPTIONS_NONE,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+        }
 
         let date_w: Vec<u16> = full_date.encode_utf16().collect();
         let date_rect = D2D_RECT_F {
@@ -6073,13 +6253,14 @@ impl IslandRenderer {
             let card_rect = D2D_RECT_F {
                 left: left + w * 0.60,
                 top: top + 14.0,
-                right: left + w - 18.0,
+                right: left + w - 16.0,
                 bottom: top + 96.0,
             };
+            let card_r = concentric_radius(NOTCH_EXPANDED_RADIUS, 16.0);
             let card_rr = D2D1_ROUNDED_RECT {
                 rect: card_rect,
-                radiusX: 14.0,
-                radiusY: 14.0,
+                radiusX: card_r,
+                radiusY: card_r,
             };
             self.d2d_ctx
                 .FillRoundedRectangle(&card_rr, &self.btn_bg_brush);
@@ -6611,10 +6792,11 @@ impl IslandRenderer {
             right: left + pad + left_col_w,
             bottom: mid_bot,
         };
+        let audio_card_r = concentric_radius(NOTCH_EXPANDED_RADIUS, pad);
         let vol_card_rr = D2D1_ROUNDED_RECT {
             rect: vol_card,
-            radiusX: 12.0,
-            radiusY: 12.0,
+            radiusX: audio_card_r,
+            radiusY: audio_card_r,
         };
         self.d2d_ctx
             .FillRoundedRectangle(&vol_card_rr, &self.btn_bg_brush);
@@ -6712,8 +6894,8 @@ impl IslandRenderer {
         };
         let eq_card_rr = D2D1_ROUNDED_RECT {
             rect: eq_card,
-            radiusX: 12.0,
-            radiusY: 12.0,
+            radiusX: audio_card_r,
+            radiusY: audio_card_r,
         };
         self.d2d_ctx
             .FillRoundedRectangle(&eq_card_rr, &self.btn_bg_brush);
@@ -7305,7 +7487,11 @@ impl IslandRenderer {
         self.draw_glass_card(disk_rect);
         let d_count = snap.disks.len();
         if d_count == 0 {
-            self.draw_glyph_colored("Disk bilgisi yok", disk_rect, &self.subtext_brush);
+            self.draw_glyph_colored(
+                crate::i18n::t("Disk bilgisi yok", "No disk info"),
+                disk_rect,
+                &self.tertiary_brush,
+            );
         } else if d_count == 1 {
             let d = &snap.disks[0];
             let dc = load_tint(d.used_pct, self.current_accent);
@@ -7357,10 +7543,17 @@ impl IslandRenderer {
                     right: disk_rect.right - 10.0,
                     bottom: ry + 14.0,
                 };
-                let txt: Vec<u16> = format!(
-                    "{}:  {:.0} GB boş / {:.0} GB  (%{:.0})",
-                    d.letter, d.free_gb, d.total_gb, d.used_pct
-                )
+                let txt: Vec<u16> = if crate::i18n::is_en() {
+                    format!(
+                        "{}:  {:.0} GB free / {:.0} GB  ({:.0}%)",
+                        d.letter, d.free_gb, d.total_gb, d.used_pct
+                    )
+                } else {
+                    format!(
+                        "{}:  {:.0} GB boş / {:.0} GB  (%{:.0})",
+                        d.letter, d.free_gb, d.total_gb, d.used_pct
+                    )
+                }
                 .encode_utf16()
                 .collect();
                 self.d2d_ctx.DrawText(
@@ -7398,9 +7591,13 @@ impl IslandRenderer {
                     right: cx + cell_w - 4.0,
                     bottom: cy + 14.0,
                 };
-                let txt: Vec<u16> = format!("{}: {:.0}G boş (%{:.0})", d.letter, d.free_gb, d.used_pct)
-                    .encode_utf16()
-                    .collect();
+                let txt: Vec<u16> = if crate::i18n::is_en() {
+                    format!("{}: {:.0}G free ({:.0}%)", d.letter, d.free_gb, d.used_pct)
+                } else {
+                    format!("{}: {:.0}G boş (%{:.0})", d.letter, d.free_gb, d.used_pct)
+                }
+                .encode_utf16()
+                .collect();
                 self.d2d_ctx.DrawText(
                     &txt,
                     &self.artist_format,
@@ -7862,37 +8059,37 @@ impl IslandRenderer {
             (
                 PowerAction::Shutdown,
                 crate::i18n::t("Kapat", "Shut Down"),
-                D2D1_COLOR_F { r: 1.0, g: 0.34, b: 0.34, a: 1.0 },
+                SEMANTIC_RED,
             ),
             (
                 PowerAction::Restart,
                 crate::i18n::t("Yeniden Başlat", "Restart"),
-                D2D1_COLOR_F { r: 1.0, g: 0.72, b: 0.22, a: 1.0 },
+                SEMANTIC_ORANGE,
             ),
             (
                 PowerAction::Sleep,
                 crate::i18n::t("Uyku", "Sleep"),
-                D2D1_COLOR_F { r: 0.38, g: 0.68, b: 1.0, a: 1.0 },
+                SEMANTIC_BLUE,
             ),
             (
                 PowerAction::ScreenOff,
                 crate::i18n::t("Ekranı Kapat", "Screen Off"),
-                D2D1_COLOR_F { r: 0.68, g: 0.54, b: 1.0, a: 1.0 },
+                SEMANTIC_PURPLE,
             ),
             (
                 PowerAction::Lock,
                 crate::i18n::t("Kilitle", "Lock"),
-                D2D1_COLOR_F { r: 0.24, g: 0.88, b: 0.56, a: 1.0 },
+                SEMANTIC_GREEN,
             ),
             (
                 PowerAction::ToggleCaffeine,
                 crate::i18n::t("Uyanık Tut", "Keep Awake"),
-                D2D1_COLOR_F { r: 0.98, g: 0.76, b: 0.20, a: 1.0 },
+                SEMANTIC_ORANGE,
             ),
             (
                 PowerAction::CycleShutdownTimer,
                 crate::i18n::t("Zamanlı Kapatma", "Sleep Timer"),
-                D2D1_COLOR_F { r: 0.24, g: 0.78, b: 1.0, a: 1.0 },
+                SEMANTIC_CYAN,
             ),
         ];
 
@@ -7901,6 +8098,7 @@ impl IslandRenderer {
         let total_w = items.len() as f32 * btn_sz + (items.len() - 1) as f32 * gap;
         let start_x = left + (w - total_w) * 0.5;
         let btn_y = top + 14.0;
+        let tile_r = concentric_radius(NOTCH_EXPANDED_RADIUS, 12.0);
 
         let mut hint_text: Option<(String, D2D1_COLOR_F)> = None;
 
@@ -7927,8 +8125,8 @@ impl IslandRenderer {
 
             let rr = D2D1_ROUNDED_RECT {
                 rect: card,
-                radiusX: 16.0,
-                radiusY: 16.0,
+                radiusX: tile_r,
+                radiusY: tile_r,
             };
 
             if armed || active_toggle {
@@ -7936,13 +8134,13 @@ impl IslandRenderer {
                     r: tint.r,
                     g: tint.g,
                     b: tint.b,
-                    a: if armed { 0.26 } else { 0.18 },
+                    a: if armed { 0.24 } else { 0.16 },
                 };
                 self.eq_bar_brush.SetColor(&fill_c);
                 self.d2d_ctx.FillRoundedRectangle(&rr, &self.eq_bar_brush);
                 self.eq_bar_brush.SetColor(&tint);
                 self.d2d_ctx
-                    .DrawRoundedRectangle(&rr, &self.eq_bar_brush, 1.35, None);
+                    .DrawRoundedRectangle(&rr, &self.eq_bar_brush, 1.2, None);
             } else {
                 self.d2d_ctx
                     .FillRoundedRectangle(&rr, self.brush_for_btn(card));
@@ -7951,11 +8149,11 @@ impl IslandRenderer {
                         r: tint.r,
                         g: tint.g,
                         b: tint.b,
-                        a: 0.65,
+                        a: 0.60,
                     };
                     self.eq_bar_brush.SetColor(&rim_c);
                     self.d2d_ctx
-                        .DrawRoundedRectangle(&rr, &self.eq_bar_brush, 1.05, None);
+                        .DrawRoundedRectangle(&rr, &self.eq_bar_brush, 1.0, None);
                 } else {
                     self.d2d_ctx
                         .DrawRoundedRectangle(&rr, &self.border_brush, 0.7, None);
@@ -7964,7 +8162,26 @@ impl IslandRenderer {
 
             let icx = rx + btn_sz * 0.5;
             let icy = btn_y + btn_sz * 0.5;
-            self.eq_bar_brush.SetColor(&tint);
+            // Calm Apple HIG resting icons: subtle coral hint for Shutdown, clean white glass for others;
+            // full semantic tint illuminates cleanly on hover, active toggle, or armed confirmation.
+            let icon_col = if hovered || armed || active_toggle {
+                tint
+            } else if action == PowerAction::Shutdown {
+                D2D1_COLOR_F {
+                    r: 1.0,
+                    g: 0.56,
+                    b: 0.54,
+                    a: 0.90,
+                }
+            } else {
+                D2D1_COLOR_F {
+                    r: 246.0 / 255.0,
+                    g: 247.0 / 255.0,
+                    b: 251.0 / 255.0,
+                    a: 0.86,
+                }
+            };
+            self.eq_bar_brush.SetColor(&icon_col);
             match action {
                 PowerAction::Shutdown => {
                     icons::draw_power_icon(&self.d2d_ctx, icx, icy, 20.0, &self.eq_bar_brush);
@@ -8017,7 +8234,10 @@ impl IslandRenderer {
             }
 
             if armed {
-                hint_text = Some((format!("Tekrar Tıkla · {label}"), tint));
+                hint_text = Some((
+                    format!("{} · {label}", crate::i18n::t("Tekrar Tıkla", "Click Again")),
+                    tint,
+                ));
             } else if hovered && hint_text.is_none() {
                 let txt = match action {
                     PowerAction::ToggleCaffeine => {
@@ -8376,10 +8596,11 @@ impl IslandRenderer {
     }
 
     unsafe fn draw_glass_card(&self, rect: D2D_RECT_F) {
+        let cr = concentric_radius(NOTCH_EXPANDED_RADIUS, 16.0);
         let rr = D2D1_ROUNDED_RECT {
             rect,
-            radiusX: 12.0,
-            radiusY: 12.0,
+            radiusX: cr,
+            radiusY: cr,
         };
         self.d2d_ctx
             .FillRoundedRectangle(&rr, self.brush_for_btn(rect));
@@ -8758,8 +8979,8 @@ impl IslandRenderer {
                 bottom: ry + row_h,
             };
             let cy = ry + row_h * 0.5;
-            let del_rect = rect_centered(row_rect.right - 15.0, cy, 10.0);
-            let pin_rect = rect_centered(row_rect.right - 38.0, cy, 10.0);
+            let del_rect = rect_centered(row_rect.right - 16.0, cy, 11.0);
+            let pin_rect = rect_centered(row_rect.right - 41.0, cy, 11.0);
             self.clip_row_rects.push((idx, row_rect, pin_rect, del_rect));
 
             let is_copied = copied_id == Some(entry.id);
@@ -8855,20 +9076,20 @@ impl IslandRenderer {
                 DWRITE_MEASURING_MODE_NATURAL,
             );
 
-            // Timestamp / Sabit label
+            // Timestamp / Sabit label (Tertiary tier)
             let time_rect = D2D_RECT_F {
                 left: text_right + 2.0,
                 top: ry,
                 right: pin_rect.left - 4.0,
                 bottom: ry + row_h,
             };
-            self.draw_glyph_colored(&entry.time_label, time_rect, &self.subtext_brush);
+            self.draw_glyph_colored(&entry.time_label, time_rect, &self.tertiary_brush);
 
             // Pin button
             let pin_rr = D2D1_ROUNDED_RECT {
                 rect: pin_rect,
-                radiusX: 10.0,
-                radiusY: 10.0,
+                radiusX: 11.0,
+                radiusY: 11.0,
             };
             self.d2d_ctx
                 .FillRoundedRectangle(&pin_rr, self.brush_for_btn(pin_rect));
@@ -8876,7 +9097,7 @@ impl IslandRenderer {
                 &self.d2d_ctx,
                 (pin_rect.left + pin_rect.right) * 0.5,
                 cy,
-                12.0,
+                12.5,
                 entry.pinned,
                 if entry.pinned {
                     &self.accent_brush
@@ -8888,8 +9109,8 @@ impl IslandRenderer {
             // Delete button
             let del_rr = D2D1_ROUNDED_RECT {
                 rect: del_rect,
-                radiusX: 10.0,
-                radiusY: 10.0,
+                radiusX: 11.0,
+                radiusY: 11.0,
             };
             self.d2d_ctx
                 .FillRoundedRectangle(&del_rr, self.brush_for_btn(del_rect));
@@ -9420,9 +9641,9 @@ impl IslandRenderer {
                 self.eq_bar_brush.SetColor(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.48 });
                 self.d2d_ctx.FillRoundedRectangle(&sh_r, &self.eq_bar_brush);
 
-                // Dark frosted glass card body
-                let card_rr = D2D1_ROUNDED_RECT { rect: card_r, radiusX: 11.0, radiusY: 11.0 };
-                self.eq_bar_brush.SetColor(&D2D1_COLOR_F { r: 0.075, g: 0.085, b: 0.115, a: 0.96 });
+                // Dark frosted glass card body (concentric 12 px outer -> 8 px inner rows)
+                let card_rr = D2D1_ROUNDED_RECT { rect: card_r, radiusX: 12.0, radiusY: 12.0 };
+                self.eq_bar_brush.SetColor(&D2D1_COLOR_F { r: 0.06, g: 0.07, b: 0.10, a: 0.96 });
                 self.d2d_ctx.FillRoundedRectangle(&card_rr, &self.eq_bar_brush);
                 self.d2d_ctx.DrawRoundedRectangle(&card_rr, &self.border_brush, 1.0, None);
 
@@ -9484,7 +9705,8 @@ impl IslandRenderer {
                         .map(|(mx, my)| point_in_rect(mx, my, rect))
                         .unwrap_or(false);
                     if hovered {
-                        let hrr = D2D1_ROUNDED_RECT { rect, radiusX: 7.0, radiusY: 7.0 };
+                        let hr = concentric_radius(12.0, 4.0);
+                        let hrr = D2D1_ROUNDED_RECT { rect, radiusX: hr, radiusY: hr };
                         self.d2d_ctx.FillRoundedRectangle(&hrr, &self.btn_hover_brush);
                     }
                     let txt_r = D2D_RECT_F {
@@ -9610,17 +9832,18 @@ impl IslandRenderer {
             let rm_rect = rect_centered(card_rect.right - 9.0, card_rect.top + 9.0, 7.5);
             self.shelf_card_rects.push((card_rect, rm_rect));
 
+            let shelf_r = concentric_radius(NOTCH_EXPANDED_RADIUS, pad);
             let card_rr = D2D1_ROUNDED_RECT {
                 rect: card_rect,
-                radiusX: 12.0,
-                radiusY: 12.0,
+                radiusX: shelf_r,
+                radiusY: shelf_r,
             };
             self.d2d_ctx
                 .FillRoundedRectangle(&card_rr, self.brush_for_btn(card_rect));
             self.d2d_ctx
                 .DrawRoundedRectangle(&card_rr, &self.border_brush, 0.8, None);
 
-            // Native Windows file icon (32x32)
+            // Native Windows file icon (34x34)
             let icon_size = 34.0;
             let icon_rect = D2D_RECT_F {
                 left: cx + (card_w - icon_size) * 0.5,
@@ -9638,7 +9861,13 @@ impl IslandRenderer {
                     None,
                 );
             } else {
-                self.draw_glyph("📄", icon_rect);
+                icons::draw_document_icon(
+                    &self.d2d_ctx,
+                    (icon_rect.left + icon_rect.right) * 0.5,
+                    (icon_rect.top + icon_rect.bottom) * 0.5,
+                    22.0,
+                    &self.subtext_brush,
+                );
             }
 
             // Truncated filename
@@ -9857,7 +10086,7 @@ impl IslandRenderer {
 
         let cy = pane_top + pane_h - 20.0;
         let cx = pane_left + pane_w * 0.5;
-        let dismiss_rect = rect_centered(pane_left + pane_w - 18.0, pane_top + 16.0, 9.0);
+        let dismiss_rect = rect_centered(pane_left + pane_w - 18.0, pane_top + 16.0, 11.0);
 
         // Progress bar between metadata and playback controls
         let bar_y = cy - 28.0;
@@ -9972,19 +10201,20 @@ impl IslandRenderer {
 
         let dismiss_rr = D2D1_ROUNDED_RECT {
             rect: dismiss_rect,
-            radiusX: 9.0,
-            radiusY: 9.0,
+            radiusX: 11.0,
+            radiusY: 11.0,
         };
         self.d2d_ctx
             .FillRoundedRectangle(&dismiss_rr, self.brush_for_btn(dismiss_rect));
-        self.draw_glyph("×", dismiss_rect);
+        self.draw_glyph_colored("×", dismiss_rect, &self.subtext_brush);
 
         if session.is_spotify {
             for rect in [btns.shuffle, btns.repeat] {
+                let cr = (rect.right - rect.left) * 0.5;
                 let rr = D2D1_ROUNDED_RECT {
                     rect,
-                    radiusX: 14.0,
-                    radiusY: 14.0,
+                    radiusX: cr,
+                    radiusY: cr,
                 };
                 self.d2d_ctx
                     .FillRoundedRectangle(&rr, self.brush_for_btn(rect));
@@ -10031,10 +10261,11 @@ impl IslandRenderer {
             } else {
                 rect
             };
+            let cr = (draw_rect.right - draw_rect.left) * 0.5;
             let rr = D2D1_ROUNDED_RECT {
                 rect: draw_rect,
-                radiusX: 16.0,
-                radiusY: 16.0,
+                radiusX: cr,
+                radiusY: cr,
             };
             self.d2d_ctx
                 .FillRoundedRectangle(&rr, self.brush_for_btn(rect));
@@ -10126,13 +10357,20 @@ impl IslandRenderer {
                 .FillRoundedRectangle(&vknob, &self.text_brush);
         }
 
-        let vol_icon_rect = D2D_RECT_F {
-            left: area_left,
-            top: vol_y - 8.0,
-            right: vol_left - 2.0,
-            bottom: vol_y + 8.0,
-        };
-        self.draw_glyph(if vol_pct == 0 { "🔇" } else { "🔊" }, vol_icon_rect);
+        icons::draw_volume_icon(
+            &self.d2d_ctx,
+            &self.d2d_factory,
+            area_left + 10.0,
+            vol_y,
+            13.5,
+            vol_pct,
+            vol_pct == 0,
+            if vol_pct == 0 {
+                &self.subtext_brush
+            } else {
+                &self.text_brush
+            },
+        );
 
         let vol_pct_w: Vec<u16> = format!("{vol_pct}%").encode_utf16().collect();
         let vol_pct_rect = D2D_RECT_F {
@@ -10158,8 +10396,12 @@ impl IslandRenderer {
             radiusY: radius,
         };
         if let Some(bmp) = self.art_cache.get(&art_version) {
-            if let Ok(clip_geo) = self.d2d_factory.CreateRoundedRectangleGeometry(&rr) {
-                let mask: ID2D1Geometry = clip_geo.cast().unwrap();
+            if let Some(mask) = self
+                .d2d_factory
+                .CreateRoundedRectangleGeometry(&rr)
+                .ok()
+                .and_then(|g| g.cast::<ID2D1Geometry>().ok())
+            {
                 let mut params = D2D1_LAYER_PARAMETERS1 {
                     contentBounds: rect,
                     geometricMask: ManuallyDrop::new(Some(mask)),
@@ -10472,7 +10714,7 @@ impl IslandRenderer {
             }
 
             let title = if s.title.is_empty() {
-                "Medya"
+                crate::i18n::t("Medya", "Media")
             } else {
                 s.title.as_str()
             };
@@ -10602,14 +10844,23 @@ impl IslandRenderer {
     }
 
     fn decode_bitmap(&self, bytes: &[u8]) -> Result<(ID2D1Bitmap1, (D2D1_COLOR_F, D2D1_COLOR_F))> {
+        use windows::Win32::Foundation::{GlobalFree, E_FAIL};
         unsafe {
             let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes.len())?;
             let ptr = GlobalLock(hmem);
-            if !ptr.is_null() {
-                std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr as *mut u8, bytes.len());
-                let _ = GlobalUnlock(hmem);
+            if ptr.is_null() {
+                let _ = GlobalFree(hmem);
+                return Err(windows::core::Error::from(E_FAIL));
             }
-            let stream = CreateStreamOnHGlobal(hmem, true)?;
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr as *mut u8, bytes.len());
+            let _ = GlobalUnlock(hmem);
+            let stream = match CreateStreamOnHGlobal(hmem, true) {
+                Ok(s) => s,
+                Err(e) => {
+                    let _ = GlobalFree(hmem);
+                    return Err(e);
+                }
+            };
             let decoder = self.wic_factory.CreateDecoderFromStream(
                 &stream,
                 std::ptr::null(),
@@ -10627,8 +10878,18 @@ impl IslandRenderer {
             )?;
             let (mut w, mut h) = (0u32, 0u32);
             converter.GetSize(&mut w, &mut h)?;
-            let mut buf = vec![0u8; (w * h * 4) as usize];
-            converter.CopyPixels(std::ptr::null(), w * 4, &mut buf)?;
+            if w == 0 || h == 0 || w > 4096 || h > 4096 {
+                return Err(windows::core::Error::from(E_FAIL));
+            }
+            let buf_len = (w as usize)
+                .checked_mul(h as usize)
+                .and_then(|px| px.checked_mul(4))
+                .ok_or_else(|| windows::core::Error::from(E_FAIL))?;
+            let stride = w
+                .checked_mul(4)
+                .ok_or_else(|| windows::core::Error::from(E_FAIL))?;
+            let mut buf = vec![0u8; buf_len];
+            converter.CopyPixels(std::ptr::null(), stride, &mut buf)?;
 
             let palette = extract_cover_palette(&buf);
 
@@ -10647,7 +10908,7 @@ impl IslandRenderer {
                     height: h,
                 },
                 Some(buf.as_ptr() as *const _),
-                w * 4,
+                stride,
                 &props,
             )?;
             Ok((bmp, palette))
@@ -10925,6 +11186,78 @@ fn point_in_rect(x: f32, y: f32, r: D2D_RECT_F) -> bool {
     x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
 }
 
+fn expand_rect(r: D2D_RECT_F, dx: f32, dy: f32) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left: r.left - dx,
+        top: r.top - dy,
+        right: r.right + dx,
+        bottom: r.bottom + dy,
+    }
+}
+
+impl Drop for IslandRenderer {
+    fn drop(&mut self) {
+        icons::clear_round_stroke_style();
+    }
+}
+
+/// Computes the top & bottom Apple Liquid Glass base colors for a given sampled screen
+/// backdrop and `frost_level` (`0..=100`, where `24` = Clear/Şeffaf, `65` = Frosted/Buzlu,
+/// `88` = Obsidian, `96` = Koyu OLED).
+///
+/// Automatically applies WCAG AA dynamic backdrop-luminance contrast clamping so bright/white
+/// wallpapers never wash out Primary (`0.98`) or Secondary (`0.68`) white text below `4.5:1`.
+pub(crate) fn compute_liquid_glass_base(
+    backdrop: D2D1_COLOR_F,
+    frost_level: u8,
+) -> (D2D1_COLOR_F, D2D1_COLOR_F) {
+    let frost = (frost_level as f32 / 100.0).clamp(0.0, 1.0);
+    let br = backdrop.r.clamp(0.0, 1.0);
+    let bg = backdrop.g.clamp(0.0, 1.0);
+    let bb = backdrop.b.clamp(0.0, 1.0);
+    let luma = 0.2126 * br + 0.7152 * bg + 0.0722 * bb;
+
+    // Gentle backdrop vibrancy blend (12–16% on clearer glass, near-zero on Koyu OLED = 96)
+    let raw_mix = 0.16 * (1.0 - frost * 0.85);
+    // Attenuate bright backdrop tint so white wallpapers stay dark smoky glass, never milky gray
+    let bright_att = (1.0 - (luma - 0.45).max(0.0) * 1.10).clamp(0.35, 1.0);
+    let mix = raw_mix * bright_att;
+
+    // Apple Dark Glass anchor (#0E1016 = 14/255, 16/255, 22/255), deepening slightly toward OLED
+    let oled_darken = (1.0 - (frost - 0.70).max(0.0) * 1.4).clamp(0.45, 1.0);
+    let base_r = (14.0 / 255.0) * oled_darken;
+    let base_g = (16.0 / 255.0) * oled_darken;
+    let base_b = (22.0 / 255.0) * oled_darken;
+
+    let top_r = (base_r + br * mix).clamp(0.018, 0.18);
+    let top_g = (base_g + bg * mix).clamp(0.020, 0.19);
+    let top_b = (base_b + bb * mix).clamp(0.028, 0.22);
+
+    let bot_r = (top_r * 0.72).clamp(0.014, 0.14);
+    let bot_g = (top_g * 0.74).clamp(0.016, 0.15);
+    let bot_b = (top_b * 0.78).clamp(0.022, 0.18);
+
+    // Dynamic luminance guard: brighter backdrop -> higher opacity so composited luminance stays dark
+    let luma_guard = ((luma - 0.40).max(0.0) * 0.22).min(0.132);
+    let top_alpha = (0.76 + 0.18 * frost + luma_guard).clamp(0.76, 0.96);
+    let bot_alpha = (top_alpha + 0.03).clamp(0.79, 0.97);
+
+    (
+        D2D1_COLOR_F {
+            r: top_r,
+            g: top_g,
+            b: top_b,
+            a: top_alpha,
+        },
+        D2D1_COLOR_F {
+            r: bot_r,
+            g: bot_g,
+            b: bot_b,
+            a: bot_alpha,
+        },
+    )
+}
+
 fn scale_rect_centered(r: D2D_RECT_F, scale: f32) -> D2D_RECT_F {
     if (scale - 1.0).abs() < 0.001 {
         return r;
@@ -11010,4 +11343,150 @@ fn truncate_label(raw: &str, max_chars: usize) -> String {
         out.push(ch);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn srgb_to_linear(c: f32) -> f32 {
+        let c = c.clamp(0.0, 1.0);
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    fn relative_luminance(r: f32, g: f32, b: f32) -> f32 {
+        0.2126 * srgb_to_linear(r) + 0.7152 * srgb_to_linear(g) + 0.0722 * srgb_to_linear(b)
+    }
+
+    fn contrast_ratio(l1: f32, l2: f32) -> f32 {
+        let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    fn composite_over(fg: D2D1_COLOR_F, bg: (f32, f32, f32)) -> (f32, f32, f32) {
+        let a = fg.a.clamp(0.0, 1.0);
+        (
+            fg.r * a + bg.0 * (1.0 - a),
+            fg.g * a + bg.1 * (1.0 - a),
+            fg.b * a + bg.2 * (1.0 - a),
+        )
+    }
+
+    #[test]
+    fn liquid_glass_wcag_aa_contrast_across_all_presets_and_wallpapers() {
+        let presets = [24u8, 65, 72, 78, 88, 96];
+        let wallpapers = [
+            ("white", (1.0f32, 1.0, 1.0)),
+            ("mid_gray", (0.5, 0.5, 0.5)),
+            ("black", (0.0, 0.0, 0.0)),
+        ];
+        let primary_fg = D2D1_COLOR_F {
+            r: 246.0 / 255.0,
+            g: 247.0 / 255.0,
+            b: 251.0 / 255.0,
+            a: 0.98,
+        };
+        let secondary_fg = D2D1_COLOR_F {
+            r: 246.0 / 255.0,
+            g: 247.0 / 255.0,
+            b: 251.0 / 255.0,
+            a: 0.68,
+        };
+
+        for &frost in &presets {
+            for &(wp_name, wp) in &wallpapers {
+                let (top_col, bot_col) = compute_liquid_glass_base(
+                    D2D1_COLOR_F {
+                        r: wp.0,
+                        g: wp.1,
+                        b: wp.2,
+                        a: 1.0,
+                    },
+                    frost,
+                );
+                for surface in [top_col, bot_col] {
+                    let comp_bg = composite_over(surface, wp);
+                    // Include worst-case top sheen contribution (0.085 alpha white)
+                    let sheen_bg = composite_over(
+                        D2D1_COLOR_F {
+                            r: 0.94,
+                            g: 0.97,
+                            b: 1.0,
+                            a: 0.085,
+                        },
+                        comp_bg,
+                    );
+                    let bg_luma = relative_luminance(sheen_bg.0, sheen_bg.1, sheen_bg.2);
+
+                    let p_rgb = composite_over(primary_fg, sheen_bg);
+                    let p_ratio =
+                        contrast_ratio(relative_luminance(p_rgb.0, p_rgb.1, p_rgb.2), bg_luma);
+                    assert!(
+                        p_ratio >= 6.0,
+                        "Primary contrast too low ({p_ratio:.2}) for frost={frost} on {wp_name}"
+                    );
+
+                    let s_rgb = composite_over(secondary_fg, sheen_bg);
+                    let s_ratio =
+                        contrast_ratio(relative_luminance(s_rgb.0, s_rgb.1, s_rgb.2), bg_luma);
+                    assert!(
+                        s_ratio >= 4.5,
+                        "Secondary WCAG AA contrast too low ({s_ratio:.2}) for frost={frost} on {wp_name}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn liquid_glass_oled_is_darker_and_more_opaque_than_clear() {
+        let wp = D2D1_COLOR_F {
+            r: 0.4,
+            g: 0.5,
+            b: 0.7,
+            a: 1.0,
+        };
+        let (clear_top, _) = compute_liquid_glass_base(wp, 24);
+        let (frosted_top, _) = compute_liquid_glass_base(wp, 65);
+        let (oled_top, _) = compute_liquid_glass_base(wp, 96);
+
+        assert!(oled_top.a > frosted_top.a && frosted_top.a > clear_top.a);
+        assert!(
+            relative_luminance(oled_top.r, oled_top.g, oled_top.b)
+                < relative_luminance(clear_top.r, clear_top.g, clear_top.b)
+        );
+    }
+
+    #[test]
+    fn concentric_radius_formula_invariants() {
+        assert!((concentric_radius(26.0, 10.0) - 16.0).abs() < 1e-5);
+        assert!((concentric_radius(26.0, 16.0) - 10.0).abs() < 1e-5);
+        assert!((concentric_radius(12.0, 4.0) - 8.0).abs() < 1e-5);
+        assert!((concentric_radius(10.0, 12.0) - 4.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn geometry_spring_damping_ratio_and_convergence() {
+        let mut sp = Spring::geometry(184.0);
+        let zeta = sp.damping / (2.0 * sp.stiffness.sqrt());
+        assert!(
+            (0.72..=0.80).contains(&zeta),
+            "Geometry spring zeta={zeta:.3} outside Apple HIG [0.72, 0.80]"
+        );
+
+        sp.set_target(568.0);
+        let mut steps = 0;
+        while sp.step(1.0 / 60.0, 1.0) && steps < 240 {
+            assert!(sp.value.is_finite());
+            assert!(sp.velocity.is_finite());
+            steps += 1;
+        }
+        assert!(steps < 120, "Spring took too long to settle ({steps} frames)");
+        assert!((sp.value - 568.0).abs() < 0.001);
+        assert_eq!(sp.velocity, 0.0);
+    }
 }

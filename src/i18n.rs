@@ -80,7 +80,7 @@ pub fn weather_cond<'a>(cond: &'a str) -> &'a str {
     }
     match cond {
         "Açık" => "Clear",
-        "Parçalı Bulutlu" => "Partly Cloudy",
+        "Az Bulutlu" | "Parçalı Bulutlu" => "Partly Cloudy",
         "Bulutlu" => "Cloudy",
         "Sisli" => "Foggy",
         "Çiseleme" => "Drizzle",
@@ -88,5 +88,20 @@ pub fn weather_cond<'a>(cond: &'a str) -> &'a str {
         "Karlı" => "Snowy",
         "Fırtınalı" => "Stormy",
         _ => cond,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn translates_az_bulutlu_in_english_mode() {
+        let prev_en = is_en();
+        set_language("en");
+        assert_eq!(weather_cond("Az Bulutlu"), "Partly Cloudy");
+        assert_eq!(weather_cond("Parçalı Bulutlu"), "Partly Cloudy");
+        assert_eq!(weather_cond("Açık"), "Clear");
+        set_language(if prev_en { "en" } else { "tr" });
     }
 }

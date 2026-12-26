@@ -243,7 +243,7 @@ impl MediaController {
                         .unwrap_or_default();
                     let is_seeking = pending_seek_for_events
                         .lock()
-                        .unwrap()
+                        .unwrap_or_else(|e| e.into_inner())
                         .get(&app_id_peek)
                         .map(|&(_, _, exp)| now_m < exp)
                         .unwrap_or(false);
@@ -404,7 +404,7 @@ impl MediaController {
                     s.last_updated_ticks = now_u;
                     self.pending_seek
                         .lock()
-                        .unwrap()
+                        .unwrap_or_else(|e| e.into_inner())
                         .insert(s.app_id.clone(), (clamped, now_u, exp));
                 }
             }
@@ -415,7 +415,7 @@ impl MediaController {
                     s.volume = Some(clamped);
                     self.pending_vol
                         .lock()
-                        .unwrap()
+                        .unwrap_or_else(|e| e.into_inner())
                         .insert(s.app_id.clone(), (clamped, exp));
                 }
             }
@@ -428,7 +428,7 @@ impl MediaController {
                     s.last_updated_ticks = now_u;
                     self.pending_seek
                         .lock()
-                        .unwrap()
+                        .unwrap_or_else(|e| e.into_inner())
                         .insert(s.app_id.clone(), (next, now_u, exp));
                 }
             }
@@ -816,10 +816,12 @@ fn read_thumbnail_bytes(
     thumb: &windows::Storage::Streams::IRandomAccessStreamReference,
 ) -> Option<Vec<u8>> {
     let stream = thumb.OpenReadAsync().ok()?.get().ok()?;
-    let size = stream.Size().ok()? as u32;
-    if size == 0 || size > 4 * 1024 * 1024 {
+    let raw_size = stream.Size().ok()?;
+    if raw_size == 0 || raw_size > 4 * 1024 * 1024 {
+        let _ = stream.cast::<windows::Foundation::IClosable>().map(|c| c.Close());
         return None;
     }
+    let size = raw_size as u32;
     let buffer = Buffer::Create(size).ok()?;
     stream
         .ReadAsync(&buffer, size, InputStreamOptions::None)

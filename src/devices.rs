@@ -11,8 +11,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::winutil::{
+    self, app_data_dir, json_escape_str, json_extract_string, json_extract_u64,
+    resolve_desktop_dir, strip_ansi_and_controls, LoadedLibrary,
+};
 use windows::core::{w, GUID};
-use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
 const MAX_HISTORY_EVENTS: usize = 500;
@@ -182,7 +185,8 @@ impl DeviceHistoryStore {
         let events = self.snapshot();
         let mut out = String::from("\u{FEFF}Time,Transport,Event,Device,Battery,DurationSec\r\n");
         for e in &events {
-            let safe_name = e.name.replace('"', "\"\"");
+            let safe_time = sanitize_csv_cell(&e.time_label);
+            let safe_name = sanitize_csv_cell(&e.name);
             let bat = e.battery.map(|b| format!("{b}%")).unwrap_or_default();
             let dur = e.duration_secs.map(|d| d.to_string()).unwrap_or_default();
             let tr = match e.transport {
@@ -194,14 +198,32 @@ impl DeviceHistoryStore {
                 DeviceEventKind::Disconnected => "Disconnected",
             };
             out.push_str(&format!(
-                "\"{}\",{},{},\"{}\",{},{}\r\n",
-                e.time_label, tr, ev, safe_name, bat, dur
+                "\"{safe_time}\",{tr},{ev},\"{safe_name}\",{bat},{dur}\r\n"
             ));
         }
         let dir = resolve_export_dir();
         let path = dir.join("AirNotch_Device_History.csv");
         fs::write(&path, out).ok()?;
         Some(path)
+    }
+}
+
+/// Defends against CSV formula injection (Excel/Calc) and line splitting:
+/// strips CR/LF/control/BiDi chars, prefixes a leading `'` if the cell starts with
+/// `=`, `+`, `-`, `@`, `\t`, or `|`, and doubles internal quotes.
+pub fn sanitize_csv_cell(raw: &str) -> String {
+    let clean = strip_ansi_and_controls(raw, false);
+    let trimmed_start = clean.trim_start();
+    let needs_prefix = trimmed_start
+        .chars()
+        .next()
+        .is_some_and(|c| matches!(c, '=' | '+' | '-' | '@' | '|'))
+        || clean.starts_with('\t');
+    let escaped = clean.replace('"', "\"\"");
+    if needs_prefix {
+        format!("'{escaped}")
+    } else {
+        escaped
     }
 }
 
@@ -255,32 +277,17 @@ fn format_local_timestamp() -> String {
 }
 
 fn history_file_path() -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    let dir = base.join("AirNotch");
+    let dir = app_data_dir();
     let _ = fs::create_dir_all(&dir);
     dir.join("device_history.json")
 }
 
 fn resolve_export_dir() -> PathBuf {
-    let profile = std::env::var_os("USERPROFILE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    let candidates = [
-        profile.join("OneDrive").join("Masaüstü"),
-        profile.join("OneDrive").join("Desktop"),
-        profile.join("Desktop"),
-    ];
-    for c in candidates {
-        if c.exists() {
-            return c;
-        }
+    let desktop = resolve_desktop_dir();
+    if desktop.exists() {
+        return desktop;
     }
-    history_file_path()
-        .parent()
-        .map(PathBuf::from)
-        .unwrap_or(profile)
+    app_data_dir()
 }
 
 fn save_history_atomic(content: &str) {
@@ -292,22 +299,6 @@ fn save_history_atomic(content: &str) {
             fs::rename(&tmp, &path)
         });
     }
-}
-
-fn escape_json_str(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 4);
-    for ch in s.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {}
-            c => out.push(c),
-        }
-    }
-    out
 }
 
 fn serialize_history_json(events: &[DeviceEvent]) -> String {
@@ -324,8 +315,8 @@ fn serialize_history_json(events: &[DeviceEvent]) -> String {
         out.push_str(&format!(
             "  {{\"ts\":{},\"t\":\"{}\",\"n\":\"{}\",\"tr\":\"{}\",\"ev\":\"{}\",\"b\":{},\"d\":{}}}",
             e.timestamp_unix,
-            escape_json_str(&e.time_label),
-            escape_json_str(&e.name),
+            json_escape_str(&e.time_label),
+            json_escape_str(&e.name),
             e.transport.as_str(),
             e.event.as_str(),
             bat,
@@ -340,52 +331,6 @@ fn serialize_history_json(events: &[DeviceEvent]) -> String {
     out
 }
 
-fn extract_json_str(line: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{key}\":\"");
-    let start = line.find(&needle)? + needle.len();
-    let bytes = line.as_bytes();
-    let mut i = start;
-    let mut out = String::new();
-    while i < bytes.len() {
-        let ch = line[i..].chars().next()?;
-        if ch == '\\' {
-            i += 1;
-            if i >= bytes.len() {
-                break;
-            }
-            let esc = line[i..].chars().next()?;
-            match esc {
-                '"' => out.push('"'),
-                '\\' => out.push('\\'),
-                'n' => out.push('\n'),
-                'r' => out.push('\r'),
-                't' => out.push('\t'),
-                other => out.push(other),
-            }
-            i += esc.len_utf8();
-        } else if ch == '"' {
-            return Some(out);
-        } else {
-            out.push(ch);
-            i += ch.len_utf8();
-        }
-    }
-    None
-}
-
-fn extract_json_u64(line: &str, key: &str) -> Option<u64> {
-    let needle = format!("\"{key}\":");
-    let start = line.find(&needle)? + needle.len();
-    let rest = line[start..].trim_start();
-    if rest.starts_with("null") {
-        return None;
-    }
-    let end = rest
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(rest.len());
-    rest[..end].parse::<u64>().ok()
-}
-
 fn parse_history_json(raw: &str) -> Vec<DeviceEvent> {
     let mut out = Vec::new();
     for line in raw.lines() {
@@ -393,19 +338,19 @@ fn parse_history_json(raw: &str) -> Vec<DeviceEvent> {
         if !trimmed.starts_with('{') {
             continue;
         }
-        let Some(name) = extract_json_str(trimmed, "n") else {
+        let Some(name) = json_extract_string(trimmed, "n") else {
             continue;
         };
-        let ts = extract_json_u64(trimmed, "ts").unwrap_or(0);
-        let time_label = extract_json_str(trimmed, "t").unwrap_or_default();
-        let tr = extract_json_str(trimmed, "tr")
+        let ts = json_extract_u64(trimmed, "ts").unwrap_or(0);
+        let time_label = json_extract_string(trimmed, "t").unwrap_or_default();
+        let tr = json_extract_string(trimmed, "tr")
             .map(|s| DeviceTransport::from_str(&s))
             .unwrap_or(DeviceTransport::Bluetooth);
-        let ev = extract_json_str(trimmed, "ev")
+        let ev = json_extract_string(trimmed, "ev")
             .map(|s| DeviceEventKind::from_str(&s))
             .unwrap_or(DeviceEventKind::Connected);
-        let battery = extract_json_u64(trimmed, "b").and_then(|v| u8::try_from(v).ok());
-        let duration_secs = extract_json_u64(trimmed, "d");
+        let battery = json_extract_u64(trimmed, "b").and_then(|v| u8::try_from(v).ok());
+        let duration_secs = json_extract_u64(trimmed, "d");
         out.push(DeviceEvent {
             timestamp_unix: ts,
             time_label,
@@ -463,20 +408,20 @@ pub fn read_connected_usb_devices() -> HashMap<String, String> {
     let mut result: HashMap<String, String> = HashMap::new();
 
     unsafe {
-        let Ok(hmod) = LoadLibraryW(w!("cfgmgr32.dll")) else {
+        let Some(lib) = LoadedLibrary::load(w!("cfgmgr32.dll")) else {
             return result;
         };
-        let Some(p_size) = GetProcAddress(hmod, windows::core::s!("CM_Get_Device_ID_List_SizeW"))
+        let Some(p_size) = lib.get_proc(windows::core::s!("CM_Get_Device_ID_List_SizeW"))
         else {
             return result;
         };
-        let Some(p_list) = GetProcAddress(hmod, windows::core::s!("CM_Get_Device_ID_ListW")) else {
+        let Some(p_list) = lib.get_proc(windows::core::s!("CM_Get_Device_ID_ListW")) else {
             return result;
         };
-        let Some(p_loc) = GetProcAddress(hmod, windows::core::s!("CM_Locate_DevNodeW")) else {
+        let Some(p_loc) = lib.get_proc(windows::core::s!("CM_Locate_DevNodeW")) else {
             return result;
         };
-        let Some(p_prop) = GetProcAddress(hmod, windows::core::s!("CM_Get_DevNode_PropertyW"))
+        let Some(p_prop) = lib.get_proc(windows::core::s!("CM_Get_DevNode_PropertyW"))
         else {
             return result;
         };
@@ -486,7 +431,7 @@ pub fn read_connected_usb_devices() -> HashMap<String, String> {
         let locate: CmLocateDevNodeFn = std::mem::transmute(p_loc);
         let get_prop: CmGetDevNodePropFn = std::mem::transmute(p_prop);
 
-        let enum_usb: Vec<u16> = "USB\0".encode_utf16().collect();
+        let enum_usb = winutil::to_wide_null("USB");
         let flags = CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT;
         let mut chars: u32 = 0;
         if get_size(&mut chars, enum_usb.as_ptr(), flags) != 0 || chars < 2 {
@@ -622,5 +567,15 @@ mod tests {
         assert!(!format_duration_short(45).is_empty());
         assert!(!format_duration_short(125).is_empty());
         assert!(!format_duration_short(3720).is_empty());
+    }
+
+    #[test]
+    fn sanitize_csv_cell_blocks_formula_injection_and_newlines() {
+        assert_eq!(sanitize_csv_cell("=1+1"), "'=1+1");
+        assert_eq!(sanitize_csv_cell("+SUM(A1:A2)"), "'+SUM(A1:A2)");
+        assert_eq!(sanitize_csv_cell("  @cmd"), "'  @cmd");
+        assert_eq!(sanitize_csv_cell("-2+3"), "'-2+3");
+        assert_eq!(sanitize_csv_cell("|calc"), "'|calc");
+        assert_eq!(sanitize_csv_cell("Safe \"USB\"\r\nNext"), "Safe \"\"USB\"\"  Next");
     }
 }

@@ -1,4 +1,5 @@
 use crate::logger;
+use crate::winutil::{self, LoadedLibrary};
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::os::windows::process::CommandExt;
@@ -14,7 +15,6 @@ use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows::Win32::Storage::FileSystem::{
     GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives,
 };
-use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CLASSES_ROOT, HKEY_LOCAL_MACHINE,
     KEY_READ, REG_VALUE_TYPE,
@@ -733,7 +733,6 @@ fn read_avail_phys_bytes() -> u64 {
 
 fn trim_system_working_sets() -> u64 {
     use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     use windows::Win32::System::Threading::{
         GetCurrentProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
     };
@@ -748,17 +747,17 @@ fn trim_system_working_sets() -> u64 {
     let before = read_avail_phys_bytes();
 
     unsafe {
-        let h_psapi = LoadLibraryW(w!("psapi.dll"))
-            .or_else(|_| LoadLibraryW(w!("kernel32.dll")));
+        let lib = LoadedLibrary::load(w!("psapi.dll"))
+            .or_else(|| LoadedLibrary::load(w!("kernel32.dll")));
 
-        if let Ok(hmod) = h_psapi {
+        if let Some(hmod) = lib {
             let enum_fn: Option<EnumProcessesFn> =
-                GetProcAddress(hmod, windows::core::s!("EnumProcesses"))
-                    .or_else(|| GetProcAddress(hmod, windows::core::s!("K32EnumProcesses")))
+                hmod.get_proc(s!("EnumProcesses"))
+                    .or_else(|| hmod.get_proc(s!("K32EnumProcesses")))
                     .map(|p| std::mem::transmute(p));
             let empty_fn: Option<EmptyWorkingSetFn> =
-                GetProcAddress(hmod, windows::core::s!("EmptyWorkingSet"))
-                    .or_else(|| GetProcAddress(hmod, windows::core::s!("K32EmptyWorkingSet")))
+                hmod.get_proc(s!("EmptyWorkingSet"))
+                    .or_else(|| hmod.get_proc(s!("K32EmptyWorkingSet")))
                     .map(|p| std::mem::transmute(p));
 
             if let Some(enum_procs) = enum_fn {
@@ -811,27 +810,64 @@ fn trim_system_working_sets() -> u64 {
 
 fn clean_user_temp() -> u64 {
     let dir = std::env::temp_dir();
+    if winutil::is_reparse_point(&dir) {
+        return 0;
+    }
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return 0;
     };
     let mut freed: u64 = 0;
     for entry in entries.flatten() {
         let path = entry.path();
-        if let Ok(meta) = entry.metadata() {
-            if meta.is_file() {
-                let len = meta.len();
-                if std::fs::remove_file(&path).is_ok() {
-                    freed = freed.saturating_add(len);
-                }
-            } else if meta.is_dir() {
-                let sub_size = dir_size_quick(&path, 0);
-                if std::fs::remove_dir_all(&path).is_ok() {
-                    freed = freed.saturating_add(sub_size);
-                }
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if winutil::is_reparse_point_meta(&meta) {
+            continue;
+        }
+        if meta.is_file() {
+            let len = meta.len();
+            if std::fs::remove_file(&path).is_ok() {
+                freed = freed.saturating_add(len);
+            }
+        } else if meta.is_dir() {
+            let sub_size = dir_size_quick(&path, 0);
+            if remove_dir_safe_no_reparse(&path, 0) {
+                freed = freed.saturating_add(sub_size);
             }
         }
     }
     freed
+}
+
+fn remove_dir_safe_no_reparse(path: &std::path::Path, depth: u8) -> bool {
+    if depth > 6 {
+        return false;
+    }
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if winutil::is_reparse_point_meta(&meta) {
+        return false;
+    }
+    let Ok(rd) = std::fs::read_dir(path) else {
+        return false;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        let Ok(m) = std::fs::symlink_metadata(&p) else {
+            continue;
+        };
+        if winutil::is_reparse_point_meta(&m) {
+            continue;
+        }
+        if m.is_file() {
+            let _ = std::fs::remove_file(&p);
+        } else if m.is_dir() {
+            let _ = remove_dir_safe_no_reparse(&p, depth + 1);
+        }
+    }
+    std::fs::remove_dir(path).is_ok()
 }
 
 fn dir_size_quick(path: &std::path::Path, depth: u8) -> u64 {
@@ -843,11 +879,15 @@ fn dir_size_quick(path: &std::path::Path, depth: u8) -> u64 {
     };
     let mut sum = 0u64;
     for e in rd.flatten() {
-        if let Ok(m) = e.metadata() {
+        let p = e.path();
+        if let Ok(m) = std::fs::symlink_metadata(&p) {
+            if winutil::is_reparse_point_meta(&m) {
+                continue;
+            }
             if m.is_file() {
                 sum = sum.saturating_add(m.len());
             } else if m.is_dir() {
-                sum = sum.saturating_add(dir_size_quick(&e.path(), depth + 1));
+                sum = sum.saturating_add(dir_size_quick(&p, depth + 1));
             }
         }
     }
@@ -857,8 +897,8 @@ fn dir_size_quick(path: &std::path::Path, depth: u8) -> u64 {
 pub fn lock_workstation() {
     type FnLock = unsafe extern "system" fn() -> i32;
     unsafe {
-        if let Ok(hmod) = LoadLibraryW(w!("user32.dll")) {
-            if let Some(proc) = GetProcAddress(hmod, s!("LockWorkStation")) {
+        if let Some(lib) = LoadedLibrary::load(w!("user32.dll")) {
+            if let Some(proc) = lib.get_proc(s!("LockWorkStation")) {
                 let func: FnLock = std::mem::transmute(proc);
                 let _ = func();
             }
@@ -1099,9 +1139,11 @@ fn detect_oem_hub() -> Option<OemHubInfo> {
 
 fn read_battery_health() -> (Option<u8>, Option<u32>) {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let tmp = std::env::temp_dir().join("dynamic_island_battery.xml");
-    let _ = std::fs::remove_file(&tmp);
-    let ok = Command::new("powercfg")
+    let Ok((tmp, f)) = winutil::create_unique_temp_file("battery", "xml") else {
+        return (None, None);
+    };
+    drop(f);
+    let ok = Command::new(winutil::system32_exe("powercfg.exe"))
         .args(["/batteryreport", "/xml", "/output"])
         .arg(&tmp)
         .creation_flags(CREATE_NO_WINDOW)
@@ -1109,6 +1151,7 @@ fn read_battery_health() -> (Option<u8>, Option<u32>) {
         .map(|s| s.success())
         .unwrap_or(false);
     if !ok {
+        let _ = std::fs::remove_file(&tmp);
         return (None, None);
     }
     let xml = std::fs::read_to_string(&tmp).ok();
@@ -1145,8 +1188,8 @@ type FnPowerSetActiveOverlay = unsafe extern "system" fn(*const GUID) -> u32;
 
 fn read_windows_power_mode() -> PowerMode {
     unsafe {
-        if let Ok(hmod) = LoadLibraryW(w!("powrprof.dll")) {
-            if let Some(proc) = GetProcAddress(hmod, s!("PowerGetEffectiveOverlayScheme")) {
+        if let Some(lib) = LoadedLibrary::load(w!("powrprof.dll")) {
+            if let Some(proc) = lib.get_proc(s!("PowerGetEffectiveOverlayScheme")) {
                 let func: FnPowerGetEffectiveOverlay = std::mem::transmute(proc);
                 let mut guid = GUID::zeroed();
                 if func(&mut guid) == 0 {
@@ -1166,7 +1209,7 @@ fn read_windows_power_mode() -> PowerMode {
 fn query_powercfg_subproc(setting_alias: &str) -> Option<u32> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let out = std::process::Command::new("powercfg")
+    let out = std::process::Command::new(winutil::system32_exe("powercfg.exe"))
         .args(["/q", "SCHEME_CURRENT", "SUB_PROCESSOR", setting_alias])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
@@ -1203,19 +1246,20 @@ fn query_powercfg_subproc(setting_alias: &str) -> Option<u32> {
 fn apply_powercfg_subproc(setting_alias: &str, value: &str) -> bool {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let ac = std::process::Command::new("powercfg")
+    let powercfg = winutil::system32_exe("powercfg.exe");
+    let ac = std::process::Command::new(&powercfg)
         .args(["/setacvalueindex", "SCHEME_CURRENT", "SUB_PROCESSOR", setting_alias, value])
         .creation_flags(CREATE_NO_WINDOW)
         .status()
         .map(|s| s.success())
         .unwrap_or(false);
-    let dc = std::process::Command::new("powercfg")
+    let dc = std::process::Command::new(&powercfg)
         .args(["/setdcvalueindex", "SCHEME_CURRENT", "SUB_PROCESSOR", setting_alias, value])
         .creation_flags(CREATE_NO_WINDOW)
         .status()
         .map(|s| s.success())
         .unwrap_or(false);
-    let act = std::process::Command::new("powercfg")
+    let act = std::process::Command::new(&powercfg)
         .args(["/setactive", "SCHEME_CURRENT"])
         .creation_flags(CREATE_NO_WINDOW)
         .status()
@@ -1233,8 +1277,8 @@ fn apply_windows_power_mode(mode: PowerMode) -> bool {
         PowerMode::Performance => OVERLAY_PERFORMANCE,
     };
     unsafe {
-        if let Ok(hmod) = LoadLibraryW(w!("powrprof.dll")) {
-            if let Some(proc) = GetProcAddress(hmod, s!("PowerSetActiveOverlayScheme")) {
+        if let Some(lib) = LoadedLibrary::load(w!("powrprof.dll")) {
+            if let Some(proc) = lib.get_proc(s!("PowerSetActiveOverlayScheme")) {
                 let func: FnPowerSetActiveOverlay = std::mem::transmute(proc);
                 let res = func(&guid);
                 if res == 0 {
@@ -1254,7 +1298,7 @@ fn apply_windows_power_mode(mode: PowerMode) -> bool {
         PowerMode::Balanced => "381b4222-f694-41f0-9685-ff5bb260df2e",
         PowerMode::Performance => "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c",
     };
-    let ok = std::process::Command::new("powercfg")
+    let ok = std::process::Command::new(winutil::system32_exe("powercfg.exe"))
         .args(["/setactive", scheme_guid])
         .creation_flags(CREATE_NO_WINDOW)
         .status()
@@ -1419,12 +1463,15 @@ pub fn format_uptime_tr(secs: u64) -> String {
     let days = secs / 86400;
     let hours = (secs % 86400) / 3600;
     let mins = (secs % 3600) / 60;
+    let d_u = crate::i18n::t("g", "d");
+    let h_u = crate::i18n::t("s", "h");
+    let m_u = crate::i18n::t("dk", "m");
     if days > 0 {
-        format!("{}g {}s {}dk", days, hours, mins)
+        format!("{days}{d_u} {hours}{h_u} {mins}{m_u}")
     } else if hours > 0 {
-        format!("{}s {}dk", hours, mins)
+        format!("{hours}{h_u} {mins}{m_u}")
     } else {
-        format!("{}dk", mins)
+        format!("{mins}{m_u}")
     }
 }
 
@@ -1454,6 +1501,7 @@ type FnNvmlGetPower = unsafe extern "C" fn(*mut c_void, *mut u32) -> i32;
 type FnNvmlGetClock = unsafe extern "C" fn(*mut c_void, u32, *mut u32) -> i32;
 
 struct NvmlClient {
+    _lib: LoadedLibrary,
     device: *mut c_void,
     get_util: FnNvmlGetUtil,
     get_temp: FnNvmlGetTemp,
@@ -1468,39 +1516,30 @@ unsafe impl Send for NvmlClient {}
 impl NvmlClient {
     fn try_load() -> Option<Self> {
         unsafe {
-            let hmod = LoadLibraryW(w!("nvml.dll"))
-                .or_else(|_| {
-                    LoadLibraryW(w!(
-                        "C:\\Program Files\\NVIDIA Corporation\\NVSMI\\nvml.dll"
-                    ))
-                })
-                .ok()?;
-            let init_fn: FnNvmlInit =
-                std::mem::transmute(GetProcAddress(hmod, s!("nvmlInit_v2"))?);
-            let handle_fn: FnNvmlGetHandle = std::mem::transmute(GetProcAddress(
-                hmod,
-                s!("nvmlDeviceGetHandleByIndex_v2"),
-            )?);
-            let get_util: FnNvmlGetUtil = std::mem::transmute(GetProcAddress(
-                hmod,
-                s!("nvmlDeviceGetUtilizationRates"),
-            )?);
-            let get_temp: FnNvmlGetTemp = std::mem::transmute(GetProcAddress(
-                hmod,
-                s!("nvmlDeviceGetTemperature"),
-            )?);
-            let get_mem: Option<FnNvmlGetMem> =
-                GetProcAddress(hmod, s!("nvmlDeviceGetMemoryInfo"))
-                    .map(|p| std::mem::transmute(p));
-            let get_fan: Option<FnNvmlGetFan> =
-                GetProcAddress(hmod, s!("nvmlDeviceGetFanSpeed"))
-                    .map(|p| std::mem::transmute(p));
-            let get_power: Option<FnNvmlGetPower> =
-                GetProcAddress(hmod, s!("nvmlDeviceGetPowerUsage"))
-                    .map(|p| std::mem::transmute(p));
-            let get_clock: Option<FnNvmlGetClock> =
-                GetProcAddress(hmod, s!("nvmlDeviceGetClockInfo"))
-                    .map(|p| std::mem::transmute(p));
+            let lib = LoadedLibrary::load(w!("nvml.dll")).or_else(|| {
+                LoadedLibrary::load(w!(
+                    "C:\\Program Files\\NVIDIA Corporation\\NVSMI\\nvml.dll"
+                ))
+            })?;
+            let init_fn: FnNvmlInit = std::mem::transmute(lib.get_proc(s!("nvmlInit_v2"))?);
+            let handle_fn: FnNvmlGetHandle =
+                std::mem::transmute(lib.get_proc(s!("nvmlDeviceGetHandleByIndex_v2"))?);
+            let get_util: FnNvmlGetUtil =
+                std::mem::transmute(lib.get_proc(s!("nvmlDeviceGetUtilizationRates"))?);
+            let get_temp: FnNvmlGetTemp =
+                std::mem::transmute(lib.get_proc(s!("nvmlDeviceGetTemperature"))?);
+            let get_mem: Option<FnNvmlGetMem> = lib
+                .get_proc(s!("nvmlDeviceGetMemoryInfo"))
+                .map(|p| std::mem::transmute(p));
+            let get_fan: Option<FnNvmlGetFan> = lib
+                .get_proc(s!("nvmlDeviceGetFanSpeed"))
+                .map(|p| std::mem::transmute(p));
+            let get_power: Option<FnNvmlGetPower> = lib
+                .get_proc(s!("nvmlDeviceGetPowerUsage"))
+                .map(|p| std::mem::transmute(p));
+            let get_clock: Option<FnNvmlGetClock> = lib
+                .get_proc(s!("nvmlDeviceGetClockInfo"))
+                .map(|p| std::mem::transmute(p));
 
             if init_fn() != 0 {
                 return None;
@@ -1510,6 +1549,7 @@ impl NvmlClient {
                 return None;
             }
             Some(Self {
+                _lib: lib,
                 device,
                 get_util,
                 get_temp,

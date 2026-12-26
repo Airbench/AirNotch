@@ -1,23 +1,38 @@
 use crate::logger;
+use crate::winutil::{
+    self, https_get_bytes, json_extract_top_string, HttpTimeouts,
+};
+use std::fs::OpenOptions;
+use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
-use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::Networking::WinHttp::{
-    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
-    WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
-    WinHttpSetOption, WinHttpSetTimeouts, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_FLAG_SECURE,
-    WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP,
-    WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
-};
+use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
 pub const WM_APP_UPDATE_AVAILABLE: u32 = WM_APP + 25;
 pub const WM_APP_UPDATE_STATUS: u32 = WM_APP + 32;
 pub const UPDATE_RESTART_WPARAM: usize = 99;
 pub const RELEASES_URL: &str = "https://github.com/Airbench/AirNotch/releases/latest";
+
+const UPDATER_ALLOWED_HOSTS: &[&str] = &[
+    "api.github.com",
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+];
+
+const UPDATER_TIMEOUTS: HttpTimeouts = HttpTimeouts {
+    resolve_ms: 6000,
+    connect_ms: 8000,
+    send_ms: 8000,
+    recv_ms: 20000,
+};
+
+static STAGE_SEQ: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateInfo {
@@ -63,12 +78,18 @@ impl UpdateChecker {
                         let is_new = store
                             .lock()
                             .ok()
-                            .map(|g| g.as_ref().map(|u| u.version.as_str()) != Some(info.version.as_str()))
+                            .map(|g| {
+                                g.as_ref().map(|u| u.version.as_str())
+                                    != Some(info.version.as_str())
+                            })
                             .unwrap_or(false);
                         if is_new {
                             logger::info(
                                 "updater",
-                                format!("Yeni AirNotch sürümü mevcut: {} ({})", info.version, info.url),
+                                format!(
+                                    "Yeni AirNotch sürümü mevcut: {} ({})",
+                                    info.version, info.url
+                                ),
                             );
                             if let Ok(mut g) = store.lock() {
                                 *g = Some(info.clone());
@@ -111,7 +132,10 @@ impl UpdateChecker {
 
     /// Triggers an immediate manual update check in the background.
     pub fn check_now(&self) {
-        if matches!(self.status(), UpdateStatus::Checking | UpdateStatus::Downloading) {
+        if matches!(
+            self.status(),
+            UpdateStatus::Checking | UpdateStatus::Downloading
+        ) {
             return;
         }
         if let Ok(mut st) = self.status.lock() {
@@ -156,8 +180,8 @@ impl UpdateChecker {
     }
 
     /// Downloads the latest `airnotch-windows-x64.exe` and `SHA256SUMS.txt`, verifies SHA-256,
-    /// swaps the running executable safely, spawns the new instance (`--updated`), and signals
-    /// the main window (`UPDATE_RESTART_WPARAM`) to exit cleanly.
+    /// swaps the running executable safely, re-verifies on disk, spawns the new instance
+    /// (`--updated`), and signals the main window (`UPDATE_RESTART_WPARAM`) to exit cleanly.
     pub fn download_and_install(&self) {
         if matches!(self.status(), UpdateStatus::Downloading) {
             return;
@@ -177,7 +201,13 @@ impl UpdateChecker {
             .spawn(move || {
                 match perform_self_update(&info.version) {
                     Ok(()) => {
-                        logger::info("updater", format!("Güncelleme kuruldu ({}), yeniden başlatılıyor...", info.version));
+                        logger::info(
+                            "updater",
+                            format!(
+                                "Güncelleme kuruldu ({}), yeniden başlatılıyor...",
+                                info.version
+                            ),
+                        );
                         unsafe {
                             let _ = PostMessageW(
                                 HWND(hwnd_raw as *mut _),
@@ -207,10 +237,22 @@ impl UpdateChecker {
 }
 
 /// Strict allowlist for release URLs opened in the user's browser.
+/// Accepts ONLY `RELEASES_URL` or `https://github.com/Airbench/AirNotch/releases/tag/<valid_tag>`.
 pub fn is_trusted_release_url(url: &str) -> bool {
-    url.starts_with("https://github.com/Airbench/AirNotch/")
-        && !url.contains("..")
-        && !url.chars().any(|c| c.is_control() || c.is_whitespace())
+    if url.contains('%')
+        || url.contains('\\')
+        || url.contains("..")
+        || url.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return false;
+    }
+    if url == RELEASES_URL {
+        return true;
+    }
+    if let Some(tag) = url.strip_prefix("https://github.com/Airbench/AirNotch/releases/tag/") {
+        return is_valid_release_tag(tag);
+    }
+    false
 }
 
 /// Strict tag format validation (`vX.Y.Z`) to block URL path traversal / injection.
@@ -252,7 +294,7 @@ pub fn open_releases_page(url: Option<&str>) {
 fn cleanup_old_exe() {
     if let Ok(cur) = std::env::current_exe() {
         let old = old_exe_path(&cur);
-        if old.exists() {
+        if old.exists() && !winutil::is_symlink_or_junction(&old) {
             let _ = std::fs::remove_file(&old);
         }
     }
@@ -264,106 +306,236 @@ fn old_exe_path(cur: &std::path::Path) -> PathBuf {
     PathBuf::from(s)
 }
 
-fn new_exe_path(cur: &std::path::Path) -> PathBuf {
+fn unique_staged_exe_path(cur: &std::path::Path) -> PathBuf {
+    let pid = std::process::id();
+    let tick = unsafe { GetTickCount64() };
+    let seq = STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
     let mut s = cur.as_os_str().to_os_string();
-    s.push(".new");
+    s.push(format!(".new.{pid}.{tick}.{seq}"));
     PathBuf::from(s)
 }
 
 fn perform_self_update(tag: &str) -> Result<(), String> {
     if !is_valid_release_tag(tag) {
-        return Err(String::from("Geçersiz sürüm etiketi"));
+        return Err(String::from(crate::i18n::t(
+            "Geçersiz sürüm etiketi",
+            "Invalid release tag",
+        )));
     }
     if !is_newer_version(tag, env!("CARGO_PKG_VERSION")) {
-        return Err(String::from("Eski sürüme düşürme engellendi"));
+        return Err(String::from(crate::i18n::t(
+            "Eski sürüme düşürme engellendi",
+            "Downgrade blocked",
+        )));
     }
     let cur_exe = std::env::current_exe().map_err(|e| format!("exe path: {e}"))?;
-    let exe_path_url = format!("/Airbench/AirNotch/releases/download/{tag}/airnotch-windows-x64.exe");
+    if winutil::is_symlink_or_junction(&cur_exe)
+        || cur_exe.parent().is_some_and(winutil::is_symlink_or_junction)
+    {
+        return Err(String::from(crate::i18n::t(
+            "Güvenlik: sembolik bağlantı yolu reddedildi",
+            "Security: symlink or junction path rejected",
+        )));
+    }
+
+    let exe_path_url =
+        format!("/Airbench/AirNotch/releases/download/{tag}/airnotch-windows-x64.exe");
     let sum_path_url = format!("/Airbench/AirNotch/releases/download/{tag}/SHA256SUMS.txt");
 
-    let sum_bytes = https_get_bytes("github.com", &sum_path_url, 64 * 1024)
-        .ok_or_else(|| String::from("SHA256SUMS.txt indirilemedi"))?;
+    let sum_bytes = https_get_bytes(
+        "github.com",
+        &sum_path_url,
+        Some("Accept: application/octet-stream\r\n"),
+        UPDATER_TIMEOUTS,
+        64 * 1024,
+        Some(UPDATER_ALLOWED_HOSTS),
+    )
+    .ok_or_else(|| {
+        String::from(crate::i18n::t(
+            "SHA256SUMS.txt indirilemedi",
+            "Failed to download SHA256SUMS.txt",
+        ))
+    })?;
     let sum_text = String::from_utf8_lossy(&sum_bytes);
-    let expected_hash = parse_sha256sums(&sum_text)
-        .ok_or_else(|| String::from("SHA256 özeti okunamadı"))?;
+    let expected_hash = parse_sha256sums(&sum_text).ok_or_else(|| {
+        String::from(crate::i18n::t(
+            "SHA256 özeti okunamadı",
+            "Invalid SHA256SUMS.txt",
+        ))
+    })?;
 
-    let exe_bytes = https_get_bytes("github.com", &exe_path_url, 32 * 1024 * 1024)
-        .ok_or_else(|| String::from("Yeni sürüm indirilemedi"))?;
+    let exe_bytes = https_get_bytes(
+        "github.com",
+        &exe_path_url,
+        Some("Accept: application/octet-stream\r\n"),
+        UPDATER_TIMEOUTS,
+        32 * 1024 * 1024,
+        Some(UPDATER_ALLOWED_HOSTS),
+    )
+    .ok_or_else(|| {
+        String::from(crate::i18n::t(
+            "Yeni sürüm indirilemedi",
+            "Failed to download update binary",
+        ))
+    })?;
     if exe_bytes.len() < 200 * 1024 || &exe_bytes[..2] != b"MZ" {
-        return Err(String::from("İndirilen dosya geçersiz"));
+        return Err(String::from(crate::i18n::t(
+            "İndirilen dosya geçersiz",
+            "Downloaded binary is invalid",
+        )));
     }
 
     let actual_hash = sha256_hex(&exe_bytes);
     if !constant_time_eq_ascii_ci(&actual_hash, &expected_hash) {
-        return Err(String::from("SHA-256 doğrulaması başarısız"));
+        return Err(String::from(crate::i18n::t(
+            "SHA-256 doğrulaması başarısız",
+            "SHA-256 verification failed",
+        )));
     }
 
-    let tmp_new = new_exe_path(&cur_exe);
+    // Stage into a unique sibling path created exclusively with create_new(true)
+    let tmp_new = unique_staged_exe_path(&cur_exe);
     let tmp_old = old_exe_path(&cur_exe);
-    std::fs::write(&tmp_new, &exe_bytes).map_err(|e| format!("yazma hatası: {e}"))?;
+    {
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_new)
+            .map_err(|e| format!("staging open: {e}"))?;
+        if let Err(e) = f.write_all(&exe_bytes).and_then(|_| f.sync_all()) {
+            drop(f);
+            let _ = std::fs::remove_file(&tmp_new);
+            return Err(format!("yazma hatası: {e}"));
+        }
+    }
+
+    if winutil::is_symlink_or_junction(&tmp_new) {
+        let _ = std::fs::remove_file(&tmp_new);
+        return Err(String::from(crate::i18n::t(
+            "Güvenlik: geçici dosya bozuldu",
+            "Security: staged file tampered",
+        )));
+    }
 
     if tmp_old.exists() {
+        if winutil::is_symlink_or_junction(&tmp_old) {
+            let _ = std::fs::remove_file(&tmp_new);
+            return Err(String::from(crate::i18n::t(
+                "Güvenlik: yedek yol sembolik bağlantı",
+                "Security: backup path is a symlink or junction",
+            )));
+        }
         let _ = std::fs::remove_file(&tmp_old);
     }
+
     if let Err(e) = std::fs::rename(&cur_exe, &tmp_old) {
         let _ = std::fs::remove_file(&tmp_new);
         return Err(format!("yedekleme hatası: {e}"));
     }
     if let Err(e) = std::fs::rename(&tmp_new, &cur_exe) {
-        // Roll back
         let _ = std::fs::rename(&tmp_old, &cur_exe);
         let _ = std::fs::remove_file(&tmp_new);
         return Err(format!("yerleştirme hatası: {e}"));
     }
 
-    std::process::Command::new(&cur_exe)
-        .arg("--updated")
-        .spawn()
-        .map_err(|e| format!("yeniden başlatma hatası: {e}"))?;
+    // TOCTOU defense: re-verify non-symlink AND SHA-256 directly from disk before spawning!
+    let verified_on_disk = !winutil::is_symlink_or_junction(&cur_exe)
+        && std::fs::read(&cur_exe)
+            .map(|disk_bytes| {
+                disk_bytes.len() == exe_bytes.len()
+                    && constant_time_eq_ascii_ci(&sha256_hex(&disk_bytes), &expected_hash)
+            })
+            .unwrap_or(false);
+
+    if !verified_on_disk {
+        let _ = std::fs::remove_file(&cur_exe);
+        let _ = std::fs::rename(&tmp_old, &cur_exe);
+        return Err(String::from(crate::i18n::t(
+            "Disk doğrulaması başarısız, geri alındı",
+            "Post-swap disk verification failed, rolled back",
+        )));
+    }
+
+    if let Err(e) = std::process::Command::new(&cur_exe).arg("--updated").spawn() {
+        let _ = std::fs::remove_file(&cur_exe);
+        let _ = std::fs::rename(&tmp_old, &cur_exe);
+        return Err(format!("yeniden başlatma hatası: {e}"));
+    }
 
     Ok(())
 }
 
-fn parse_sha256sums(text: &str) -> Option<String> {
+/// Parses `SHA256SUMS.txt` strictly: rejects trailing tokens on matching lines and rejects
+/// duplicate conflicting hashes for `airnotch-windows-x64.exe`.
+pub fn parse_sha256sums(text: &str) -> Option<String> {
+    let mut found: Option<String> = None;
     for line in text.lines() {
-        let mut parts = line.split_whitespace();
-        let Some(first) = parts.next().map(str::trim) else {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        let Some(first) = parts.next() else {
             continue;
         };
-        let Some(fname) = parts.next().map(|f| f.trim().trim_start_matches('*')) else {
+        let Some(fname_raw) = parts.next() else {
             continue;
         };
-        if fname.eq_ignore_ascii_case("airnotch-windows-x64.exe")
-            && first.len() == 64
-            && first.chars().all(|c| c.is_ascii_hexdigit())
-        {
-            return Some(first.to_ascii_lowercase());
+        let fname = fname_raw.trim_start_matches('*');
+        if fname.eq_ignore_ascii_case("airnotch-windows-x64.exe") {
+            // Reject any extra trailing tokens on the target hash line
+            if parts.next().is_some() {
+                return None;
+            }
+            if first.len() != 64 || !first.chars().all(|c| c.is_ascii_hexdigit()) {
+                return None;
+            }
+            let lower = first.to_ascii_lowercase();
+            if let Some(ref prev) = found {
+                if !constant_time_eq_ascii_ci(prev, &lower) {
+                    return None;
+                }
+            } else {
+                found = Some(lower);
+            }
         }
     }
-    None
+    found
 }
 
 fn check_latest_release() -> Option<UpdateInfo> {
     check_latest_release_result().ok().flatten()
 }
 
-fn check_latest_release_result() -> Result<Option<UpdateInfo>, String> {
-    let bytes = https_get_bytes(
-        "api.github.com",
-        "/repos/Airbench/AirNotch/releases/latest",
-        128 * 1024,
-    )
-    .ok_or_else(|| String::from("GitHub erişilemedi"))?;
-    let body = String::from_utf8(bytes).map_err(|_| String::from("UTF-8 hatası"))?;
-    let tag = extract_json_string(&body, "tag_name")
-        .ok_or_else(|| String::from("Sürüm bilgisi okunamadı"))?;
-    let current = env!("CARGO_PKG_VERSION");
-    if is_newer_version(&tag, current) {
-        let url = extract_json_string(&body, "html_url").unwrap_or_else(|| RELEASES_URL.to_string());
+pub fn parse_release_response(body: &str, current_version: &str) -> Result<Option<UpdateInfo>, String> {
+    let tag = json_extract_top_string(body, "tag_name")
+        .ok_or_else(|| String::from(crate::i18n::t("Sürüm bilgisi okunamadı", "Could not read release tag")))?;
+    if !is_valid_release_tag(&tag) {
+        return Err(String::from(crate::i18n::t("Geçersiz sürüm etiketi", "Invalid release tag")));
+    }
+    if is_newer_version(&tag, current_version) {
+        let url = json_extract_top_string(body, "html_url")
+            .filter(|u| is_trusted_release_url(u))
+            .unwrap_or_else(|| RELEASES_URL.to_string());
         Ok(Some(UpdateInfo { version: tag, url }))
     } else {
         Ok(None)
     }
+}
+
+fn check_latest_release_result() -> Result<Option<UpdateInfo>, String> {
+    let bytes = https_get_bytes(
+        "api.github.com",
+        "/repos/Airbench/AirNotch/releases/latest",
+        Some("Accept: application/vnd.github+json\r\n"),
+        UPDATER_TIMEOUTS,
+        128 * 1024,
+        Some(UPDATER_ALLOWED_HOSTS),
+    )
+    .ok_or_else(|| String::from(crate::i18n::t("GitHub erişilemedi", "GitHub unreachable")))?;
+    let body = String::from_utf8(bytes)
+        .map_err(|_| String::from(crate::i18n::t("UTF-8 hatası", "UTF-8 error")))?;
+    parse_release_response(&body, env!("CARGO_PKG_VERSION"))
 }
 
 pub fn parse_semver(raw: &str) -> Option<(u32, u32, u32)> {
@@ -380,133 +552,6 @@ pub fn is_newer_version(latest: &str, current: &str) -> bool {
     match (parse_semver(latest), parse_semver(current)) {
         (Some(l), Some(c)) => l > c,
         _ => false,
-    }
-}
-
-fn extract_json_string(json: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{}\":", key);
-    let start = json.find(&needle)? + needle.len();
-    let rest = json[start..].trim_start();
-    let rest = rest.strip_prefix('"')?;
-    let end = rest.find('"')?;
-    Some(rest[..end].to_string())
-}
-
-fn https_get_bytes(host: &str, path: &str, max_bytes: usize) -> Option<Vec<u8>> {
-    unsafe {
-        let agent: Vec<u16> = format!("AirNotch/{}\0", env!("CARGO_PKG_VERSION"))
-            .encode_utf16()
-            .collect();
-        let host_w: Vec<u16> = host.encode_utf16().chain(std::iter::once(0)).collect();
-        let path_w: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
-        let verb_w: Vec<u16> = "GET\0".encode_utf16().collect();
-
-        let h_session = WinHttpOpen(
-            PCWSTR(agent.as_ptr()),
-            WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-            PCWSTR::null(),
-            PCWSTR::null(),
-            0,
-        );
-        if h_session.is_null() {
-            return None;
-        }
-        let _ = WinHttpSetTimeouts(h_session, 6000, 8000, 8000, 20000);
-
-        let h_connect = WinHttpConnect(h_session, PCWSTR(host_w.as_ptr()), 443, 0);
-        if h_connect.is_null() {
-            let _ = WinHttpCloseHandle(h_session);
-            return None;
-        }
-
-        let h_request = WinHttpOpenRequest(
-            h_connect,
-            PCWSTR(verb_w.as_ptr()),
-            PCWSTR(path_w.as_ptr()),
-            PCWSTR::null(),
-            PCWSTR::null(),
-            std::ptr::null(),
-            WINHTTP_FLAG_SECURE,
-        );
-        if h_request.is_null() {
-            let _ = WinHttpCloseHandle(h_connect);
-            let _ = WinHttpCloseHandle(h_session);
-            return None;
-        }
-
-        let policy: u32 = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
-        let _ = WinHttpSetOption(
-            Some(h_request),
-            WINHTTP_OPTION_REDIRECT_POLICY,
-            Some(std::slice::from_raw_parts(
-                (&policy as *const u32) as *const u8,
-                std::mem::size_of::<u32>(),
-            )),
-        );
-
-        let headers: Vec<u16> = if host == "api.github.com" {
-            "Accept: application/vnd.github+json\r\n"
-                .encode_utf16()
-                .collect()
-        } else {
-            "Accept: application/octet-stream\r\n"
-                .encode_utf16()
-                .collect()
-        };
-        let mut body = Vec::new();
-        let mut ok = WinHttpSendRequest(h_request, Some(&headers), None, 0, 0, 0).is_ok()
-            && WinHttpReceiveResponse(h_request, std::ptr::null_mut()).is_ok();
-        if ok {
-            let mut status: u32 = 0;
-            let mut sz = std::mem::size_of::<u32>() as u32;
-            ok = WinHttpQueryHeaders(
-                h_request,
-                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                PCWSTR::null(),
-                Some(&mut status as *mut u32 as *mut _),
-                &mut sz,
-                std::ptr::null_mut(),
-            )
-            .is_ok()
-                && status == 200;
-        }
-
-        if ok {
-            loop {
-                let mut avail: u32 = 0;
-                if WinHttpQueryDataAvailable(h_request, &mut avail).is_err() || avail == 0 {
-                    break;
-                }
-                let to_read = avail.min(32768) as usize;
-                let mut chunk = vec![0u8; to_read];
-                let mut read: u32 = 0;
-                if WinHttpReadData(
-                    h_request,
-                    chunk.as_mut_ptr() as *mut _,
-                    to_read as u32,
-                    &mut read,
-                )
-                .is_err()
-                    || read == 0
-                {
-                    break;
-                }
-                body.extend_from_slice(&chunk[..read as usize]);
-                if body.len() > max_bytes {
-                    break;
-                }
-            }
-        }
-
-        let _ = WinHttpCloseHandle(h_request);
-        let _ = WinHttpCloseHandle(h_connect);
-        let _ = WinHttpCloseHandle(h_session);
-
-        if ok && !body.is_empty() && body.len() <= max_bytes {
-            Some(body)
-        } else {
-            None
-        }
     }
 }
 
@@ -606,13 +651,14 @@ mod tests {
     }
 
     #[test]
-    fn json_string_extraction_works() {
-        let sample = r#"{"tag_name": "v1.2.1", "html_url": "https://github.com/Airbench/AirNotch/releases/tag/v1.2.1"}"#;
-        assert_eq!(extract_json_string(sample, "tag_name").as_deref(), Some("v1.2.1"));
-        assert_eq!(
-            extract_json_string(sample, "html_url").as_deref(),
-            Some("https://github.com/Airbench/AirNotch/releases/tag/v1.2.1")
-        );
+    fn release_parser_resists_json_key_confusion_and_untrusted_urls() {
+        let spoof = r#"{"body":"spoof \"tag_name\":\"v9.9.9\" \"html_url\":\"https://evil.test/x\"","author":{"tag_name":"v8.0.0"},"tag_name":"v2.4.0","html_url":"https://github.com/Airbench/AirNotch/issues/1"}"#;
+        let info = parse_release_response(spoof, "2.3.0")
+            .expect("ok")
+            .expect("newer");
+        assert_eq!(info.version, "v2.4.0");
+        // Untrusted /issues/1 html_url must fall back to RELEASES_URL
+        assert_eq!(info.url, RELEASES_URL);
     }
 
     #[test]
@@ -629,8 +675,15 @@ mod tests {
 
     #[test]
     fn release_url_and_tag_validation_blocks_injection() {
+        assert!(is_trusted_release_url(RELEASES_URL));
         assert!(is_trusted_release_url(
             "https://github.com/Airbench/AirNotch/releases/tag/v1.13.0"
+        ));
+        assert!(!is_trusted_release_url(
+            "https://github.com/Airbench/AirNotch/issues/1"
+        ));
+        assert!(!is_trusted_release_url(
+            "https://github.com/Airbench/AirNotch/releases/tag/v1.13.0%2e%2e"
         ));
         assert!(!is_trusted_release_url("https://evil.example.com/airnotch.exe"));
         assert!(!is_trusted_release_url("file:///C:/Windows/System32/calc.exe"));
@@ -644,5 +697,22 @@ mod tests {
         assert!(!is_valid_release_tag("1.13.0"));
         assert!(constant_time_eq_ascii_ci("aBcD", "AbCd"));
         assert!(!constant_time_eq_ascii_ci("abcd", "abce"));
+    }
+
+    #[test]
+    fn parse_sha256sums_rejects_trailing_tokens_and_conflicting_duplicates() {
+        let h1 = "a".repeat(64);
+        let h2 = "b".repeat(64);
+        assert_eq!(
+            parse_sha256sums(&format!("{h1}  airnotch-windows-x64.exe\n")),
+            Some(h1.clone())
+        );
+        // Trailing token rejected
+        assert!(parse_sha256sums(&format!("{h1}  airnotch-windows-x64.exe extra\n")).is_none());
+        // Conflicting duplicates rejected
+        assert!(parse_sha256sums(&format!(
+            "{h1}  airnotch-windows-x64.exe\n{h2}  airnotch-windows-x64.exe\n"
+        ))
+        .is_none());
     }
 }

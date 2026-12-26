@@ -11,26 +11,57 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use windows::core::{w, BSTR, VARIANT};
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::core::{w, BSTR, PWSTR, VARIANT};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+};
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, TreeScope_Descendants, UIA_AutomationIdPropertyId,
     UIA_ControlTypePropertyId, UIA_TextControlTypeId,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, PostMessageW, WM_APP, WM_CLOSE,
+    FindWindowW, GetWindowThreadProcessId, PostMessageW, WM_APP, WM_CLOSE,
 };
 
 pub const WM_APP_CAPTIONS_UPDATE: u32 = WM_APP + 35;
 
 fn live_captions_exe_path() -> PathBuf {
-    let windir = std::env::var_os("WINDIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
-    windir.join("System32").join("LiveCaptions.exe")
+    crate::winutil::system32_exe("LiveCaptions.exe")
+}
+
+/// Verifies that `hwnd` is genuinely owned by Windows' built-in `System32\LiveCaptions.exe`.
+fn is_genuine_live_captions_window(hwnd: HWND) -> bool {
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 {
+            return false;
+        }
+        let Ok(hproc) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return false;
+        };
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(
+            hproc,
+            PROCESS_NAME_WIN32,
+            PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        )
+        .is_ok();
+        let _ = CloseHandle(hproc);
+        if !ok || len == 0 {
+            return false;
+        }
+        let actual = String::from_utf16_lossy(&buf[..len as usize]);
+        let expected = live_captions_exe_path().to_string_lossy().into_owned();
+        actual.eq_ignore_ascii_case(&expected)
+    }
 }
 
 /// Returns `true` on Windows 11 (22H2+) where `LiveCaptions.exe` is installed.
@@ -89,8 +120,10 @@ impl CaptionsController {
                 g.clear();
             }
             if let Ok(lc_hwnd) = unsafe { FindWindowW(w!("LiveCaptionsDesktopWindow"), None) } {
-                unsafe {
-                    let _ = PostMessageW(lc_hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+                if is_genuine_live_captions_window(lc_hwnd) {
+                    unsafe {
+                        let _ = PostMessageW(lc_hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+                    }
                 }
             }
         }
@@ -113,20 +146,27 @@ impl CaptionsController {
 }
 
 fn extract_tail_line(full: &str) -> String {
-    let lines: Vec<&str> = full
-        .lines()
-        .map(|l| l.trim())
-        .filter(|l| !l.is_empty())
-        .collect();
-    let Some(&last) = lines.last() else {
+    // Bound input tail before splitting so huge UIA buffers cannot allocate excessively
+    let bounded = if full.len() > 8192 {
+        let mut start = full.len() - 8192;
+        while start < full.len() && !full.is_char_boundary(start) {
+            start += 1;
+        }
+        &full[start..]
+    } else {
+        full
+    };
+    let Some(last_raw) = bounded.lines().rev().map(str::trim).find(|l| !l.is_empty()) else {
         return String::new();
     };
-    let chars: Vec<char> = last.chars().collect();
+    let clean = crate::winutil::strip_ansi_and_controls(last_raw, false);
+    let trimmed = clean.trim();
+    let chars: Vec<char> = trimmed.chars().collect();
     if chars.len() > 86 {
         let tail: String = chars[chars.len() - 84..].iter().collect();
         format!("…{tail}")
     } else {
-        last.to_string()
+        trimmed.to_string()
     }
 }
 
@@ -191,20 +231,22 @@ fn poll_loop(hwnd_raw: usize, shared: Arc<Shared>) {
 
         if let Some(ref auto) = uia {
             if let Ok(lc_hwnd) = unsafe { FindWindowW(w!("LiveCaptionsDesktopWindow"), None) } {
-                if let Some(full) = read_captions_text(auto, lc_hwnd) {
-                    let snippet = extract_tail_line(&full);
-                    if snippet != last_sent {
-                        last_sent = snippet.clone();
-                        if let Ok(mut g) = shared.text.lock() {
-                            *g = snippet;
-                        }
-                        unsafe {
-                            let _ = PostMessageW(
-                                HWND(hwnd_raw as *mut _),
-                                WM_APP_CAPTIONS_UPDATE,
-                                WPARAM(0),
-                                LPARAM(0),
-                            );
+                if is_genuine_live_captions_window(lc_hwnd) {
+                    if let Some(full) = read_captions_text(auto, lc_hwnd) {
+                        let snippet = extract_tail_line(&full);
+                        if snippet != last_sent {
+                            last_sent = snippet.clone();
+                            if let Ok(mut g) = shared.text.lock() {
+                                *g = snippet;
+                            }
+                            unsafe {
+                                let _ = PostMessageW(
+                                    HWND(hwnd_raw as *mut _),
+                                    WM_APP_CAPTIONS_UPDATE,
+                                    WPARAM(0),
+                                    LPARAM(0),
+                                );
+                            }
                         }
                     }
                 }

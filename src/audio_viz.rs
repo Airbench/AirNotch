@@ -1,3 +1,4 @@
+use crate::winutil::ComGuard;
 use std::f32::consts::PI;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
@@ -8,9 +9,7 @@ use windows::Win32::Media::Audio::{
     MMDeviceEnumerator, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED,
     AUDCLNT_STREAMFLAGS_LOOPBACK, WAVEFORMATEX,
 };
-use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED,
-};
+use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
 
 pub const NUM_BANDS: usize = 16;
 const WINDOW_SIZE: usize = 512;
@@ -94,9 +93,7 @@ fn run_loopback_worker(
     active: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
 ) {
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-    }
+    let _com = ComGuard::init_mta();
 
     let hann: [f32; WINDOW_SIZE] = std::array::from_fn(|i| {
         0.5 * (1.0 - (2.0 * PI * i as f32 / (WINDOW_SIZE - 1) as f32).cos())
